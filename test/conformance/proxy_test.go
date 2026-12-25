@@ -83,6 +83,11 @@ func TestProxy(t *testing.T) {
 	if id != 1 || phone != "13800138000" || email != "***@foo" || note != "张三" || stamp != "2026-01-02 03:04:05.123456" || payload != nil {
 		t.Fatal(id, phone, note, email, stamp)
 	}
+	var joinedPhone1, joinedPhone2 string
+	must(t, proxy.QueryRow("SELECT a.phone,b.phone FROM jm_people a JOIN jm_people b ON a.phone=b.phone WHERE a.id=1 AND b.id=1").Scan(&joinedPhone1, &joinedPhone2))
+	if joinedPhone1 != "13800138000" || joinedPhone2 != "13800138000" {
+		t.Fatal("encrypted join output:", joinedPhone1, joinedPhone2)
+	}
 	stmt, e := proxy.Prepare("SELECT phone AS alias, note, stamp FROM jm_people WHERE id=? AND phone LIKE ?")
 	must(t, e)
 	defer stmt.Close()

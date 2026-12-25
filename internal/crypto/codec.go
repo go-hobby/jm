@@ -29,6 +29,7 @@ type Codec struct {
 	key, iv   []byte
 	hex, Like bool
 	masks     [6]rune
+	compat    [32]byte
 }
 
 func New(kind string, p map[string]string) (*Codec, error) {
@@ -87,11 +88,20 @@ func New(kind string, p map[string]string) (*Codec, error) {
 	if key == "" {
 		return nil, errors.New("missing key")
 	}
+	var compatibility strings.Builder
+	fmt.Fprintf(&compatibility, "%s\x00%s\x00%s\x00%s\x00%s\x00%s", kind, key, p["digest-algorithm-name"], p["sm4-mode"], p["sm4-padding"], p["sm4-iv"])
+	c.compat = sha256.Sum256([]byte(compatibility.String()))
 	for i, g := range []string{"ASCII", "LATIN", "CJK", "ARABIC", "CYRILLIC", "OTHER"} {
 		d := sha256.Sum256([]byte(key + g + "LIKE_ENCRYPT_V2"))
 		c.masks[i] = rune(binary.BigEndian.Uint16(d[:2]))
 	}
 	return c, nil
+}
+
+// Compatible reports whether two deterministic encryptors produce comparable
+// ciphertext for equality joins.
+func (c *Codec) Compatible(other *Codec) bool {
+	return c != nil && other != nil && c.Type == other.Type && c.compat == other.compat
 }
 
 func (c *Codec) mask(s string) string {

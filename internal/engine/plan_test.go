@@ -2,6 +2,7 @@ package engine
 
 import (
 	"github.com/go-hobby/jm/internal/config"
+	"github.com/go-hobby/jm/internal/crypto"
 	"strings"
 	"testing"
 )
@@ -122,19 +123,41 @@ func TestMultiTablePlainColumnPaths(t *testing.T) {
 		"SELECT u.id FROM jm_people u JOIN users p ON u.id=p.id",
 		"SELECT id FROM jm_people WHERE id IN (SELECT user_id FROM users)",
 		"SELECT p.name FROM users p JOIN jm_people u ON p.id=u.id",
+		"SELECT u.phone, p.name FROM jm_people u JOIN users p ON u.id=p.id",
+		"SELECT u.* FROM jm_people u JOIN users p ON u.id=p.id",
 	} {
 		if _, err := Build(db, query); err != nil {
 			t.Errorf("safe query rejected %q: %v", query, err)
 		}
 	}
 	for _, query := range []string{
-		"SELECT u.phone FROM jm_people u JOIN users p ON u.id=p.id",
-		"SELECT u.* FROM jm_people u JOIN users p ON u.id=p.id",
-		"SELECT phone FROM jm_people WHERE id IN (SELECT user_id FROM users)",
 		"SELECT u.phone FROM jm_people u JOIN users p ON u.phone=p.phone",
+		"SELECT COUNT(u.phone) FROM jm_people u JOIN users p ON u.id=p.id",
+		"SELECT u.phone FROM jm_people u JOIN users p ON u.id=p.id ORDER BY u.phone",
 	} {
 		if _, err := Build(db, query); err == nil {
 			t.Errorf("protected multi-table query allowed: %q", query)
 		}
+	}
+	same := db.Tables["jm_people"].Columns["phone"]
+	other, err := crypto.New("AES_LIKE", map[string]string{"aes-key-value": "different-key-123", "digest-algorithm-name": "SHA-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Tables["jm_alias"] = &config.Table{
+		Columns: map[string]*config.Column{
+			"id":    {Name: "id", Physical: "id"},
+			"phone": {Name: "phone", Physical: "phone_cipher", Codec: same.Codec, Like: true},
+		},
+		Physical: map[string]*config.Column{"phone_cipher": {Name: "phone", Physical: "phone_cipher", Codec: same.Codec, Like: true}},
+	}
+	joined, err := Build(db, "SELECT a.phone,b.phone FROM jm_people a JOIN jm_alias b ON a.phone=b.phone")
+	if err != nil || strings.Count(joined.SQL, "`phone_cipher`") != 4 {
+		t.Fatalf("compatible encrypted join: %+v %v", joined, err)
+	}
+	db.Tables["jm_alias"].Columns["phone"].Codec = other
+	db.Tables["jm_alias"].Physical["phone_cipher"].Codec = other
+	if _, err := Build(db, "SELECT a.phone FROM jm_people a JOIN jm_alias b ON a.phone=b.phone"); err == nil {
+		t.Fatal("incompatible encrypted join allowed")
 	}
 }

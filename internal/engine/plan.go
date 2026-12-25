@@ -136,6 +136,7 @@ type planner struct {
 	dialect   dialect.Dialect
 	table     *config.Table
 	database  *config.Database
+	sources   map[string]*config.Table
 	allowed   map[*ast.ColumnName]bool
 	offsets   []int
 	changed   bool
@@ -158,7 +159,7 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	if err != nil {
 		return nil, errors.New("invalid or unsupported SQL")
 	}
-	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}, Counts: map[*config.Column]int{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db}
+	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}, Counts: map[*config.Column]int{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}}
 	tables := 0
 	var tableName string
 	schema := func(s *ast.CIStr) error {
@@ -178,6 +179,17 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	}
 	err = scan(stmt, func(n ast.Node) error {
 		switch x := n.(type) {
+		case *ast.TableSource:
+			if tableNameNode, ok := x.Source.(*ast.TableName); ok {
+				if tab := db.Tables[tableNameNode.Name.L]; tab != nil {
+					alias := x.AsName.L
+					if alias == "" {
+						alias = tableNameNode.Name.L
+					}
+					p.sources[alias] = tab
+					p.sources[tableNameNode.Name.L] = tab
+				}
+			}
 		case *ast.TableName:
 			tables++
 			if err := schema(&x.Schema); err != nil {
@@ -235,7 +247,7 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		return nil, unsupported
 	}
 	if multipleTables {
-		if _, isSelect := stmt.(*ast.SelectStmt); !isSelect || !multiTableSafe(db, stmt) {
+		if _, isSelect := stmt.(*ast.SelectStmt); !isSelect {
 			return nil, unsupported
 		}
 	}
@@ -305,7 +317,9 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		} else {
 			p.Operation = "ENCRYPT"
 		}
-		if p.table != nil && !multipleTables {
+		if p.table != nil && multipleTables {
+			err = p.dmlSelect(stmt)
+		} else if p.table != nil {
 			if ins, ok := stmt.(*ast.InsertStmt); ok && ins.Select == nil && len(ins.Columns) == 0 && columns != nil {
 				names, err := columns(tableName)
 				if err != nil {
@@ -633,6 +647,173 @@ func (p *planner) preparePrimaryFromWhere(where ast.ExprNode) {
 func EncodePrimaryParts(parts []string) string {
 	encoded, _ := json.Marshal(parts)
 	return string(encoded)
+}
+
+func (p *planner) resolveColumn(name *ast.ColumnName) (*config.Column, error) {
+	if name == nil {
+		return nil, nil
+	}
+	if name.Table.L != "" {
+		table := p.sources[name.Table.L]
+		if table == nil {
+			return nil, nil
+		}
+		if column := table.Columns[name.Name.L]; column != nil && (column.Codec != nil || column.Mask != nil) {
+			return column, nil
+		}
+		if table.Physical[name.Name.L] != nil || strings.HasSuffix(name.Name.O, "@@@") {
+			return nil, unsupported
+		}
+		return nil, nil
+	}
+	var resolved *config.Column
+	for _, table := range p.sources {
+		if column := table.Columns[name.Name.L]; column != nil && (column.Codec != nil || column.Mask != nil) {
+			if resolved != nil && resolved != column {
+				return nil, unsupported
+			}
+			resolved = column
+		}
+	}
+	if resolved == nil {
+		for _, table := range p.sources {
+			if table.Physical[name.Name.L] != nil || strings.HasSuffix(name.Name.O, "@@@") {
+				return nil, unsupported
+			}
+		}
+	}
+	return resolved, nil
+}
+
+func (p *planner) multiColumn(expression ast.ExprNode) (*ast.ColumnNameExpr, *config.Column, error) {
+	columnExpr, ok := expression.(*ast.ColumnNameExpr)
+	if !ok {
+		return nil, nil, nil
+	}
+	column, err := p.resolveColumn(columnExpr.Name)
+	return columnExpr, column, err
+}
+
+// dmlSelect handles protected columns in joins and subqueries. Cipher columns
+// can be joined only when their deterministic formats and key material match.
+func (p *planner) dmlSelect(stmt ast.StmtNode) error {
+	allow := func(expression ast.ExprNode) (*ast.ColumnNameExpr, *config.Column, error) {
+		columnExpr, column, err := p.multiColumn(expression)
+		if err != nil {
+			return nil, nil, err
+		}
+		if columnExpr != nil && column != nil {
+			p.allow(columnExpr.Name)
+		}
+		return columnExpr, column, nil
+	}
+	compareColumns := func(left, right ast.ExprNode) (bool, error) {
+		leftExpr, leftColumn, err := allow(left)
+		if err != nil {
+			return false, err
+		}
+		rightExpr, rightColumn, err := allow(right)
+		if err != nil {
+			return false, err
+		}
+		if leftColumn == nil && rightColumn == nil {
+			return leftExpr != nil && rightExpr != nil, nil
+		}
+		if leftExpr == nil || rightExpr == nil {
+			return false, nil
+		}
+		if leftColumn != nil && rightColumn != nil {
+			if leftColumn.Codec != nil || rightColumn.Codec != nil {
+				if !leftColumn.Codec.Compatible(rightColumn.Codec) {
+					return false, unsupported
+				}
+			}
+			return true, nil
+		}
+		protected := leftColumn
+		if protected == nil {
+			protected = rightColumn
+		}
+		if protected.Codec != nil {
+			return false, unsupported
+		}
+		return true, nil
+	}
+	err := scan(stmt, func(node ast.Node) error {
+		switch value := node.(type) {
+		case *ast.SelectField:
+			if value.Expr != nil {
+				_, _, err := allow(value.Expr)
+				return err
+			}
+		case *ast.IsNullExpr:
+			_, _, err := allow(value.Expr)
+			return err
+		case *ast.BinaryOperationExpr:
+			if value.Op != opcode.EQ && value.Op != opcode.NE && value.Op != opcode.NullEQ {
+				return nil
+			}
+			compared, err := compareColumns(value.L, value.R)
+			if err != nil || compared {
+				return err
+			}
+			// Exactly one side is a protected column and the other must be a
+			// literal or parameter that can be encrypted with its codec.
+			if _, column, _ := p.multiColumn(value.L); column != nil {
+				p.allow(value.L.(*ast.ColumnNameExpr).Name)
+				return p.value(column, value.R, false)
+			}
+			if _, column, _ := p.multiColumn(value.R); column != nil {
+				p.allow(value.R.(*ast.ColumnNameExpr).Name)
+				return p.value(column, value.L, false)
+			}
+		case *ast.PatternInExpr:
+			if columnExpr, column, err := allow(value.Expr); err != nil || column == nil || value.Sel != nil {
+				return err
+			} else if column != nil {
+				for _, item := range value.List {
+					if _, otherColumn, _ := p.multiColumn(item); otherColumn != nil {
+						if column.Codec != nil || otherColumn.Codec != nil {
+							return unsupported
+						}
+						continue
+					}
+					if err := p.value(column, item, false); err != nil {
+						return err
+					}
+				}
+				_ = columnExpr
+			}
+		case *ast.PatternLikeOrIlikeExpr:
+			_, column, err := allow(value.Expr)
+			if err != nil {
+				return err
+			}
+			if column != nil {
+				if value.EscapeExplicit {
+					return unsupported
+				}
+				return p.value(column, value.Pattern, true)
+			}
+		case *ast.ColumnName:
+			column, err := p.resolveColumn(value)
+			if err != nil {
+				return err
+			}
+			if column != nil {
+				if !p.allowed[value] {
+					return unsupported
+				}
+				if column.Physical != column.Name {
+					value.Name = ast.NewCIStr(column.Physical)
+					p.changed = true
+				}
+			}
+		}
+		return nil
+	})
+	p.currentPK = ""
+	return err
 }
 
 func (p *planner) dml(stmt ast.StmtNode) error {
