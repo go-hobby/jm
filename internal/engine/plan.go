@@ -991,6 +991,28 @@ func (p *planner) ddl(stmt ast.StmtNode) error {
 			if isVirtual(spec.NewColumnName) {
 				return unsupported
 			}
+			if spec.Tp == ast.AlterTableModifyColumn && len(spec.NewColumns) == 1 {
+				currentName := spec.OldColumnName
+				if currentName == nil {
+					currentName = spec.NewColumns[0].Name
+				}
+				if protected := p.column(currentName); protected != nil &&
+					strings.EqualFold(spec.NewColumns[0].Name.Name.L, protected.Name) {
+					hasComment := false
+					for _, option := range spec.NewColumns[0].Options {
+						if option.Tp == ast.ColumnOptionComment {
+							hasComment = true
+						}
+					}
+					if hasComment {
+						// GORM AutoMigrate emits MODIFY ... COMMENT on every
+						// startup. Keep the configured encrypted physical
+						// storage intact instead of shrinking or renaming it.
+						p.changed = true
+						continue
+					}
+				}
+			}
 			if spec.Tp == ast.AlterTableRenameTable || p.column(spec.OldColumnName) != nil || p.column(spec.NewColumnName) != nil {
 				return unsupported
 			}

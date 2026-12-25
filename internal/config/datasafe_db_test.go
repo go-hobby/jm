@@ -7,7 +7,7 @@ import (
 
 func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
 	rows := dataSafeRows{
-		Sources: []dataSafeSource{{ID: 1, Name: "test", Type: "mysql", IP: "127.0.0.1", Port: 3306, DBName: "physical", Username: "backend", Password: "secret"}},
+		Sources: []dataSafeSource{{ID: 1, Name: "test", Type: "mysql", IP: "127.0.0.1", Port: 3306, DBName: "physical", Username: "backend", Password: "secret", CAPath: "/etc/ssl/mysql-ca.pem", TLSVersion: "TLSv1.2"}},
 		Algorithms: []dataSafeAlgorithm{
 			{ID: 1, Name: "AES LIKE", Value: "AES_LIKE", Keys: "0123456789abcdef", Type: 1, Achieve: 1},
 			{ID: 2, Name: "MD5", Value: "MD5", Type: 2, Achieve: 1},
@@ -26,6 +26,9 @@ func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
 	}
 	if snapshot.DB["test"] == nil || snapshot.Global.Cluster.ConfigSource != "datasafe-db" {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	if !snapshot.DB["test"].Source.TLS || snapshot.DB["test"].Source.CAPath != "/etc/ssl/mysql-ca.pem" || snapshot.DB["test"].Source.TLSVersion != "TLSv1.2" {
+		t.Fatalf("data source TLS settings were not preserved: %+v", snapshot.DB["test"].Source)
 	}
 	table := snapshot.DB["test"].Tables["users"]
 	jump := table.Columns["phone"]

@@ -71,18 +71,26 @@ func (r *Runtime) RecordSQL(record audit.SQLRecord) {
 }
 
 func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Database, plan *engine.Plan, counts map[*config.Column]int, pairs []engine.ValuePair) {
-	if r.Audit != nil {
-		r.Audit.Record(db, plan, counts)
-	}
-	if r.DBAudit == nil || plan == nil {
-		return
-	}
-	operation := "ENCRYPT"
-	if plan.Operation == "DECRYPT" {
+	if plan == nil || plan.Operation == "DECRYPT" {
 		// Recovery records capture the write-time plaintext/ciphertext pair.
 		// Decrypting a value for SELECT must not create a second record.
 		return
 	}
+	if r.Audit != nil {
+		writeCounts := make(map[*config.Column]int)
+		for _, pair := range pairs {
+			if pair.Column != nil && pair.Column.Codec != nil {
+				writeCounts[pair.Column]++
+			}
+		}
+		if len(writeCounts) != 0 {
+			r.Audit.Record(db, plan, writeCounts)
+		}
+	}
+	if r.DBAudit == nil {
+		return
+	}
+	operation := "ENCRYPT"
 	seen := make(map[string]bool)
 	for _, pair := range pairs {
 		column := pair.Column

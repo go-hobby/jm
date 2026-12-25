@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/emmansun/gmsm v0.34.1
+	github.com/glebarez/sqlite v1.11.0
 	github.com/go-mysql-org/go-mysql v1.15.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20260504140133-511dba1dbe17

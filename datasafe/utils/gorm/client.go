@@ -359,6 +359,13 @@ func ensureMysqlTLS(dsn string) (string, error) {
 	return cfg.FormatDSN(), nil
 }
 
+// EnsureMysqlTLS registers the CA-backed TLS configuration referenced by a
+// MySQL DSN and returns a DSN that can be passed directly to database/sql or
+// go-mysql. It is shared by the unified jm configuration and audit writers.
+func EnsureMysqlTLS(dsn string) (string, error) {
+	return ensureMysqlTLS(dsn)
+}
+
 func hasExplicitTLSParam(cfg *goMysql.Config) bool {
 	if cfg.TLSConfig != "" {
 		return true
@@ -392,6 +399,12 @@ func buildMysqlTLSConfig(caPath string, serverName string, tlsVersion string) (*
 		RootCAs:      rootCAs,
 		ServerName:   serverName,
 	}, nil
+}
+
+// BuildMysqlTLSConfig builds the same CA-validated TLS configuration used by
+// DataSafe for direct backend proxy connections.
+func BuildMysqlTLSConfig(caPath, serverName, tlsVersion string) (*tls.Config, error) {
+	return buildMysqlTLSConfig(caPath, serverName, tlsVersion)
 }
 
 func firstNonEmpty(values ...string) string {

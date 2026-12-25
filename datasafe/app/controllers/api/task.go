@@ -1,14 +1,19 @@
 package api
 
 import (
+	"context"
+	"data-safe/app/common"
 	"data-safe/app/global/consts"
 	"data-safe/app/global/variable"
 	"data-safe/app/model"
+	"data-safe/app/taskrunner"
 	"data-safe/utils/gorm"
 	"data-safe/utils/response"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -151,7 +156,11 @@ func (*Task) Details(c *gin.Context) {
 		data.Task.Address = fmt.Sprintf("jdbc:%s://%s:%v/%s", cnfDataSource.Type, cnfDataSource.Ip, cnfDataSource.Port, cnfDataSource.Dbname)
 	}
 	if task.Type == 1 || task.Type == 2 {
-		data.Task.Sh = fmt.Sprintf("cd "+variable.Dir+"; ./srun4kEncryptionCli encryption --taskid %s", task.TaskId)
+		if taskrunner.Available() {
+			data.Task.Sh = "由统一 jm 进程分批执行，无需外部 CLI"
+		} else {
+			data.Task.Sh = fmt.Sprintf("cd "+variable.Dir+"; ./srun4kEncryptionCli encryption --taskid %s", task.TaskId)
+		}
 	}
 	response.Success(c, consts.CurdStatusOkMsg, data)
 	return
@@ -230,6 +239,25 @@ func (*Task) Exec(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源连接失败，错误已记录到任务日志", "")
 		return
 	}
+	if taskrunner.Available() {
+		now := time.Now().Unix()
+		result := variable.GormDb.Model(new(model.CnfTaskModel)).
+			Where("id = ? AND status IN ?", data.ID, []int8{model.TaskStatusPending, model.TaskStatusError}).
+			UpdateColumns(map[string]any{
+				"status": model.TaskStatusRunning, "prop": "0.00", "duration": 0, "updated_at": now,
+			})
+		if result.Error != nil || result.RowsAffected != 1 {
+			response.Fail(c, consts.ServerOccurredErrorCode, "任务状态已变化，无法启动", "")
+			return
+		}
+		spec := taskrunner.Spec{
+			ID: data.ID, TaskID: data.TaskId, Type: data.Type, DataSourceID: data.DataSourceId,
+			DataSourceName: cnfDataSource.Name, StrategyIDs: data.StrategyIds,
+		}
+		go runUnifiedBatchTask(data, spec)
+		response.Success(c, consts.CurdStatusOkMsg, nil)
+		return
+	}
 	cliPath := filepath.Join(variable.Dir, "srun4kEncryptionCli")
 	cmd := exec.Command(cliPath, "encryption", "--taskid", data.TaskId)
 	if err := cmd.Start(); err != nil {
@@ -269,4 +297,66 @@ func (*Task) Exec(c *gin.Context) {
 	}()
 	response.Success(c, consts.CurdStatusOkMsg, nil)
 	return
+}
+
+func runUnifiedBatchTask(task model.CnfTaskModel, spec taskrunner.Spec) {
+	started := time.Now()
+	progress := func(update taskrunner.Progress) {
+		percent := float64(0)
+		if update.Total > 0 {
+			percent = float64(update.Completed) * 100 / float64(update.Total)
+		}
+		if percent > 99 {
+			percent = 99
+		}
+		variable.GormDb.Model(new(model.CnfTaskModel)).
+			Where("id = ? AND status = ?", task.ID, model.TaskStatusRunning).
+			UpdateColumns(map[string]any{
+				"prop": fmt.Sprintf("%.2f", percent), "duration": int64(time.Since(started).Seconds()),
+				"updated_at": time.Now().Unix(),
+			})
+	}
+	count, err := taskrunner.Execute(context.Background(), spec, progress)
+	if err == nil && spec.Type == 2 {
+		err = disableDecryptedStrategies(spec.StrategyIDs)
+	}
+	if err != nil {
+		operation := "执行全量加密任务"
+		if spec.Type == 2 {
+			operation = "执行全量解密任务"
+		}
+		_ = model.RecordTaskError(task.TaskId, "批量任务", operation, "", err)
+		variable.GormDb.Model(new(model.CnfTaskModel)).
+			Where("id = ? AND status = ?", task.ID, model.TaskStatusRunning).
+			UpdateColumns(map[string]any{
+				"status": model.TaskStatusError, "updated_at": time.Now().Unix(),
+				"duration": int64(time.Since(started).Seconds()),
+			})
+		return
+	}
+	variable.GormDb.Model(new(model.CnfTaskModel)).
+		Where("id = ? AND status = ?", task.ID, model.TaskStatusRunning).
+		UpdateColumns(map[string]any{
+			"status": model.TaskStatusSuccess, "data_count": count, "prop": "100.00",
+			"duration": int64(time.Since(started).Seconds()), "updated_at": time.Now().Unix(),
+		})
+}
+
+func disableDecryptedStrategies(strategyIDs string) error {
+	var ids []int64
+	for _, text := range strings.Split(strategyIDs, ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("任务没有选择有效策略")
+	}
+	if err := variable.GormDb.Model(new(model.CnfStrategyModel)).Where("id IN ?", ids).Update("status", 0).Error; err != nil {
+		return fmt.Errorf("停用已解密策略: %w", err)
+	}
+	if err := common.RestartProxy(); err != nil {
+		return fmt.Errorf("刷新代理策略: %w", err)
+	}
+	return nil
 }

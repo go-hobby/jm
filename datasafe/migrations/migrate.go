@@ -129,6 +129,11 @@ var registeredMigrations = []migration{
 		description: "add multiple data source ids for ShardingSphere applications",
 		up:          addShardingSphereDataSourceIds,
 	},
+	{
+		version:     "202612250013_add_sql_audit_menu",
+		description: "add SQL execution audit menu and role permissions",
+		up:          seedSQLAuditMenuAndPermissions,
+	},
 }
 
 func addShardingSphereDataSourceIds(db *gorm.DB) error {

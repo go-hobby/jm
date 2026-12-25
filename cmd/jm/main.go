@@ -22,13 +22,16 @@ import (
 	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
 	"github.com/go-hobby/jm/internal/migration"
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	dsbackup "data-safe/app/backup"
 	dscommon "data-safe/app/common"
+	dsapi "data-safe/app/controllers/api"
 	"data-safe/app/global/variable"
 	dsmodel "data-safe/app/model"
 	dsbootstrap "data-safe/bootstrap"
 	"data-safe/route"
+	dsgorm "data-safe/utils/gorm"
 )
 
 type options struct {
@@ -79,7 +82,9 @@ func main() {
 }
 
 func runUnified(opts options) error {
-	applyDataSafeDSN()
+	if err := applyDataSafeDSN(); err != nil {
+		return err
+	}
 	var security *tls.Config
 	if opts.cert != "" || opts.key != "" {
 		pair, err := tls.LoadX509KeyPair(opts.cert, opts.key)
@@ -103,19 +108,12 @@ func runUnified(opts options) error {
 		return err
 	}
 	defer runner.Close()
+	registerBatchTaskExecutor(runner)
 	if err := initializeAudit(ctx, runner); err != nil {
 		return err
 	}
 	if runner.DBAudit != nil {
 		defer runner.DBAudit.Close()
-	}
-	if endpoint := os.Getenv("JM_AUDIT_URL"); endpoint != "" {
-		key := os.Getenv("JM_AUDIT_SIGN_KEY")
-		if key == "" {
-			return errors.New("missing JM_AUDIT_SIGN_KEY")
-		}
-		runner.Audit = audit.New(endpoint, key)
-		defer runner.Audit.Close()
 	}
 	if _, portText, splitErr := net.SplitHostPort(opts.listen); splitErr == nil {
 		if port, parseErr := strconv.Atoi(portText); parseErr == nil {
@@ -124,6 +122,19 @@ func runUnified(opts options) error {
 	}
 	management := startDataSafe(opts.dataSafeListen)
 	defer management.Close()
+	endpoint := strings.TrimSpace(os.Getenv("JM_AUDIT_URL"))
+	key := strings.TrimSpace(os.Getenv("JM_AUDIT_SIGN_KEY"))
+	if endpoint == "" {
+		endpoint = dataSafeReportEndpoint(opts.dataSafeListen)
+		key = dsapi.ReportSignKey
+	}
+	if endpoint != "" {
+		if key == "" {
+			return errors.New("missing JM_AUDIT_SIGN_KEY")
+		}
+		runner.Audit = audit.New(endpoint, key)
+		defer runner.Audit.Close()
+	}
 	ln, err := net.Listen("tcp", opts.listen)
 	if err != nil {
 		return err
@@ -201,22 +212,41 @@ func clusterDefaults(confDirectory string) config.Cluster {
 	}
 }
 
-func applyDataSafeDSN() {
+func applyDataSafeDSN() error {
 	_ = os.Setenv("JM_NATIVE_CONFIG_SOURCE", "1")
 	if os.Getenv("JM_DATASAFE_DSN") != "" {
-		return
+		return nil
 	}
 	conf := variable.Conf
 	if conf["username"] == "" || conf["hostname"] == "" || conf["dbname"] == "" {
-		return
+		return nil
 	}
 	port := conf["port"]
 	if port == "" {
 		port = "3306"
 	}
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4",
-		conf["username"], conf["password"], conf["hostname"], port, conf["dbname"])
-	_ = os.Setenv("JM_DATASAFE_DSN", dsn)
+	dsn := dsgorm.BuildMysqlDSN(
+		conf["username"], conf["password"], conf["hostname"], port, conf["dbname"], "5s",
+		conf["mysql_tls_ca_file"], conf["mysql_tls_version"],
+	)
+	mysqlConfig, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		return fmt.Errorf("build DataSafe DSN: %w", err)
+	}
+	mysqlConfig.Timeout = 5 * time.Second
+	mysqlConfig.ReadTimeout = 5 * time.Second
+	mysqlConfig.WriteTimeout = 5 * time.Second
+	if mysqlConfig.Params == nil {
+		mysqlConfig.Params = make(map[string]string)
+	}
+	mysqlConfig.Params["charset"] = "utf8mb4"
+	dsn, err = dsgorm.EnsureMysqlTLS(mysqlConfig.FormatDSN())
+	if err != nil {
+		return err
+	}
+	if err := os.Setenv("JM_DATASAFE_DSN", dsn); err != nil {
+		return err
+	}
 	_ = os.Setenv("JM_AUDIT_SPOOL_DIR", envDefault("JM_AUDIT_SPOOL_DIR", "/tmp/jm-audit-spool"))
 	if os.Getenv("SRUN_PROXY_RELOAD_MODE") == "" {
 		_ = os.Setenv("SRUN_PROXY_RELOAD_MODE", "container")
@@ -224,10 +254,13 @@ func applyDataSafeDSN() {
 	reloadFile := envDefault("JM_PROXY_RELOAD_FILE", "/tmp/jm-proxy-reload")
 	_ = os.Setenv("JM_PROXY_RELOAD_FILE", reloadFile)
 	_ = os.Setenv("SRUN_PROXY_RELOAD_FILE", reloadFile)
+	return nil
 }
 
 func loadConfiguration(confDirectory string) (*config.Snapshot, error) {
-	applyDataSafeDSN()
+	if err := applyDataSafeDSN(); err != nil {
+		return nil, err
+	}
 	if bootstrap, err := config.LoadBootstrap(confDirectory); err == nil && bootstrap.Cluster.ConfigSource == "datasafe" {
 		token := os.Getenv("JM_DATASAFE_TOKEN")
 		if token == "" {
@@ -247,7 +280,9 @@ func loadConfiguration(confDirectory string) (*config.Snapshot, error) {
 
 func runMigration(opts options) error {
 	ctx := context.Background()
-	applyDataSafeDSN()
+	if err := applyDataSafeDSN(); err != nil {
+		return err
+	}
 	snapshot, err := loadConfiguration(opts.conf)
 	if err != nil {
 		return err
@@ -286,4 +321,15 @@ func hostname() string {
 		return "jm-node"
 	}
 	return name
+}
+
+func dataSafeReportEndpoint(listen string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listen))
+	if err != nil || port == "" {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/admin/report"
 }

@@ -46,6 +46,8 @@ type Source struct {
 	Timeout                 int    `yaml:"connectionTimeoutMilliseconds"`
 	Address, Schema         string `yaml:"-"`
 	TLS                     bool   `yaml:"-"`
+	CAPath                  string `yaml:"caPath"`
+	TLSVersion              string `yaml:"mysqlTLSVersion"`
 }
 type Database struct {
 	MariaDB       bool
@@ -286,6 +288,9 @@ func parseDatabase(b []byte) (*Database, error) {
 		src.Address = net.JoinHostPort(u.Hostname(), port)
 		src.Schema = u.Path[1:]
 		src.TLS = strings.EqualFold(u.Query().Get("useSSL"), "true") || strings.EqualFold(u.Query().Get("requireSSL"), "true")
+		if strings.TrimSpace(src.CAPath) != "" {
+			src.TLS = true
+		}
 		if src.Max == 0 {
 			src.Max = 64
 		}

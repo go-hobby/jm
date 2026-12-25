@@ -94,4 +94,54 @@ func TestMigrateVerifyRestore(t *testing.T) {
 	if phoneRaw != "13800138000" || noteRaw != "张三" {
 		t.Fatalf("restore mismatch: %q %q", phoneRaw, noteRaw)
 	}
+
+	// Encrypt only the selected strategy column.
+	selected := migration.Options{
+		BackupPath: filepath.Join(t.TempDir(), "phone-only.jsonl"), BatchSize: 1,
+		Selection: map[string]map[string]bool{"jm_migration_people": {"phone": true}},
+	}
+	if migrated, err := runner.Migrate(context.Background(), selected); err != nil || migrated != 2 {
+		t.Fatalf("selected migrate=%d err=%v", migrated, err)
+	}
+	if err := db.QueryRow("SELECT phone,note FROM jm_migration_people WHERE id=1").Scan(&phoneRaw, &noteRaw); err != nil {
+		t.Fatal(err)
+	}
+	if phoneRaw == "13800138000" || noteRaw != "张三" {
+		t.Fatalf("selected migrate touched wrong columns: %q %q", phoneRaw, noteRaw)
+	}
+	if restored, err := runner.Restore(context.Background(), selected); err != nil || restored != 2 {
+		t.Fatalf("selected restore=%d err=%v", restored, err)
+	}
+
+	// Encrypt both columns, then decrypt only phone. Verify and restore must
+	// understand the backup direction and keep the unselected note encrypted.
+	full := migration.Options{BackupPath: filepath.Join(t.TempDir(), "full-again.jsonl"), BatchSize: 1}
+	if migrated, err := runner.Migrate(context.Background(), full); err != nil || migrated != 2 {
+		t.Fatalf("second full migrate=%d err=%v", migrated, err)
+	}
+	phoneDecrypt := migration.Options{
+		BackupPath: filepath.Join(t.TempDir(), "phone-decrypt.jsonl"), BatchSize: 1,
+		Selection: map[string]map[string]bool{"jm_migration_people": {"phone": true}},
+	}
+	if decrypted, err := runner.Decrypt(context.Background(), phoneDecrypt); err != nil || decrypted != 2 {
+		t.Fatalf("selected decrypt=%d err=%v", decrypted, err)
+	}
+	if err := db.QueryRow("SELECT phone,note FROM jm_migration_people WHERE id=1").Scan(&phoneRaw, &noteRaw); err != nil {
+		t.Fatal(err)
+	}
+	if phoneRaw != "13800138000" || !strings.HasSuffix(noteRaw, "|^|") {
+		t.Fatalf("selected decrypt mismatch: %q %q", phoneRaw, noteRaw)
+	}
+	if verified, err := runner.Verify(context.Background(), phoneDecrypt); err != nil || verified != 2 {
+		t.Fatalf("decrypt verify=%d err=%v", verified, err)
+	}
+	if restored, err := runner.Restore(context.Background(), phoneDecrypt); err != nil || restored != 2 {
+		t.Fatalf("decrypt rollback=%d err=%v", restored, err)
+	}
+	if err := db.QueryRow("SELECT phone,note FROM jm_migration_people WHERE id=1").Scan(&phoneRaw, &noteRaw); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(phoneRaw, "|^|") || !strings.HasSuffix(noteRaw, "|^|") {
+		t.Fatalf("decrypt rollback did not restore ciphertext: %q %q", phoneRaw, noteRaw)
+	}
 }

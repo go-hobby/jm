@@ -22,7 +22,7 @@ type CnfTaskModel struct {
 	ID           int64  `json:"id" gorm:"id"`                         // ID
 	TaskId       string `json:"task_id" gorm:"task_id"`               // ID
 	Type         int8   `json:"type" gorm:"type"`                     // 类型 1:加密 2:解密
-	AlgoId       int64  `json:"-" gorm:"-"`                           // 对应cnf_algo表ID
+	AlgoId       int64  `json:"-" gorm:"algo_id"`                     // 对应cnf_algo表ID
 	CreatedAt    int64  `json:"created_at" gorm:"created_at"`         // 创建时间
 	UpdatedAt    int64  `json:"updated_at" gorm:"updated_at"`         // 更新时间
 	DataCount    int64  `json:"data_count" gorm:"data_count"`         // 影响数据量

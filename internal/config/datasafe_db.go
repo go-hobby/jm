@@ -163,14 +163,19 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			return nil, fmt.Errorf("unsupported DataSafe source type %q", source.Type)
 		}
 		sourceNames[source.ID] = source.Name
+		useSSL := "false"
+		if strings.TrimSpace(source.CAPath) != "" {
+			useSSL = "true"
+		}
 		databases[source.Name] = &Database{
 			Name: source.Name,
 			Source: Source{
-				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false", source.IP, source.Port, source.DBName),
+				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL),
 				Username: source.Username, Password: source.Password, Type: "mysql",
 				Max: 64, Timeout: 5000,
 				Address: fmt.Sprintf("%s:%d", source.IP, source.Port), Schema: source.DBName,
-				TLS: strings.TrimSpace(source.CAPath) != "",
+				TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
+				TLSVersion: strings.TrimSpace(source.TLSVersion),
 			},
 			Tables: make(map[string]*Table),
 		}

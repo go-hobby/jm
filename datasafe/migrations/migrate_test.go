@@ -65,7 +65,7 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 
 	assertRowCount(t, db, &cnfAlgo{}, 14)
-	assertRowCount(t, db, &rabcMenu{}, 44)
+	assertRowCount(t, db, &rabcMenu{}, 45)
 	assertRowCount(t, db, &rabcRole{}, 2)
 	assertRowCount(t, db, &rabcPermission{}, 2)
 	assertRowCount(t, db, &ssUser{}, 1)

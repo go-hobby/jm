@@ -219,6 +219,44 @@ func seedProxyRuntimeSettingsMenusAndPermissions(db *gorm.DB) error {
 	return nil
 }
 
+func seedSQLAuditMenuAndPermissions(db *gorm.DB) error {
+	for _, menu := range defaultMenus() {
+		if menu.ID != 45 {
+			continue
+		}
+		if err := createDefaultIfMissing(db, &menu, menu.ID); err != nil {
+			return err
+		}
+	}
+	var permissions []rabcPermission
+	if err := db.Where("role_id IN ?", []int64{1, 2}).Find(&permissions).Error; err != nil {
+		return fmt.Errorf("load role permissions for SQL audit: %w", err)
+	}
+	for index := range permissions {
+		seen := make(map[int64]bool)
+		var ordered []int64
+		for _, value := range strings.Split(permissions[index].MenuIDs, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err == nil && id > 0 && !seen[id] {
+				seen[id] = true
+				ordered = append(ordered, id)
+			}
+		}
+		if !seen[45] {
+			ordered = append(ordered, 45)
+		}
+		parts := make([]string, len(ordered))
+		for i, id := range ordered {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		if err := db.Model(&rabcPermission{}).Where("id = ?", permissions[index].ID).
+			Update("menu_ids", strings.Join(parts, ",")).Error; err != nil {
+			return fmt.Errorf("update SQL audit permission: %w", err)
+		}
+	}
+	return nil
+}
+
 func defaultAlgorithms() ([]cnfAlgo, error) {
 	rows := []cnfAlgo{
 		defaultAlgorithm(1, "AES算法", "AES", 1, 2),
@@ -323,6 +361,7 @@ func defaultMenus() []rabcMenu {
 		defaultMenu(42, "删除备份", 38, "/backup", "/admin/backup", 3, "DELETE", 0),
 		defaultMenu(43, "运行设置", 0, "/runtimeSettings", "/admin/proxy-settings", 9, "GET", 1),
 		defaultMenu(44, "修改运行设置", 43, "/runtimeSettings", "/admin/proxy-settings", 3, "PUT", 0),
+		defaultMenu(45, "SQL执行记录", 0, "/sqlAudit", "/admin/sqlAudit", 7, "GET", 1),
 	}
 }
 

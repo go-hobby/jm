@@ -152,6 +152,10 @@ func TestVirtualLikeDDL(t *testing.T) {
 	if err != nil || !noop.Noop {
 		t.Fatalf("virtual add: %+v, %v", noop, err)
 	}
+	sync, err := Build(db, "ALTER TABLE jm_people MODIFY COLUMN phone VARCHAR(64) COMMENT '手机号'")
+	if err != nil || !sync.Noop {
+		t.Fatalf("protected ORM metadata sync: %+v, %v", sync, err)
+	}
 }
 
 func TestMultiTablePlainColumnPaths(t *testing.T) {

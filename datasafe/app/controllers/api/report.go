@@ -11,7 +11,12 @@ import (
 	"strings"
 )
 
-const signKey = "EEkCdT2n6ERRHVzj0Pt8ToPRmPOh9n0hJpqJhTUjur1ptqJbInzMY8qYpF6jOsaF"
+// ReportSignKey is also used by the unified jm process for its internal
+// DataSafe statistics report. It authenticates the legacy report protocol;
+// management APIs continue to use their separate JWT authentication.
+const ReportSignKey = "EEkCdT2n6ERRHVzj0Pt8ToPRmPOh9n0hJpqJhTUjur1ptqJbInzMY8qYpF6jOsaF"
+
+const signKey = ReportSignKey
 
 type Report struct {
 }
@@ -89,5 +94,5 @@ func parseReportCount(value string) int64 {
 }
 
 func isValidReportSignKey(value string) bool {
-	return signKey == value
+	return ReportSignKey == value
 }

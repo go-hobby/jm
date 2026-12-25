@@ -1,0 +1,37 @@
+package api
+
+import (
+	"data-safe/app/global/consts"
+	"data-safe/app/model"
+	"data-safe/utils/response"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+type SQLAudit struct{}
+
+func (*SQLAudit) List(c *gin.Context) {
+	params := struct {
+		Page   int    `form:"page"`
+		Size   int    `form:"size"`
+		Status string `form:"status"`
+		Search string `form:"search"`
+	}{}
+	if err := c.ShouldBindQuery(&params); err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, consts.ValidatorParamsCheckFailMsg, "")
+		return
+	}
+	if params.Page < 1 {
+		params.Page = 1
+	}
+	if params.Size < 1 {
+		params.Size = 20
+	}
+	rows, total, err := model.SQLAuditRecord{}.List(params.Page, params.Size, strings.ToLower(strings.TrimSpace(params.Status)), strings.TrimSpace(params.Search))
+	if err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "读取 SQL 审计记录失败："+err.Error(), "")
+		return
+	}
+	response.Success(c, consts.CurdStatusOkMsg, map[string]any{"list": rows, "count": total})
+}

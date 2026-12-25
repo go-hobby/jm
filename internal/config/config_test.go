@@ -17,6 +17,22 @@ func TestInvalidRule(t *testing.T) {
 		}
 	}
 }
+
+func TestCAPathEnablesTLS(t *testing.T) {
+	data, err := os.ReadFile("../../example/database-encrypt-demo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := strings.Replace(string(data), "maxPoolSize: 20",
+		"maxPoolSize: 20\n    caPath: /etc/ssl/mysql-ca.pem\n    mysqlTLSVersion: TLSv1.2", 1)
+	db, err := parseDatabase([]byte(configured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !db.Source.TLS || db.Source.CAPath != "/etc/ssl/mysql-ca.pem" || db.Source.TLSVersion != "TLSv1.2" {
+		t.Fatalf("YAML CA settings were not applied: %+v", db.Source)
+	}
+}
 func TestGrants(t *testing.T) {
 	s, e := Load("../../example")
 	if e != nil {
