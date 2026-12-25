@@ -6,7 +6,7 @@
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。
 - 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制，SHA-256 `cc2df83357eb07bf743019fe60c6657699b40417faccebc8506ee5fb77f77231`。
-- 当前版本 SHA-256：`db68ee901e4f9f713fbb64f9130faab2fdc17e4a35d71acc8a21ac178a7060ac`，新增 SSL、SQL执行记录页面、Dashboard 自动统计和进程内全量加解密任务。
+- 当前版本 SHA-256：`da43db4296b6a2052698da5b6da1194711eed548cf6c921b361d08fa08591ef5`，新增 SSL、SQL执行记录页面、Dashboard 自动统计、进程内全量加解密任务和默认 7 天审计保留清理。
 - systemd 服务：`srun-jm.service`，已设为开机启动。
 - 监听：MySQL 代理 `0.0.0.0:3307`，DataSafe `0.0.0.0:8089`，健康与指标 `127.0.0.1:9307`。
 - 原 DataSafe 配置库：`127.0.0.1:3506/ss_config`，由 `/srun3/etc/srun4k-encryption/encrypt.conf` 读取，文件权限 `0600`，不生成 YAML 运行配置。
@@ -32,6 +32,7 @@
 - Dashboard 自动统计已验证：真实项目经代理加密写入后，`ss_count`、`ss_count_time` 和两个策略的 `data_count` 自动增长；页面 API 返回趋势和 TOP 数据。
 - 新增 DataSafe 全量任务会由统一 `jm` 进程执行，测试任务已验证创建、详情和删除；加密/解密、按列选择、备份校验与重跑已在隔离数据库端到端通过。
 - SSL CA 证书支持已部署到代理连接池、DataSafe 配置库 DSN、迁移直连和数据源测试路径；目标 MariaDB 当前 `have_ssl=DISABLED`，所以线上未启用 TLS，配置 CA 后会自动使用 SSL。
+- 审计保留期限已从 180 天调整为 7 天。清理按 `created_at` 索引分批删除 SQL 审计和字段审计，每分钟最多 10 批、每批 5000 行。
 
 ## 本次部署修复
 

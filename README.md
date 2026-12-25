@@ -63,7 +63,7 @@ bin/jm -mode restore -backup backup.jsonl
 - `global.yaml` 支持 `authority.users`、`DATABASE_PERMITTED` 的 `user-database-mappings`、`ALL_PERMITTED` 和版本号、版本后缀。可重复映射同一账号到多个逻辑库。来源主机匹配精确 IP 或 `%`，经过 L4 时看到的是代理地址。未选库时默认进入按名称排序的第一个授权库。事务中拒绝切库。
 - 每个 `database-encrypt-*.yaml` 对应一个逻辑库、一个 JDBC MySQL/MariaDB 数据源。使用 `maxPoolSize` 和 `connectionTimeoutMilliseconds`。DataSafe 生成的连接池大小按单节点使用，不再除以节点数。Java 线程池、联邦查询及缓存参数不生效。代理不记录 SQL 原文。
 - 默认只监听本机。配置 `-tls-cert server.crt -tls-key server.key` 后要求前端 TLS。后端 `useSSL=true` 或 `requireSSL=true` 使用系统信任链和主机名校验。Java PKCS12 信任库不能直接使用。给每个后端账号设置最小库级权限，特别是允许访问 information_schema 时。
-- SQL 和字段审计写入 `ss_config`。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；设置 `JM_AUDIT_RETENTION_DAYS` 自动清理旧记录。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。
+- SQL 和字段审计写入 `ss_config`。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；默认只保留最近 7 天，可用 `JM_AUDIT_RETENTION_DAYS` 覆盖，设为 `0` 可关闭清理。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。
 - `/livez` 返回存活状态，`/readyz` 用于摘流，`/metrics` 提供请求、错误、连接、池占用、预处理命中、延迟直方图和重载指标。查询速率可用 `rate(jm_queries_total[1m])`。健康端口没有鉴权，仅开放到管理网。
 
 ## 请求与状态

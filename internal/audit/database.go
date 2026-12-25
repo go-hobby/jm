@@ -23,6 +23,9 @@ import (
 )
 
 const maxAuditedSQLBytes = 1 << 20
+const defaultAuditRetentionDays = 7
+const auditCleanupBatchSize = 5000
+const auditCleanupMaxBatches = 10
 
 type SQLRecord struct {
 	Timestamp      time.Time
@@ -230,16 +233,28 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db.Close()
 		return nil, fmt.Errorf("create audit spool: %w", err)
 	}
-	var retention time.Duration
-	if days, parseErr := strconv.Atoi(strings.TrimSpace(os.Getenv("JM_AUDIT_RETENTION_DAYS"))); parseErr == nil && days > 0 {
-		retention = time.Duration(days) * 24 * time.Hour
-	}
+	retention := auditRetentionFromEnv()
 	writer := &DatabaseWriter{
 		db: db, queue: make(chan databaseEnvelope, 4096), done: make(chan struct{}),
 		cipher: valueCrypt, spoolDir: spoolDir, retention: retention,
 	}
 	go writer.run()
 	return writer, nil
+}
+
+func auditRetentionFromEnv() time.Duration {
+	value := strings.TrimSpace(os.Getenv("JM_AUDIT_RETENTION_DAYS"))
+	if value == "" {
+		return defaultAuditRetentionDays * 24 * time.Hour
+	}
+	days, err := strconv.Atoi(value)
+	if err != nil {
+		return defaultAuditRetentionDays * 24 * time.Hour
+	}
+	if days <= 0 {
+		return 0
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
@@ -381,9 +396,18 @@ func (w *DatabaseWriter) run() {
 		w.lastCleanup = time.Now()
 		cutoff := time.Now().UTC().Add(-w.retention)
 		for _, table := range []string{"jm_sql_audit", "jm_encrypt_audit"} {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_, _ = w.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE created_at < ? ORDER BY id LIMIT 5000", cutoff)
-			cancel()
+			for batch := 0; batch < auditCleanupMaxBatches; batch++ {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				result, err := w.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE created_at < ? ORDER BY id LIMIT ?", cutoff, auditCleanupBatchSize)
+				cancel()
+				if err != nil {
+					break
+				}
+				deleted, _ := result.RowsAffected()
+				if deleted < auditCleanupBatchSize {
+					break
+				}
+			}
 		}
 	}
 	for {

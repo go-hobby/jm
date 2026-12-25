@@ -10,6 +10,14 @@ export JM_SQL_AUDIT_DSN='user:password@tcp(db-host:3306)/ss_config?timeout=5s&re
 
 代理启动时自动创建或迁移 `jm_sql_audit`、`jm_encrypt_audit`。审计只异步写库；如果数据库不可用，查询继续服务，`jm_database_audit_dropped_total` 增加。
 
+## 保留期限与清理
+
+- SQL 审计和字段加密审计默认只保留最近 **7 天**。
+- 可用 `JM_AUDIT_RETENTION_DAYS=7` 显式设置，设置为 `0` 可关闭自动清理。
+- 后台每分钟按 `created_at` 索引清理过期记录，每次最多执行 10 个 5000 行批次，避免长事务影响业务库。
+- 服务启动并连上审计库后会立即执行一次清理，之后按分钟继续处理历史积压。
+- 当前审计表没有唯一业务审计序号，因此这里按时间保留最近 7 天完整记录。
+
 ## SQL 审计
 
 `jm_sql_audit` 主要字段：
