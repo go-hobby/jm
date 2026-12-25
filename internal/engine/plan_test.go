@@ -161,3 +161,52 @@ func TestMultiTablePlainColumnPaths(t *testing.T) {
 		t.Fatal("incompatible encrypted join allowed")
 	}
 }
+
+func TestPrimaryKeyAuditMetadata(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+	db.Tables["jm_people"].Primary = []string{"id"}
+
+	update, err := Build(db, "UPDATE jm_people SET phone='13800138000' WHERE id=42042")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(update.Pairs) != 1 || update.Pairs[0].PrimaryKey != `["42042"]` || update.Pairs[0].Row != 0 {
+		t.Fatalf("update audit metadata: %+v", update.Pairs)
+	}
+	conjunction, err := Build(db, "UPDATE jm_people SET phone='13800138000' WHERE (id=42042 AND note='x') AND 1=1")
+	if err != nil || len(conjunction.Pairs) != 1 || conjunction.Pairs[0].PrimaryKey != `["42042"]` {
+		t.Fatalf("conjunctive update audit metadata: %+v, %v", conjunction, err)
+	}
+	disjunction, err := Build(db, "UPDATE jm_people SET phone='13800138000' WHERE id=42042 OR id=42043")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disjunction.Pairs) != 1 || disjunction.Pairs[0].PrimaryKey != "" {
+		t.Fatalf("disjunction must not select one primary key: %+v", disjunction.Pairs)
+	}
+	filtered, err := Build(db, "UPDATE jm_people SET phone='13800138000' WHERE phone='13900139000'")
+	if err != nil || len(filtered.Pairs) != 1 || filtered.Pairs[0].Plain != "13800138000" {
+		t.Fatalf("query filters must not create field records: %+v, %v", filtered, err)
+	}
+	deleted, err := Build(db, "DELETE FROM jm_people WHERE phone='13900139000'")
+	if err != nil || len(deleted.Pairs) != 0 {
+		t.Fatalf("delete filters must not create field records: %+v, %v", deleted, err)
+	}
+
+	insert, err := Build(db, "INSERT INTO jm_people(phone) VALUES('13800138000'),('13900139000')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !insert.Insert || len(insert.Pairs) != 2 {
+		t.Fatalf("auto-increment insert plan: %+v", insert)
+	}
+	for row, pair := range insert.Pairs {
+		if pair.Row != row || pair.PrimaryKey != "" {
+			t.Fatalf("auto-increment insert row %d: %+v", row, pair)
+		}
+	}
+}

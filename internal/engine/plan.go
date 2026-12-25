@@ -20,6 +20,7 @@ var unsupported = errors.New("unsupported SQL for this proxy or protected column
 type Binding struct {
 	Column *config.Column
 	Like   bool
+	Row    int
 }
 
 type ValuePair struct {
@@ -27,6 +28,7 @@ type ValuePair struct {
 	Plain      string
 	Cipher     string
 	PrimaryKey string
+	Row        int
 }
 
 func (b Binding) Apply(s string) (string, error) {
@@ -37,15 +39,16 @@ func (b Binding) Apply(s string) (string, error) {
 }
 
 type Plan struct {
-	Original, SQL, Operation, Use, Table             string
-	TableDef                                         *config.Table
-	DDL, Noop, ShowDB, ShowCreate, ShowColumns, Info bool
-	Params                                           int
-	Bindings                                         map[int]Binding
-	PrimaryParams                                    map[int]int
-	PrimaryLiterals                                  map[int]string
-	Counts                                           map[*config.Column]int
-	Pairs                                            []ValuePair
+	Original, SQL, Operation, Use, Table, PhysicalTable string
+	TableDef                                            *config.Table
+	DDL, Noop, ShowDB, ShowCreate, ShowColumns, Info    bool
+	Insert                                              bool
+	Params                                              int
+	Bindings                                            map[int]Binding
+	PrimaryParams                                       map[int]int
+	PrimaryLiterals                                     map[int]string
+	Counts                                              map[*config.Column]int
+	Pairs                                               []ValuePair
 }
 
 type walk func(ast.Node) error
@@ -133,14 +136,15 @@ func multiTableSafe(db *config.Database, stmt ast.StmtNode) bool {
 
 type planner struct {
 	*Plan
-	dialect   dialect.Dialect
-	table     *config.Table
-	database  *config.Database
-	sources   map[string]*config.Table
-	allowed   map[*ast.ColumnName]bool
-	offsets   []int
-	changed   bool
-	currentPK string
+	dialect    dialect.Dialect
+	table      *config.Table
+	database   *config.Database
+	sources    map[string]*config.Table
+	allowed    map[*ast.ColumnName]bool
+	offsets    []int
+	changed    bool
+	currentPK  string
+	currentRow int
 }
 
 func Build(db *config.Database, q string) (*Plan, error) { return PlanSQL(db, q, nil) }
@@ -198,6 +202,7 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 			if tab := db.Tables[x.Name.L]; tab != nil && x.Schema.L != "information_schema" {
 				p.table = tab
 				p.Table = x.Name.L
+				p.PhysicalTable = x.Name.O
 				p.TableDef = tab
 				tableName = x.Name.O
 			}
@@ -486,14 +491,14 @@ func (p *planner) column(n *ast.ColumnName) *config.Column {
 func (p *planner) allow(n *ast.ColumnName) {
 	p.allowed[n] = true
 }
-func (p *planner) value(c *config.Column, v ast.ExprNode, like bool) error {
+func (p *planner) value(c *config.Column, v ast.ExprNode, like, record bool) error {
 	if c == nil || c.Codec == nil {
 		return nil
 	}
 	if like && !c.Like {
 		return unsupported
 	}
-	b := Binding{c, like}
+	b := Binding{c, like, p.currentRow}
 	switch x := v.(type) {
 	case *driver.ParamMarkerExpr:
 		idx, ok := slices.BinarySearch(p.offsets, x.Offset)
@@ -518,8 +523,8 @@ func (p *planner) value(c *config.Column, v ast.ExprNode, like bool) error {
 		if err != nil {
 			return err
 		}
-		if !like {
-			p.Pairs = append(p.Pairs, ValuePair{Column: c, Plain: raw, Cipher: s, PrimaryKey: p.currentPK})
+		if record && !like {
+			p.Pairs = append(p.Pairs, ValuePair{Column: c, Plain: raw, Cipher: s, PrimaryKey: p.currentPK, Row: p.currentRow})
 		}
 		x.SetValue(s)
 		p.changed = true
@@ -539,7 +544,7 @@ func (p *planner) assign(list []*ast.Assignment) error {
 			p.allow(value.Column.Name)
 			continue
 		}
-		if err := p.value(p.column(a.Column), a.Expr, false); err != nil {
+		if err := p.value(p.column(a.Column), a.Expr, false, true); err != nil {
 			return err
 		}
 	}
@@ -616,22 +621,30 @@ func (p *planner) preparePrimaryFromWhere(where ast.ExprNode) {
 	if where == nil || p.table == nil || len(p.table.Primary) == 0 {
 		return
 	}
-	_ = scan(where, func(node ast.Node) error {
-		comparison, ok := node.(*ast.BinaryOperationExpr)
-		if !ok || comparison.Op != opcode.EQ {
-			return nil
+	var bind func(ast.ExprNode)
+	bind = func(node ast.ExprNode) {
+		switch expression := node.(type) {
+		case *ast.ParenthesesExpr:
+			bind(expression.Expr)
+		case *ast.BinaryOperationExpr:
+			switch expression.Op {
+			case opcode.LogicAnd:
+				bind(expression.L)
+				bind(expression.R)
+			case opcode.EQ:
+				col, ok := expression.L.(*ast.ColumnNameExpr)
+				value := expression.R
+				if !ok {
+					col, ok = expression.R.(*ast.ColumnNameExpr)
+					value = expression.L
+				}
+				if ok {
+					p.bindPrimaryExpression(p.primaryPosition(col.Name.Name), value)
+				}
+			}
 		}
-		col, ok := comparison.L.(*ast.ColumnNameExpr)
-		expression := comparison.R
-		if !ok {
-			col, ok = comparison.R.(*ast.ColumnNameExpr)
-			expression = comparison.L
-		}
-		if ok {
-			p.bindPrimaryExpression(p.primaryPosition(col.Name.Name), expression)
-		}
-		return nil
-	})
+	}
+	bind(where)
 	parts := make([]string, len(p.table.Primary))
 	for index := range parts {
 		value, exists := p.PrimaryLiterals[index]
@@ -761,11 +774,11 @@ func (p *planner) dmlSelect(stmt ast.StmtNode) error {
 			// literal or parameter that can be encrypted with its codec.
 			if _, column, _ := p.multiColumn(value.L); column != nil {
 				p.allow(value.L.(*ast.ColumnNameExpr).Name)
-				return p.value(column, value.R, false)
+				return p.value(column, value.R, false, false)
 			}
 			if _, column, _ := p.multiColumn(value.R); column != nil {
 				p.allow(value.R.(*ast.ColumnNameExpr).Name)
-				return p.value(column, value.L, false)
+				return p.value(column, value.L, false, false)
 			}
 		case *ast.PatternInExpr:
 			if columnExpr, column, err := allow(value.Expr); err != nil || column == nil || value.Sel != nil {
@@ -778,7 +791,7 @@ func (p *planner) dmlSelect(stmt ast.StmtNode) error {
 						}
 						continue
 					}
-					if err := p.value(column, item, false); err != nil {
+					if err := p.value(column, item, false, false); err != nil {
 						return err
 					}
 				}
@@ -793,7 +806,7 @@ func (p *planner) dmlSelect(stmt ast.StmtNode) error {
 				if value.EscapeExplicit {
 					return unsupported
 				}
-				return p.value(column, value.Pattern, true)
+				return p.value(column, value.Pattern, true, false)
 			}
 		case *ast.ColumnName:
 			column, err := p.resolveColumn(value)
@@ -819,19 +832,21 @@ func (p *planner) dmlSelect(stmt ast.StmtNode) error {
 func (p *planner) dml(stmt ast.StmtNode) error {
 	switch s := stmt.(type) {
 	case *ast.InsertStmt:
+		p.Insert = true
 		if s.Select != nil || len(s.Columns) == 0 {
 			return unsupported
 		}
 		for _, c := range s.Columns {
 			p.allow(c)
 		}
-		for _, row := range s.Lists {
+		for rowIndex, row := range s.Lists {
 			if len(row) != len(s.Columns) {
 				return unsupported
 			}
+			p.currentRow = rowIndex
 			p.preparePrimaryFromInsert(s.Columns, row)
 			for i, v := range row {
-				if err := p.value(p.column(s.Columns[i]), v, false); err != nil {
+				if err := p.value(p.column(s.Columns[i]), v, false, true); err != nil {
 					return err
 				}
 			}
@@ -840,6 +855,7 @@ func (p *planner) dml(stmt ast.StmtNode) error {
 			return err
 		}
 		p.currentPK = ""
+		p.currentRow = 0
 	case *ast.UpdateStmt:
 		p.preparePrimaryFromWhere(s.Where)
 		if err := p.assign(s.List); err != nil {
@@ -870,13 +886,13 @@ func (p *planner) dml(stmt ast.StmtNode) error {
 			}
 			if ok {
 				p.allow(col.Name)
-				return p.value(p.column(col.Name), v, false)
+				return p.value(p.column(col.Name), v, false, false)
 			}
 		case *ast.PatternInExpr:
 			if col, ok := x.Expr.(*ast.ColumnNameExpr); ok && x.Sel == nil {
 				p.allow(col.Name)
 				for _, v := range x.List {
-					if err := p.value(p.column(col.Name), v, false); err != nil {
+					if err := p.value(p.column(col.Name), v, false, false); err != nil {
 						return err
 					}
 				}
@@ -884,7 +900,7 @@ func (p *planner) dml(stmt ast.StmtNode) error {
 		case *ast.PatternLikeOrIlikeExpr:
 			if col, ok := x.Expr.(*ast.ColumnNameExpr); ok && !x.EscapeExplicit {
 				p.allow(col.Name)
-				return p.value(p.column(col.Name), x.Pattern, true)
+				return p.value(p.column(col.Name), x.Pattern, true, false)
 			}
 		case *ast.ColumnName:
 			if c := p.column(x); c != nil {
@@ -934,7 +950,7 @@ func (p *planner) ddl(stmt ast.StmtNode) error {
 			for _, opt := range col.Options {
 				switch opt.Tp {
 				case ast.ColumnOptionDefaultValue:
-					if err := p.value(c, opt.Expr, false); err != nil {
+					if err := p.value(c, opt.Expr, false, false); err != nil {
 						return nil, err
 					}
 				case ast.ColumnOptionNotNull, ast.ColumnOptionNull, ast.ColumnOptionComment, ast.ColumnOptionCollate:

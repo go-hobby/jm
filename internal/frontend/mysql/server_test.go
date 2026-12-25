@@ -13,8 +13,46 @@ import (
 
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
+	"github.com/go-hobby/jm/internal/crypto"
+	"github.com/go-hobby/jm/internal/engine"
 	driver "github.com/go-sql-driver/mysql"
 )
+
+func TestBackfillAutoIncrementAuditPrimary(t *testing.T) {
+	codec, err := crypto.New("AES", map[string]string{
+		"aes-key-value":         "0123456789abcdef",
+		"digest-algorithm-name": "SHA-1",
+		"key-id":                "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	column := &config.Column{Name: "name", Physical: "name", Codec: codec}
+	plan := &engine.Plan{
+		Insert:   true,
+		TableDef: &config.Table{Primary: []string{"id"}},
+	}
+	session := &session{
+		db: &config.Database{AutoIncrement: 2},
+		auditPairs: []engine.ValuePair{
+			{Column: column, Row: 0},
+			{Column: column, Row: 1},
+			{Column: column, Row: 0, PrimaryKey: `["99"]`},
+		},
+	}
+	session.fillInsertAuditPrimary(plan, 42)
+	if session.auditPairs[0].PrimaryKey != `["42"]` ||
+		session.auditPairs[1].PrimaryKey != `["44"]` ||
+		session.auditPairs[2].PrimaryKey != `["99"]` {
+		t.Fatalf("auto-increment audit primary keys: %+v", session.auditPairs)
+	}
+	session.auditPairs[0].PrimaryKey = ""
+	plan.Insert = false
+	session.fillInsertAuditPrimary(plan, 42)
+	if session.auditPairs[0].PrimaryKey != "" {
+		t.Fatalf("non-insert primary was backfilled: %+v", session.auditPairs)
+	}
+}
 
 func TestTLSAndDrain(t *testing.T) {
 	fixture := httptest.NewTLSServer(http.NotFoundHandler())

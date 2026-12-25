@@ -147,7 +147,7 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 	out = append(out, s.types...)
 	rendered := make([]string, n)
 	rawValues := make([]string, n)
-	var pairs []engine.ValuePair
+	pairs := append([]engine.ValuePair(nil), p.Pairs...)
 	for i := range rendered {
 		rendered[i] = "NULL"
 	}
@@ -187,7 +187,7 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 			rendered[i] = quoteSQL(v)
 			rawValues[i] = v
 			if !bind.Like {
-				pairs = append(pairs, engine.ValuePair{Column: bind.Column, Plain: val, Cipher: v})
+				pairs = append(pairs, engine.ValuePair{Column: bind.Column, Plain: val, Cipher: v, Row: bind.Row})
 			}
 		} else if long {
 			out = append(out, m.PutLengthEncodedString(raw)...)

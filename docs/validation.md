@@ -31,6 +31,22 @@
 - 15 秒混合负载结果：22,360 操作、0 失败、1,489 QPS、P99 33.9 ms，详见 [soak-2026-12-25.txt](soak-2026-12-25.txt)。
 - 加密表自连接通过 `a.phone=b.phone` 在 SQL 中按密文连接，结果两列均可解密为原手机号；不兼容算法/密钥连接与密文排序、聚合继续拒绝。
 
+### 原 DataSafe 环境复测
+
+2026-12-25 直接连接 `192.168.0.34:3506/ss_config` 与 `srun4k`，仅对空的 `actual_people_num` 写入带测试标识的合成记录，不迁移现有业务表。
+
+- 通过统一 `bin/jm` 的代理端口写入和更新后，物理 `user_name` 为 AES 密文、`user_real_name` 为 SM4 密文，经代理查询恢复为合成明文。
+- 实际发现并修复多表主键元数据被结果缓冲区覆写的问题：`actual_people_num` 的 `id` 在读取后续 `users` 元数据后曾变成 `us`，导致字段审计主键为空。修复后多表元数据测试同时核对两张表。
+- 未提供自增 ID 的 INSERT 在成功 OK 包后用 `insert_id` 回填主键；实测合成记录分别记录为 `["3"]`、`["5"]`，两个加密字段均各有主键。
+- 更新合成记录时主键记录为 `["2"]`；连续重复同一值更新只保留一条记录，改变内容后才新增。UPDATE/DELETE 的查询条件不再作为字段写入记录。
+- WHERE 不含主键的 UPDATE 会按新密文回查受影响行主键；实测 `WHERE id>0` 为 5 条合成记录分别写入 `["1"]` 到 `["5"]`。回查上限为 4096 行，超过或回查失败时不生成字段记录，避免空主键记录。
+- 预处理语句同时含字面量加密值和参数主键时，执行阶段会合并静态字段对并绑定主键；两列结果和字段审计均与普通文本协议一致。
+- 事务内更新后回滚，代理查询恢复为回滚前明文。字段审计记录的是成功执行过的加密操作，不额外声明事务最终提交状态。
+- Go 驱动预处理 INSERT/UPDATE 的 `executed_sql` 已代入实际值和密文，不含裸 `?`；SQL 审计记录 `COM_STMT_PREPARE` 与 `COM_STMT_EXECUTE`。
+- `jm_encrypt_audit.plain_value` 与 `cipher_value` 均以 `enc:v1:` 保存；使用本机临时 `JM_AUDIT_ENCRYPTION_KEY` 可恢复合成明文和密文，`primary_key` 与 `value_hash` 可用于恢复前校验。
+- 最终验证中 `id>24` 的 8 条新字段记录主键均非空；同值重复预处理更新没有新增记录。测试结束后删除 `actual_people_num` 的 6 条合成记录并清空测试审计记录，保留审计表结构和原 DataSafe 策略。
+- 最终代码重新通过 `go test -race ./...`、`go vet ./...`、DataSafe 单测，以及 MariaDB 10.5 与 MySQL 8.4 两套隔离集成脚本。
+
 HAProxy 3.0 实测使用两台 Go 容器、Redis 7 和独立 MariaDB。首次使用较长检查周期时，停机后有新连接超时。调整 [HAProxy 参数](../example/haproxy.cfg) 后，双节点运行、停一台后立即重连、摘除后重连三次测试均通过。每次 8 个新连接，预热后共执行 200 次查询。该测试未验证故障发生时在途事务的恢复。
 
 ## 三方短查询基线
@@ -59,7 +75,7 @@ go run ./test/benchmark -backend benchdb:3306 -java java:3307 \
 ## 兼容范围和剩余验收
 
 - 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。客户端认证为 mysql_native_password，采用传统 EOF 协商。不支持多语句、多结果、服务端游标、前端 caching_sha2_password、XA 和跨库事务。
-- 支持单加密表常见 DML、等值、IN、NULL 和虚拟 LIKE。精确模式按旧实现补尾部 %，语义可能包含同前缀的其他值，需要严格相等时应使用等号。后缀 LIKE、任意位置通配、加密列函数与范围、跨表加密 JOIN、加密列 MODIFY/CHANGE/DROP 和加密表改名会拒绝。视图、复杂子查询和存储过程没有完整兼容保证。
+- 支持单加密表常见 DML、等值、IN、NULL 和虚拟 LIKE。精确模式按旧实现补尾部 %，语义可能包含同前缀的其他值，需要严格相等时应使用等号。同算法、密钥和格式的密文列支持等值 JOIN；不同算法的加密列 JOIN、密文聚合/排序、后缀 LIKE、任意位置通配、加密列函数与范围、加密列 MODIFY/CHANGE/DROP 和加密表改名会拒绝。视图、复杂子查询和存储过程没有完整兼容保证。
 - 物理列默认 VARCHAR(4000)，SHOW CREATE 还原列名和多行结构，不能重建原始长度、类型及全部约束。新增索引要核对后端长度限制。仅实现虚拟 LIKE 列，assistedQuery、独立物理 LIKE、FPE 及未支持的算法会在加载时拒绝。尚未提供在线数据迁移和密钥轮换。
 - 配置来源为文件同步，集群使用 Redis。没有改动 DataSafe 管理端，没有调用真实上报接口。暂未接入 DataSafe 配置 API、etcd、Keepalived 或原有安装包。Redis 失联仍会轮询本地文件，不保证跨节点强一致。
 - 工作区未找到文档点名的 ProxyFunctionalRegression、SqlRuleMatrix 和 EncryptedSqlRules 原始程序。现有自建矩阵不能替代原 15 项、103 项、Yii2 的 14 组场景及四个 PHP 项目验收。上线前仍需原始用例、只读影子流量、长时混合负载及 CPU、内存、GC 采样和回滚演练。

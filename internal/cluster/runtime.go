@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,7 +112,21 @@ func (s *State) check(ctx context.Context) error {
 			return fmt.Errorf("backend unavailable for %s", name)
 		}
 		s.DB[name].MariaDB = strings.Contains(strings.ToLower(c.GetServerVersion()), "mariadb")
-		_, err = c.Execute("SHOW TABLES")
+		step := uint64(1)
+		if increment, incrementErr := c.Execute("SELECT @@auto_increment_increment"); incrementErr == nil {
+			if len(increment.Values) != 0 && len(increment.Values[0]) != 0 {
+				if parsed, parseErr := strconv.ParseUint(string(increment.Values[0][0].AsString()), 10, 64); parseErr == nil && parsed > 0 {
+					step = parsed
+				}
+			}
+			increment.Close()
+		}
+		s.DB[name].AutoIncrement = step
+		listed, listErr := c.Execute("SHOW TABLES")
+		if listErr == nil {
+			listed.Close()
+		}
+		err = listErr
 		if err == nil {
 			for tableName, table := range s.DB[name].Tables {
 				schema := strings.ReplaceAll(s.DB[name].Source.Schema, "'", "''")
@@ -119,12 +134,16 @@ func (s *State) check(ctx context.Context) error {
 				query := fmt.Sprintf("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='%s' AND TABLE_NAME='%s' AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION", schema, object)
 				primary, queryErr := c.Execute(query)
 				if queryErr != nil {
-					continue
+					err = fmt.Errorf("primary metadata for %s.%s: %w", name, tableName, queryErr)
+					break
 				}
 				table.Primary = table.Primary[:0]
 				for row := range primary.Values {
 					if column, valueErr := primary.GetString(row, 0); valueErr == nil {
-						table.Primary = append(table.Primary, column)
+						// Result strings can reference the client's reusable packet
+						// buffer. A following metadata query must not overwrite an
+						// earlier table's primary-key definition.
+						table.Primary = append(table.Primary, strings.Clone(column))
 					}
 				}
 				primary.Close()
@@ -132,7 +151,7 @@ func (s *State) check(ctx context.Context) error {
 		}
 		p.Release(c, err == nil)
 		if err != nil {
-			return fmt.Errorf("metadata unavailable for %s", name)
+			return fmt.Errorf("metadata unavailable for %s: %w", name, err)
 		}
 	}
 	return nil

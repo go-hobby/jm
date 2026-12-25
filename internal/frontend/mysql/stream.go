@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/go-hobby/jm/internal/config"
@@ -46,6 +47,8 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 		r := s.back.HandleOKPacket(first)
 		s.status(r.Status)
 		s.auditAffected = int64(r.AffectedRows)
+		s.fillInsertAuditPrimary(p, r.InsertId)
+		s.resolveAuditPrimaryKeys(p)
 		if p.DDL {
 			s.rt.Invalidate(s.db.Name)
 		}
@@ -142,4 +145,105 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 			return err
 		}
 	}
+}
+
+// Auto-increment values are assigned by the backend and returned in the OK
+// packet. Backfill them after a successful INSERT so field-level audit records
+// can be grouped by the real primary key even when the client omitted it.
+func (s *session) fillInsertAuditPrimary(p *engine.Plan, insertID uint64) {
+	if insertID == 0 || p == nil || !p.Insert || p.TableDef == nil || len(p.TableDef.Primary) != 1 || s.db == nil {
+		return
+	}
+	step := s.db.AutoIncrement
+	if step == 0 {
+		step = 1
+	}
+	for i := range s.auditPairs {
+		pair := &s.auditPairs[i]
+		if pair.PrimaryKey != "" || pair.Column == nil || pair.Column.Codec == nil {
+			continue
+		}
+		id := insertID + uint64(pair.Row)*step
+		pair.PrimaryKey = engine.EncodePrimaryParts([]string{strconv.FormatUint(id, 10)})
+	}
+}
+
+// For an UPDATE whose WHERE clause does not uniquely identify the primary key,
+// read the affected rows back by the stored ciphertext. Deterministic codecs
+// make this lookup possible without changing the client SQL or result.
+func (s *session) resolveAuditPrimaryKeys(p *engine.Plan) {
+	if p == nil || p.Insert || p.TableDef == nil || len(p.TableDef.Primary) == 0 ||
+		s.back == nil || s.db == nil || len(s.auditPairs) == 0 {
+		return
+	}
+	resolved := make([]engine.ValuePair, 0, len(s.auditPairs))
+	for _, pair := range s.auditPairs {
+		if pair.PrimaryKey != "" || pair.Column == nil || pair.Column.Codec == nil || pair.Cipher == "" {
+			resolved = append(resolved, pair)
+			continue
+		}
+		keys, ok := s.lookupAuditPrimaryKeys(p, pair)
+		if !ok {
+			continue
+		}
+		for _, key := range keys {
+			record := pair
+			record.PrimaryKey = key
+			resolved = append(resolved, record)
+		}
+	}
+	s.auditPairs = resolved
+}
+
+func (s *session) lookupAuditPrimaryKeys(p *engine.Plan, pair engine.ValuePair) ([]string, bool) {
+	table := p.PhysicalTable
+	if table == "" {
+		table = p.Table
+	}
+	query := strings.Builder{}
+	query.WriteString("SELECT ")
+	for i, primary := range p.TableDef.Primary {
+		if i != 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString(quoteIdentifier(primary))
+	}
+	query.WriteString(" FROM ")
+	if s.db.Source.Schema != "" {
+		query.WriteString(quoteIdentifier(s.db.Source.Schema))
+		query.WriteByte('.')
+	}
+	query.WriteString(quoteIdentifier(table))
+	query.WriteString(" WHERE ")
+	query.WriteString(quoteIdentifier(pair.Column.Physical))
+	query.WriteString("=? LIMIT 4097")
+	result, err := s.back.Execute(query.String(), pair.Cipher)
+	if err != nil {
+		return nil, false
+	}
+	defer result.Close()
+	if len(result.Values) > 4096 {
+		return nil, false
+	}
+	keys := make([]string, 0, len(result.Values))
+	for row := range result.Values {
+		parts := make([]string, len(p.TableDef.Primary))
+		complete := true
+		for column := range parts {
+			value, valueErr := result.GetString(row, column)
+			if valueErr != nil {
+				complete = false
+				break
+			}
+			parts[column] = strings.Clone(value)
+		}
+		if complete {
+			keys = append(keys, engine.EncodePrimaryParts(parts))
+		}
+	}
+	return keys, true
+}
+
+func quoteIdentifier(value string) string {
+	return "`" + strings.ReplaceAll(value, "`", "``") + "`"
 }

@@ -84,14 +84,14 @@ Redis 的 `encrypt:node:<nodeId>` 租约有效 12 秒，内容为配置摘要和
 
 ## DataSafe 配置控制面
 
-DataSafe 继续负责管理数据源、算法、加密/脱敏策略和账号授权。Go 代理可以不再同步物理 YAML 文件，直接从 DataSafe 拉取版本化快照。DataSafe 已提供 `GET /admin/proxy/config`：读取自己生成的 `global.yaml` 和全部 `database-encrypt-*.yaml`，连同内容摘要一起返回；支持 ETag/304，响应包含密钥和数据库口令，只在受信任内网通过 HTTPS 或加密隧道访问。
+DataSafe 页面、后端和 SPA 已迁入 `jm`，由唯一主程序 `bin/jm` 同时启动管理台、MySQL 代理、内存配置、审计和集群运行时。原生模式默认直接读取原 `ss_config`；兼容模式仍支持从 DataSafe 获取版本化快照，不依赖 Java 进程或共享物理 YAML。
 
 1. 在两端的受保护环境中设置同一个随机服务令牌：DataSafe 使用 `DATASAFE_PROXY_TOKEN`，Go 代理使用 `JM_DATASAFE_TOKEN`。令牌只放在环境变量中，不写入配置文件或提交到仓库。
-2. DataSafe 启动时设置该变量；代理启动目录只需放一份 [DataSafe 引导配置](example/datasafe/global.yaml)，把 `dataSafeUrl` 改为实际地址。`configSource: datasafe` 可单机使用；再加 Redis 和 `enabled: true` 即组成集群。`nodeId`、Redis 和 DataSafe 地址属于节点本地设置，不参与业务配置摘要。
-3. 启动 `bin/proxy -conf example/datasafe`。启动探测会通过 DataSafe 获取快照，再校验规则、连接后端并探测元数据，全部成功后才开始监听；`-check` 也会拉取并校验远端配置。
-4. DataSafe 的“应用/重启”流程写入新 YAML 后，代理每 3 秒带 ETag 校验一次。304 不触发重建；新快照完成解析、规则校验和后端探测后再原子切换，之后才关闭旧连接池。解析错误、权限错误或后端不可用时继续使用上一版，并增加 `jm_reload_errors_total`。每条已开始或正在事务中的 SQL 保持原快照，下一次命令切换到已生效的新快照。
+2. 兼容快照模式在受保护环境中设置随机 `DATASAFE_PROXY_TOKEN` 与 `JM_DATASAFE_TOKEN`；启动目录放一份 [DataSafe 引导配置](example/datasafe/global.yaml)，把 `dataSafeUrl` 改为实际地址。`configSource: datasafe` 可单机使用；再加 Redis 和 `enabled: true` 即组成集群。
+3. 启动统一程序 `bin/jm`。原生模式使用 `SRUN4K_ENCRYPT_CONF` 指向原 DataSafe 配置库；启动时校验规则、连接后端并探测表元数据，全部成功后才开始监听。
+4. DataSafe 页面保存、应用或重载策略时，原生模式写 `/tmp/jm-proxy-reload`，运行时每 200 毫秒检查并立即重读；每 3 秒轮询作为兜底。版本未变化不重建连接池，变化后完成校验和后端探测再原子切换。解析错误、权限错误或后端不可用时保留上一版并增加 `jm_reload_errors_total`。
 
-服务令牌鉴权独立于 DataSafe 管理员的 JWT，也不使用 DataSafe 用户密码。代理拒绝配置接口重定向，避免把令牌转发到其它地址；不要把 `/admin/proxy/config` 暴露到公网。DataSafe 仍是独立控制面，不把管理端数据库、页面或备份任务塞进代理进程；代理停机或与 DataSafe 失联时继续使用内存中的最后有效快照。
+服务令牌鉴权独立于 DataSafe 管理员的 JWT，也不使用 DataSafe 用户密码。代理拒绝配置接口重定向，避免把令牌转发到其它地址；不要把 `/admin/proxy/config` 暴露到公网。代理与 DataSafe 分离运行时保留内存中的最后有效快照；统一进程模式也遵循配置库失联时沿用最后有效快照的原则。
 
 ### 直接读取 DataSafe 配置库
 
@@ -99,7 +99,7 @@ DataSafe 继续负责管理数据源、算法、加密/脱敏策略和账号授�
 
 ```sh
 export JM_DATASAFE_DSN='user:password@tcp(data-safe-db:3306)/ss_config?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4'
-bin/proxy -conf example/datasafe-db
+bin/jm -conf example/datasafe-db
 ```
 
 代理每 3 秒读取 `cnf_data_source`、`cnf_algo`、`cnf_strategy`、`cnf_sharding_sphere`、`cnf_proxy_setting`，直接在内存中生成并校验规则。配置版本未变化时不重建连接池；DataSafe 页面保存数据源、算法、策略、应用账号后，下一轮自动生效。节点本地开启集群时，Redis 与节点 ID 仍来自引导目录，不参与共享配置摘要。

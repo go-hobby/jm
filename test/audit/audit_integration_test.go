@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,11 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 		Physical: map[string]*config.Column{"phone": {Name: "phone", Physical: "phone", Codec: codec, Like: true}},
 		Primary:  []string{"id"},
 	}
+	state.DB["demo"].Tables["jm_audit_auto"] = &config.Table{
+		Columns:  map[string]*config.Column{"phone": {Name: "phone", Physical: "phone", Codec: codec, Like: true}},
+		Physical: map[string]*config.Column{"phone": {Name: "phone", Physical: "phone", Codec: codec, Like: true}},
+		Primary:  []string{"id"},
+	}
 	writer, err := audit.NewDatabaseWriter(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +87,12 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 	if _, err := direct.Exec("CREATE TABLE jm_audit_people(id BIGINT PRIMARY KEY, phone VARCHAR(4000), note VARCHAR(4000))"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := direct.Exec("DROP TABLE IF EXISTS jm_audit_auto"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := direct.Exec("CREATE TABLE jm_audit_auto(id BIGINT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(4000))"); err != nil {
+		t.Fatal(err)
+	}
 	proxy, err := sql.Open("mysql", "demo:demo_local_only@tcp("+listener.Addr().String()+")/demo")
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +109,28 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 	}
 	for range 2 {
 		if _, err := proxy.Exec("UPDATE jm_audit_people SET phone='19900001111' WHERE id=42042"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, phone := range []string{"19900001111", "19900002222"} {
+		if _, err := proxy.Exec("INSERT INTO jm_audit_auto(phone) VALUES(?)", phone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var firstAutoID int64
+	if err := proxy.QueryRow("SELECT id FROM jm_audit_auto ORDER BY id LIMIT 1").Scan(&firstAutoID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := proxy.Exec("UPDATE jm_audit_auto SET phone='19900001111' WHERE id=?", firstAutoID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := proxy.Exec("UPDATE jm_audit_auto SET phone='19900003333' WHERE id=?", firstAutoID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := proxy.Exec("UPDATE jm_audit_auto SET phone='19900004444' WHERE id>0"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -155,5 +189,30 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 			details = append(details, primary+":"+operation+":"+hash)
 		}
 		t.Fatalf("expected one deduplicated record per primary key, got %d: %v", pairs, details)
+	}
+	var autoRecords, emptyAutoKeys int
+	if err := auditDB.QueryRow("SELECT COUNT(*),COALESCE(SUM(primary_key=''),0) FROM jm_encrypt_audit WHERE database_name='demo' AND table_name='jm_audit_auto'").Scan(&autoRecords, &emptyAutoKeys); err != nil {
+		t.Fatal(err)
+	}
+	if autoRecords != 5 || emptyAutoKeys != 0 {
+		rows, _ := auditDB.Query("SELECT primary_key,operation,value_hash FROM jm_encrypt_audit WHERE database_name='demo' AND table_name='jm_audit_auto' ORDER BY id")
+		defer rows.Close()
+		var details []string
+		for rows.Next() {
+			var primary, operation, hash string
+			_ = rows.Scan(&primary, &operation, &hash)
+			details = append(details, primary+":"+operation+":"+hash)
+		}
+		rows.Close()
+		sqlRows, _ := auditDB.Query("SELECT original_sql,executed_sql,success,error_message FROM jm_sql_audit WHERE original_sql LIKE '%jm_audit_auto%' ORDER BY id")
+		defer sqlRows.Close()
+		var statements []string
+		for sqlRows.Next() {
+			var original, executed, errorMessage string
+			var success bool
+			_ = sqlRows.Scan(&original, &executed, &success, &errorMessage)
+			statements = append(statements, original+" => "+executed+" success="+strconv.FormatBool(success)+" error="+errorMessage)
+		}
+		t.Fatalf("auto-increment audit records=%d empty primary keys=%d: %v SQL=%v", autoRecords, emptyAutoKeys, details, statements)
 	}
 }

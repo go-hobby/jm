@@ -48,10 +48,11 @@ type Source struct {
 	TLS                     bool   `yaml:"-"`
 }
 type Database struct {
-	MariaDB bool
-	Name    string
-	Source  Source
-	Tables  map[string]*Table
+	MariaDB       bool
+	Name          string
+	Source        Source
+	Tables        map[string]*Table
+	AutoIncrement uint64
 }
 type Table struct {
 	Columns  map[string]*Column
