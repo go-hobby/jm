@@ -82,7 +82,7 @@ func TestRunAgainstDisposableDatabase(t *testing.T) {
 
 	for table, want := range map[string]int{
 		"cnf_algo":          14,
-		"rabc_menu":         45,
+		"rabc_menu":         46,
 		"rabc_role":         2,
 		"rabc_permission":   2,
 		"ss_user":           1,

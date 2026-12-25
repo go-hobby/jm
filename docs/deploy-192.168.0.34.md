@@ -5,13 +5,13 @@
 ## 部署内容
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。
-- 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制，SHA-256 `cc2df83357eb07bf743019fe60c6657699b40417faccebc8506ee5fb77f77231`。
-- 当前版本 SHA-256：`da43db4296b6a2052698da5b6da1194711eed548cf6c921b361d08fa08591ef5`，新增 SSL、SQL执行记录页面、Dashboard 自动统计、进程内全量加解密任务和默认 7 天审计保留清理。
+- 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制。
+- 当前版本 SHA-256：`dc4acf7eddba88439970baafeca1496446f3368abf92e67694dff2a79da49df6`，新增 SQL 执行动作、应用 IP 白名单/黑名单、调用进程识别、事务批次、技术审计记录默认折叠。
 - systemd 服务：`srun-jm.service`，已设为开机启动。
 - 监听：MySQL 代理 `0.0.0.0:3307`，DataSafe `0.0.0.0:8089`，健康与指标 `127.0.0.1:9307`。
 - 原 DataSafe 配置库：`127.0.0.1:3506/ss_config`，由 `/srun3/etc/srun4k-encryption/encrypt.conf` 读取，文件权限 `0600`，不生成 YAML 运行配置。
 - 审计：`/etc/jm/jm.env` 权限 `0600`，保存独立持久化的 32 字节 AES-GCM 审计密钥；补偿目录为 `/srun3/log/jm/audit-spool`，保留期 180 天。
-- 回滚备份：`/srun3/backup/jm-deploy-20261225-143854`，包含切换前 `srun.conf`、微服务 `.env.deploy` 和前序 `jm` 二进制。
+- 回滚备份：`/srun3/backup/jm-deploy-20261225-sql-exec-acl-process/jm`，备份本次升级前 SHA-256 为 `da43db4296b6a2052698da5b6da1194711eed548cf6c921b361d08fa08591ef5` 的二进制；更早切换备份仍保留。
 
 ## 服务切换
 
@@ -33,6 +33,12 @@
 - 新增 DataSafe 全量任务会由统一 `jm` 进程执行，测试任务已验证创建、详情和删除；加密/解密、按列选择、备份校验与重跑已在隔离数据库端到端通过。
 - SSL CA 证书支持已部署到代理连接池、DataSafe 配置库 DSN、迁移直连和数据源测试路径；目标 MariaDB 当前 `have_ssl=DISABLED`，所以线上未启用 TLS，配置 CA 后会自动使用 SSL。
 - 审计保留期限已从 180 天调整为 7 天。清理按 `created_at` 索引分批删除 SQL 审计和字段审计，每分钟最多 10 批、每批 5000 行。
+- SQL 执行动作在真实 `srun4k` 数据源完成查询、插入、修改、删除验证；写操作未确认时被拒绝，DDL、多语句和注释被拒绝，加密字段经代理返回解密值并保持脱敏。
+- 应用 IP 名单使用临时应用验证：白名单不匹配时认证失败，白名单匹配时可连接，黑名单与白名单重叠时黑名单优先；测试应用已删除，原 `icc` 应用未修改。
+- SQL 审计真实记录到 `process_pid=1775135`、`process_name=server`、`/opt/srun4-mgr-m/server`；SQL 执行动作记录到 `jm` 进程 PID。
+- 事务批次按 `transaction_id` 和 `transaction_seq` 关联；`jm_sql_audit.technical` 已回填历史记录并建立 `(technical, created_at)` 索引。页面默认只展示实际业务 SQL，完整事务控制与 `STMT_PREPARE` 仍可通过开关查看。
+- `(transaction_id, transaction_seq)` 复合索引已建立，事务批次按顺序查询不再扫描整张审计表。目标机最坏路径 `/proc` 文件描述符扫描基准约为 `45.7–46.6 ms/op`，只发生在新 TCP 连接接入时；连接池内后续 SQL 不重复识别进程。
+- 升级后 `srun-jm.service`、`srun3d.service` 为 `active`，`/readyz=ready`，业务 Docker 服务均为 `healthy`，`jm_audit_dropped_total=0`、`jm_database_audit_dropped_total=0`、`jm_reload_errors_total=0`。
 
 ## 本次部署修复
 

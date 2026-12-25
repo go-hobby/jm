@@ -25,8 +25,12 @@ type Cluster struct {
 }
 type Global struct {
 	Authority struct {
-		Users     []struct{ User, Password string }
-		Privilege struct {
+		Users []struct{ User, Password string }
+		// ClientAccess is runtime-only policy loaded from the DataSafe
+		// application table. File-based YAML accounts keep the legacy
+		// unrestricted behavior.
+		ClientAccess map[string]ClientAccessPolicy `yaml:"-" json:"-"`
+		Privilege    struct {
 			Type  string
 			Props map[string]string
 		}
@@ -243,6 +247,9 @@ func (s *Snapshot) Account(user, ip string) (string, map[string]bool) {
 	}
 	grants := map[string]bool{}
 	if best < 0 {
+		return "", grants
+	}
+	if policy, ok := s.Global.Authority.ClientAccess[user]; ok && !policy.Allows(ip) {
 		return "", grants
 	}
 	p := s.Global.Authority.Privilege

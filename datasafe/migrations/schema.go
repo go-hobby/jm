@@ -52,6 +52,7 @@ type cnfShardingSphere struct {
 	DataSourceID      int64  `gorm:"column:data_source_id;not null"`
 	DataSourceIDsJSON string `gorm:"column:data_source_ids;type:text"`
 	WhiteList         string `gorm:"column:white_list;type:text"`
+	BlackList         string `gorm:"column:black_list;type:text"`
 }
 
 func (*cnfShardingSphere) TableName() string { return "cnf_sharding_sphere" }

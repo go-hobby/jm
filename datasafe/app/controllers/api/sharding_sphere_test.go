@@ -62,7 +62,7 @@ func TestShardingSphereEditKeepsPasswordAndUpdatesMultipleDataSources(t *testing
 	}
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
-	body := fmt.Sprintf(`{"id":%d,"name":"edit_updated","username":"icc_edit","data_source_ids":[%d]}`, application.ID, second.ID)
+	body := fmt.Sprintf(`{"id":%d,"name":"edit_updated","username":"icc_edit","data_source_ids":[%d],"white_list":"192.168.0.0/24, 192.168.0.34","black_list":"192.168.0.34"}`, application.ID, second.ID)
 	context.Request = httptest.NewRequest(http.MethodPut, "/admin/sphere", bytes.NewBufferString(body))
 	context.Request.Header.Set("Content-Type", "application/json")
 	(&ShardingSphere{}).Edit(context)
@@ -83,9 +83,53 @@ func TestShardingSphereEditKeepsPasswordAndUpdatesMultipleDataSources(t *testing
 	if stored.Password != "keep_secret" || stored.Name != "edit_updated" {
 		t.Fatalf("unexpected stored application: %#v", stored)
 	}
+	if stored.WhiteList != "192.168.0.0/24\n192.168.0.34" || stored.BlackList != "192.168.0.34" {
+		t.Fatalf("stored IP access lists = white %q black %q", stored.WhiteList, stored.BlackList)
+	}
 	actualIds := stored.ResolveDataSourceIds()
 	if len(actualIds) != 1 || actualIds[0] != second.ID {
 		t.Fatalf("stored data source ids = %#v, want [%d]", actualIds, second.ID)
+	}
+}
+
+func TestShardingSphereAddValidatesAndNormalizesIPAccessLists(t *testing.T) {
+	db := openShardingSphereTestDB(t)
+	t.Setenv("JM_NATIVE_CONFIG_SOURCE", "")
+	first, _ := seedShardingSphereDataSources(t, db)
+	body := fmt.Sprintf(`{"name":"acl-app","username":"icc_acl","password":"secret","data_source_ids":[%d],"white_list":"192.168.0.34, 10.0.0.8/24;::ffff:127.0.0.1","black_list":"192.168.0.99"}`, first.ID)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodPost, "/admin/sphere", bytes.NewBufferString(body))
+	context.Request.Header.Set("Content-Type", "application/json")
+	(&ShardingSphere{}).Add(context)
+	var responsePayload struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &responsePayload); err != nil {
+		t.Fatal(err)
+	}
+	if responsePayload.Code != consts.CurdStatusOkCode {
+		t.Fatalf("add response = %s", recorder.Body.String())
+	}
+	var stored model.CnfShardingSphereModel
+	if err := db.Where("username = ?", "icc_acl").First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.WhiteList != "192.168.0.34\n10.0.0.0/24\n127.0.0.1" || stored.BlackList != "192.168.0.99" {
+		t.Fatalf("normalized lists: white=%q black=%q", stored.WhiteList, stored.BlackList)
+	}
+
+	invalidBody := fmt.Sprintf(`{"name":"bad-acl","username":"icc_bad_acl","password":"secret","data_source_ids":[%d],"white_list":"not-an-ip"}`, first.ID)
+	recorder = httptest.NewRecorder()
+	context, _ = gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodPost, "/admin/sphere", bytes.NewBufferString(invalidBody))
+	context.Request.Header.Set("Content-Type", "application/json")
+	(&ShardingSphere{}).Add(context)
+	if err := json.Unmarshal(recorder.Body.Bytes(), &responsePayload); err != nil {
+		t.Fatal(err)
+	}
+	if responsePayload.Code != consts.ValidatorParamsCheckFailCode {
+		t.Fatalf("invalid ACL response = %s", recorder.Body.String())
 	}
 }
 

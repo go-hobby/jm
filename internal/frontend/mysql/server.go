@@ -50,6 +50,7 @@ func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			clientProcess := identifyClientProcess(conn)
 			stopConn := context.AfterFunc(sessions, func() { conn.Close() })
 			defer stopConn()
 			defer conn.Close()
@@ -61,7 +62,10 @@ func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
 				}
 			}()
 
-			sess := &session{rt: f.Runtime, state: f.Runtime.Current.Load(), ctx: sessions, stmts: map[uint32]*prepared{}}
+			sess := &session{
+				rt: f.Runtime, state: f.Runtime.Current.Load(), ctx: sessions,
+				stmts: map[uint32]*prepared{}, clientProcess: clientProcess,
+			}
 			defer sess.release(false)
 			sess.run(conn, f.TLS)
 		}()
@@ -110,6 +114,9 @@ type session struct {
 	auditAffected               int64
 	auditRows                   int64
 	auditPairs                  []engine.ValuePair
+	clientProcess               clientProcessInfo
+	transactionID               string
+	transactionSeq              int
 }
 
 func (s *session) UseDB(db string) error { s.pending = db; return nil }
@@ -263,11 +270,31 @@ func (s *session) run(conn net.Conn, cfg *tls.Config) {
 		s.auditCommand, s.auditOriginal, s.auditExecuted = "", "", ""
 		s.auditError, s.auditAffected, s.auditRows = "", 0, 0
 		s.auditPairs = nil
+		boundary := transactionNone
+		if data[0] == m.COM_QUERY {
+			boundary = classifyTransactionControl(string(data[1:]))
+			if boundary == transactionBegin {
+				s.transactionID = nextAuditTransactionID()
+				s.transactionSeq = 0
+			}
+		}
 		err = s.handle(data)
 		if data[0] == m.COM_QUERY || data[0] == m.COM_STMT_EXECUTE {
 			s.rt.Observe(time.Since(started))
 		}
 		if s.auditActive {
+			recordTransactionID := ""
+			recordTransactionSeq := 0
+			if s.transactionID == "" && boundary != transactionEnd && s.front.IsInTransaction() {
+				s.transactionID = nextAuditTransactionID()
+				s.transactionSeq = 1
+			} else if s.transactionID != "" {
+				s.transactionSeq++
+			}
+			if s.transactionID != "" {
+				recordTransactionID = s.transactionID
+				recordTransactionSeq = s.transactionSeq
+			}
 			errorMessage := s.auditError
 			if err != nil && errorMessage == "" {
 				errorMessage = err.Error()
@@ -279,12 +306,20 @@ func (s *session) run(conn net.Conn, cfg *tls.Config) {
 			}
 			s.rt.RecordSQL(audit.SQLRecord{
 				Timestamp: time.Now().UTC(), Username: s.user, ClientIP: s.ip,
+				TransactionID: recordTransactionID, TransactionSeq: recordTransactionSeq,
 				DatabaseName: databaseName, Command: s.auditCommand,
+				Technical:   isTechnicalAuditStatement(s.auditCommand, s.auditOriginal),
 				OriginalSQL: s.auditOriginal, ExecutedSQL: s.auditExecuted,
 				Success: success, ErrorMessage: errorMessage,
 				DurationMicros: time.Since(started).Microseconds(),
 				AffectedRows:   s.auditAffected, ResultRows: s.auditRows,
+				ProcessPID: s.clientProcess.PID, ProcessName: s.clientProcess.Name,
+				ProcessExe: s.clientProcess.Exe, ProcessCommand: s.clientProcess.Command,
 			})
+			if boundary == transactionEnd && err == nil || s.transactionID != "" && !s.front.IsInTransaction() {
+				s.transactionID = ""
+				s.transactionSeq = 0
+			}
 		}
 		if err != nil {
 			s.rt.Failures.Add(1)

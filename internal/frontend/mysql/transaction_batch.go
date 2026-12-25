@@ -1,0 +1,134 @@
+package mysql
+
+import (
+	"fmt"
+	"sync/atomic"
+	"time"
+)
+
+type transactionBoundary uint8
+
+const (
+	transactionNone transactionBoundary = iota
+	transactionBegin
+	transactionEnd
+)
+
+var auditTransactionSequence atomic.Uint64
+
+func nextAuditTransactionID() string {
+	sequence := auditTransactionSequence.Add(1)
+	return fmt.Sprintf("tx-%x-%x", time.Now().UnixMicro(), sequence)
+}
+
+// classifyTransactionControl only recognizes statements that explicitly open
+// or close a transaction batch. SAVEPOINT and ROLLBACK TO remain inside the
+// current batch.
+func classifyTransactionControl(sqlText string) transactionBoundary {
+	words := leadingSQLWords(sqlText, 4)
+	if len(words) == 0 {
+		return transactionNone
+	}
+	switch words[0] {
+	case "BEGIN":
+		return transactionBegin
+	case "START":
+		if len(words) > 1 && words[1] == "TRANSACTION" {
+			return transactionBegin
+		}
+	case "COMMIT":
+		return transactionEnd
+	case "ROLLBACK":
+		for index := 1; index < len(words) && index <= 2; index++ {
+			if words[index] == "TO" {
+				return transactionNone
+			}
+		}
+		return transactionEnd
+	}
+	return transactionNone
+}
+
+// isTechnicalAuditStatement marks protocol preparation and transaction
+// bookkeeping records that should be available in the full audit trail but
+// hidden from the default business-SQL view.
+func isTechnicalAuditStatement(command, sqlText string) bool {
+	if command == "COM_STMT_PREPARE" {
+		return true
+	}
+	if command != "COM_QUERY" {
+		return false
+	}
+	words := leadingSQLWords(sqlText, 3)
+	if len(words) == 0 {
+		return false
+	}
+	switch words[0] {
+	case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT":
+		return true
+	case "RELEASE":
+		return len(words) > 1 && words[1] == "SAVEPOINT"
+	default:
+		return false
+	}
+}
+
+func leadingSQLWords(sqlText string, limit int) []string {
+	result := make([]string, 0, limit)
+	for i := 0; i < len(sqlText) && len(result) < limit; {
+		c := sqlText[i]
+		if isSQLSpaceByte(c) {
+			i++
+			continue
+		}
+		if c == '/' && i+1 < len(sqlText) && sqlText[i+1] == '*' {
+			end := i + 2
+			for end+1 < len(sqlText) && !(sqlText[end] == '*' && sqlText[end+1] == '/') {
+				end++
+			}
+			if end+1 < len(sqlText) {
+				i = end + 2
+			} else {
+				i = len(sqlText)
+			}
+			continue
+		}
+		if c == '#' || c == '-' && i+1 < len(sqlText) && sqlText[i+1] == '-' {
+			for i < len(sqlText) && sqlText[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			start := i
+			i++
+			for i < len(sqlText) && (sqlText[i] >= 'a' && sqlText[i] <= 'z' || sqlText[i] >= 'A' && sqlText[i] <= 'Z' || sqlText[i] == '_') {
+				i++
+			}
+			word := upperASCII(sqlText[start:i])
+			result = append(result, word)
+			continue
+		}
+		i++
+	}
+	return result
+}
+
+func isSQLSpaceByte(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\r', '\f', '\v':
+		return true
+	default:
+		return false
+	}
+}
+
+func upperASCII(value string) string {
+	raw := []byte(value)
+	for i, c := range raw {
+		if c >= 'a' && c <= 'z' {
+			raw[i] = c - ('a' - 'A')
+		}
+	}
+	return string(raw)
+}

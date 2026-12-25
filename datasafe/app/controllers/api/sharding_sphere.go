@@ -1,12 +1,14 @@
 package api
 
 import (
+	dscommon "data-safe/app/common"
 	"data-safe/app/global/consts"
 	"data-safe/app/global/variable"
 	"data-safe/app/model"
 	"data-safe/utils/response"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"os"
 )
 
 type ShardingSphere struct {
@@ -19,6 +21,8 @@ type shardingSpherePayload struct {
 	Name          string  `json:"name"`
 	DataSourceId  int64   `json:"data_source_id"`
 	DataSourceIds []int64 `json:"data_source_ids"`
+	WhiteList     *string `json:"white_list"`
+	BlackList     *string `json:"black_list"`
 }
 
 func (p shardingSpherePayload) dataSourceIds() []int64 {
@@ -81,6 +85,18 @@ func (*ShardingSphere) Add(c *gin.Context) {
 	cnfSphere.Name = payload.Name
 	cnfSphere.Username = payload.Username
 	cnfSphere.Password = *payload.Password
+	whiteList, err := normalizeOptionalApplicationIPList(payload.WhiteList, "白名单")
+	if err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+		return
+	}
+	blackList, err := normalizeOptionalApplicationIPList(payload.BlackList, "黑名单")
+	if err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+		return
+	}
+	cnfSphere.WhiteList = whiteList
+	cnfSphere.BlackList = blackList
 	if err := cnfSphere.SetDataSourceIds(payload.dataSourceIds()); err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源保存失败", "")
 		return
@@ -99,9 +115,13 @@ func (*ShardingSphere) Add(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "账号已存在", "")
 		return
 	}
-	err := cnfSphere.Add(cnfSphere)
+	err = cnfSphere.Add(cnfSphere)
 	if err != nil {
 		response.Fail(c, consts.CurdCreatFailCode, consts.CurdCreatFailMsg+err.Error(), "")
+		return
+	}
+	if err := refreshNativeProxyAfterApplicationChange(); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "应用已保存，但在线加载失败："+err.Error(), "")
 		return
 	}
 	response.Success(c, consts.CurdStatusOkMsg, nil)
@@ -123,6 +143,10 @@ func (*ShardingSphere) Del(c *gin.Context) {
 	err := cnfSphere.Del(Params.Id)
 	if err != nil {
 		response.Fail(c, consts.CurdDeleteFailCode, consts.CurdDeleteFailMsg, "")
+		return
+	}
+	if err := refreshNativeProxyAfterApplicationChange(); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "应用已删除，但在线加载失败："+err.Error(), "")
 		return
 	}
 	response.Success(c, consts.CurdStatusOkMsg, nil)
@@ -165,11 +189,45 @@ func (*ShardingSphere) Edit(c *gin.Context) {
 	if payload.Password != nil && *payload.Password != "" {
 		updates["password"] = *payload.Password
 	}
+	if payload.WhiteList != nil {
+		normalized, err := normalizeApplicationIPAccessList(*payload.WhiteList, "白名单")
+		if err != nil {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+			return
+		}
+		updates["white_list"] = normalized
+	}
+	if payload.BlackList != nil {
+		normalized, err := normalizeApplicationIPAccessList(*payload.BlackList, "黑名单")
+		if err != nil {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+			return
+		}
+		updates["black_list"] = normalized
+	}
 	err := cnfSphere.Edit(payload.ID, updates)
 	if err != nil {
 		response.Fail(c, consts.CurdDeleteFailCode, consts.CurdUpdateFailMsg, "")
 		return
 	}
+	if err := refreshNativeProxyAfterApplicationChange(); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "应用已更新，但在线加载失败："+err.Error(), "")
+		return
+	}
 	response.Success(c, consts.CurdStatusOkMsg, nil)
 	return
+}
+
+func normalizeOptionalApplicationIPList(value *string, label string) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	return normalizeApplicationIPAccessList(*value, label)
+}
+
+func refreshNativeProxyAfterApplicationChange() error {
+	if os.Getenv("JM_NATIVE_CONFIG_SOURCE") != "1" {
+		return nil
+	}
+	return dscommon.RestartProxy()
 }

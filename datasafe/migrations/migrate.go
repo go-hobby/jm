@@ -134,6 +134,21 @@ var registeredMigrations = []migration{
 		description: "add SQL execution audit menu and role permissions",
 		up:          seedSQLAuditMenuAndPermissions,
 	},
+	{
+		version:     "202612250014_add_sql_audit_exec_permission",
+		description: "add SQL execution action for super administrators",
+		up:          seedSQLAuditExecPermission,
+	},
+	{
+		version:     "202612250015_add_application_ip_access_lists",
+		description: "add client IP allow and deny lists for proxy applications",
+		up: func(db *gorm.DB) error {
+			if err := addColumnIfMissing(db, &cnfShardingSphere{}, "WhiteList"); err != nil {
+				return err
+			}
+			return addColumnIfMissing(db, &cnfShardingSphere{}, "BlackList")
+		},
+	},
 }
 
 func addShardingSphereDataSourceIds(db *gorm.DB) error {

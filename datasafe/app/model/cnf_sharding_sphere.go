@@ -17,7 +17,8 @@ type CnfShardingSphereModel struct {
 	DataSourceId      int64   `json:"data_source_id" gorm:"data_source_id"` // 对应cnf_data_source表ID
 	DataSourceIdsJSON string  `json:"-" gorm:"column:data_source_ids"`      // 多个数据源ID的JSON数组
 	DataSourceIds     []int64 `json:"data_source_ids" gorm:"-"`             // 请求和响应中的多个数据源ID
-	//	WhiteList    string `json:"white_list" gorm:"white_list"`
+	WhiteList         string  `json:"white_list" gorm:"white_list"`
+	BlackList         string  `json:"black_list" gorm:"black_list"`
 }
 
 // TableName 表名称
@@ -36,6 +37,7 @@ type ShardingSphereList struct {
 	DataSourceIdsJSON string   `json:"-" gorm:"column:data_source_ids"`      // 多个数据源ID的JSON数组
 	DataSourceIds     []int64  `json:"data_source_ids" gorm:"-"`             // 多个数据源ID
 	WhiteList         string   `json:"white_list" gorm:"white_list"`
+	BlackList         string   `json:"black_list" gorm:"black_list"`
 	DataSourceName    string   `json:"data_source_name" gorm:"-"`
 	DataSourceNames   []string `json:"data_source_names" gorm:"-"`
 	DataSourceExist   bool     `json:"data_source_exist" gorm:"-"`
@@ -166,4 +168,25 @@ func (c *CnfShardingSphereModel) Edit(id int64, data any) (err error) {
 
 func (c *CnfShardingSphereModel) FindOne(where any, args ...any) {
 	variable.GormDb.Where(where, args...).First(&c)
+}
+
+// FindForDataSource returns the first proxy application account that can
+// access the given data source. Credentials remain server-side and are never
+// returned through the management API.
+func (c *CnfShardingSphereModel) FindForDataSource(dataSourceID int64) (*CnfShardingSphereModel, error) {
+	if dataSourceID <= 0 {
+		return nil, nil
+	}
+	var accounts []CnfShardingSphereModel
+	if err := variable.GormDb.Order("id ASC").Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	for i := range accounts {
+		for _, id := range accounts[i].ResolveDataSourceIds() {
+			if id == dataSourceID {
+				return &accounts[i], nil
+			}
+		}
+	}
+	return nil, nil
 }

@@ -117,6 +117,7 @@ func InitApiRouterWithPrefix(dist embed.FS, staticPrefix string) *gin.Engine {
 			auth.GET("dashboard", Dashboard.Summary)
 			SQLAudit := new(api.SQLAudit)
 			auth.GET("sqlAudit", SQLAudit.List)
+			auth.POST("sqlAudit/exec", SQLAudit.Exec)
 
 			//数据源
 			DataSource := new(api.DataSource)

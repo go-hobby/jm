@@ -39,6 +39,7 @@ type dataSafeApp struct {
 	ID, DataSourceID         int64
 	Username, Password, Name string
 	DataSourceIDsJSON        sql.NullString
+	WhiteList, BlackList     sql.NullString
 }
 type dataSafeSettings struct {
 	Version, Suffix, LogLevel string
@@ -120,9 +121,9 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe strategies: %w", err)
 	}
-	if err := query("SELECT id,username,password,name,data_source_id,data_source_ids FROM cnf_sharding_sphere ORDER BY id", func(rows *sql.Rows) error {
+	if err := query("SELECT id,username,password,name,data_source_id,data_source_ids,white_list,black_list FROM cnf_sharding_sphere ORDER BY id", func(rows *sql.Rows) error {
 		var row dataSafeApp
-		if err := rows.Scan(&row.ID, &row.Username, &row.Password, &row.Name, &row.DataSourceID, &row.DataSourceIDsJSON); err != nil {
+		if err := rows.Scan(&row.ID, &row.Username, &row.Password, &row.Name, &row.DataSourceID, &row.DataSourceIDsJSON, &row.WhiteList, &row.BlackList); err != nil {
 			return err
 		}
 		result.Apps = append(result.Apps, row)
@@ -277,11 +278,17 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 		snapshot.Global.Cluster = *localCluster
 	}
 	snapshot.Global.Authority.Privilege.Type = "DATABASE_PERMITTED"
+	clientAccess := make(map[string]ClientAccessPolicy, len(input.Apps))
 	mappings := []string{"root@127.0.0.1=*"}
 	snapshot.Global.Authority.Users = append(snapshot.Global.Authority.Users, struct {
 		User, Password string
 	}{"root@127.0.0.1", "root"})
 	for _, app := range input.Apps {
+		policy, err := parseClientAccessPolicy(app.WhiteList.String, app.BlackList.String)
+		if err != nil {
+			return nil, fmt.Errorf("application %q has invalid client IP access list: %w", app.Username, err)
+		}
+		clientAccess[app.Username] = policy
 		var ids []int64
 		if strings.TrimSpace(app.DataSourceIDsJSON.String) != "" {
 			_ = json.Unmarshal([]byte(app.DataSourceIDsJSON.String), &ids)
@@ -303,6 +310,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 		}{app.Username, app.Password})
 	}
 	snapshot.Global.Authority.Privilege.Props = map[string]string{"user-database-mappings": strings.Join(mappings, ",")}
+	snapshot.Global.Authority.ClientAccess = clientAccess
 	if err := snapshot.validate(); err != nil {
 		return nil, err
 	}

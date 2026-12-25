@@ -65,7 +65,7 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 
 	assertRowCount(t, db, &cnfAlgo{}, 14)
-	assertRowCount(t, db, &rabcMenu{}, 45)
+	assertRowCount(t, db, &rabcMenu{}, 46)
 	assertRowCount(t, db, &rabcRole{}, 2)
 	assertRowCount(t, db, &rabcPermission{}, 2)
 	assertRowCount(t, db, &ssUser{}, 1)
@@ -90,6 +90,21 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 	if admin.Password != "e10adc3949ba59abbe56e057f20f883e" || admin.UserRole != 1 || admin.Status != 1 {
 		t.Fatalf("unexpected default admin: %#v", admin)
+	}
+
+	var superPermission rabcPermission
+	if err := db.Where("role_id = ?", 1).First(&superPermission).Error; err != nil {
+		t.Fatalf("load super administrator permission: %v", err)
+	}
+	if !strings.Contains(","+superPermission.MenuIDs+",", ",46,") {
+		t.Fatalf("super administrator does not have SQL execute permission: %s", superPermission.MenuIDs)
+	}
+	var administratorPermission rabcPermission
+	if err := db.Where("role_id = ?", 2).First(&administratorPermission).Error; err != nil {
+		t.Fatalf("load administrator permission: %v", err)
+	}
+	if strings.Contains(","+administratorPermission.MenuIDs+",", ",46,") {
+		t.Fatalf("ordinary administrator unexpectedly has SQL execute permission: %s", administratorPermission.MenuIDs)
 	}
 }
 
@@ -119,6 +134,7 @@ func TestRunSQLiteAddsColumnsToExistingTables(t *testing.T) {
 		{&cnfDataSource{}, "TruststorePath"},
 		{&cnfDataSource{}, "MySQLTLSVersion"},
 		{&cnfShardingSphere{}, "WhiteList"},
+		{&cnfShardingSphere{}, "BlackList"},
 		{&cnfShardingSphere{}, "DataSourceIDsJSON"},
 		{&cnfStrategy{}, "Number"},
 		{&cnfTask{}, "Duration"},

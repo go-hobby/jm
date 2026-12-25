@@ -257,6 +257,42 @@ func seedSQLAuditMenuAndPermissions(db *gorm.DB) error {
 	return nil
 }
 
+func seedSQLAuditExecPermission(db *gorm.DB) error {
+	for _, menu := range defaultMenus() {
+		if menu.ID != 46 {
+			continue
+		}
+		if err := createDefaultIfMissing(db, &menu, menu.ID); err != nil {
+			return err
+		}
+	}
+
+	var permission rabcPermission
+	if err := db.Where("role_id = ?", 1).First(&permission).Error; err != nil {
+		return fmt.Errorf("load super administrator permission for SQL execution: %w", err)
+	}
+	parts := make([]string, 0)
+	exists := false
+	for _, value := range strings.Split(permission.MenuIDs, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		if id == 46 {
+			exists = true
+		}
+		parts = append(parts, strconv.FormatInt(id, 10))
+	}
+	if !exists {
+		parts = append(parts, "46")
+	}
+	if err := db.Model(&rabcPermission{}).Where("id = ?", permission.ID).
+		Update("menu_ids", strings.Join(parts, ",")).Error; err != nil {
+		return fmt.Errorf("grant SQL execution permission to super administrator: %w", err)
+	}
+	return nil
+}
+
 func defaultAlgorithms() ([]cnfAlgo, error) {
 	rows := []cnfAlgo{
 		defaultAlgorithm(1, "AES算法", "AES", 1, 2),
@@ -362,6 +398,7 @@ func defaultMenus() []rabcMenu {
 		defaultMenu(43, "运行设置", 0, "/runtimeSettings", "/admin/proxy-settings", 9, "GET", 1),
 		defaultMenu(44, "修改运行设置", 43, "/runtimeSettings", "/admin/proxy-settings", 3, "PUT", 0),
 		defaultMenu(45, "SQL执行记录", 0, "/sqlAudit", "/admin/sqlAudit", 7, "GET", 1),
+		defaultMenu(46, "执行SQL", 45, "/sqlAudit", "/admin/sqlAudit/exec", 3, "POST", 0),
 	}
 }
 

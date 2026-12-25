@@ -31,8 +31,11 @@ type SQLRecord struct {
 	Timestamp      time.Time
 	Username       string
 	ClientIP       string
+	TransactionID  string
+	TransactionSeq int
 	DatabaseName   string
 	Command        string
+	Technical      bool
 	OriginalSQL    string
 	ExecutedSQL    string
 	Success        bool
@@ -40,6 +43,10 @@ type SQLRecord struct {
 	DurationMicros int64
 	AffectedRows   int64
 	ResultRows     int64
+	ProcessPID     int
+	ProcessName    string
+	ProcessExe     string
+	ProcessCommand string
 }
 
 type EncryptionRecord struct {
@@ -180,8 +187,11 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 			created_at DATETIME(6) NOT NULL,
 			username VARCHAR(128) NOT NULL,
 			client_ip VARCHAR(64) NOT NULL,
+			transaction_id VARCHAR(64) NOT NULL DEFAULT '',
+			transaction_seq INT NOT NULL DEFAULT 0,
 			database_name VARCHAR(128) NOT NULL,
 			command VARCHAR(32) NOT NULL,
+			technical TINYINT(1) NOT NULL DEFAULT 0,
 			original_sql MEDIUMTEXT NOT NULL,
 			executed_sql MEDIUMTEXT NOT NULL,
 			success TINYINT(1) NOT NULL,
@@ -189,9 +199,15 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 			duration_us BIGINT NOT NULL,
 			affected_rows BIGINT NOT NULL DEFAULT 0,
 			result_rows BIGINT NOT NULL DEFAULT 0,
+			process_pid BIGINT NOT NULL DEFAULT 0,
+			process_name VARCHAR(128) NOT NULL DEFAULT '',
+			process_exe VARCHAR(512) NOT NULL DEFAULT '',
+			process_command VARCHAR(1024) NOT NULL DEFAULT '',
 			KEY idx_jm_sql_audit_time (created_at),
 			KEY idx_jm_sql_audit_user (username, created_at),
-			KEY idx_jm_sql_audit_database (database_name, created_at)
+			KEY idx_jm_sql_audit_database (database_name, created_at),
+			KEY idx_jm_sql_audit_transaction (transaction_id, transaction_seq),
+			KEY idx_jm_sql_audit_technical_time (technical, created_at)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS jm_encrypt_audit (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -258,6 +274,66 @@ func auditRetentionFromEnv() time.Duration {
 }
 
 func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
+	var technicalColumns int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND COLUMN_NAME='technical'").Scan(&technicalColumns); err != nil {
+		return err
+	}
+	if technicalColumns == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit ADD COLUMN technical TINYINT(1) NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("migrate SQL audit technical column: %w", err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE jm_sql_audit SET technical=1
+			WHERE command='COM_STMT_PREPARE' OR (
+				command='COM_QUERY' AND (
+					UPPER(TRIM(original_sql)) IN (
+						'START TRANSACTION','START TRANSACTION;','BEGIN','BEGIN;','BEGIN WORK','BEGIN WORK;',
+						'COMMIT','COMMIT;','COMMIT WORK','COMMIT WORK;',
+						'ROLLBACK','ROLLBACK;','ROLLBACK WORK','ROLLBACK WORK;'
+					) OR UPPER(TRIM(original_sql)) LIKE 'SAVEPOINT %'
+					  OR UPPER(TRIM(original_sql)) LIKE 'RELEASE SAVEPOINT %'
+					  OR UPPER(TRIM(original_sql)) LIKE 'ROLLBACK TO %'
+					  OR UPPER(TRIM(original_sql)) LIKE 'ROLLBACK WORK TO %'
+				)
+			)`); err != nil {
+			return fmt.Errorf("backfill SQL audit technical records: %w", err)
+		}
+	}
+	var technicalIndexes int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND INDEX_NAME='idx_jm_sql_audit_technical_time'").Scan(&technicalIndexes); err != nil {
+		return err
+	}
+	if technicalIndexes == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit ADD KEY idx_jm_sql_audit_technical_time (technical, created_at)"); err != nil {
+			return fmt.Errorf("migrate SQL audit technical index: %w", err)
+		}
+	}
+	var transactionIndexes int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND INDEX_NAME='idx_jm_sql_audit_transaction'").Scan(&transactionIndexes); err != nil {
+		return err
+	}
+	if transactionIndexes == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit ADD KEY idx_jm_sql_audit_transaction (transaction_id, transaction_seq)"); err != nil {
+			return fmt.Errorf("migrate SQL audit transaction index: %w", err)
+		}
+	}
+	for column, definition := range map[string]string{
+		"transaction_id":  "VARCHAR(64) NOT NULL DEFAULT ''",
+		"transaction_seq": "INT NOT NULL DEFAULT 0",
+		"process_pid":     "BIGINT NOT NULL DEFAULT 0",
+		"process_name":    "VARCHAR(128) NOT NULL DEFAULT ''",
+		"process_exe":     "VARCHAR(512) NOT NULL DEFAULT ''",
+		"process_command": "VARCHAR(1024) NOT NULL DEFAULT ''",
+	} {
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND COLUMN_NAME=?", column).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit ADD COLUMN "+column+" "+definition); err != nil {
+				return fmt.Errorf("migrate SQL audit column %s: %w", column, err)
+			}
+		}
+	}
 	for column, definition := range map[string]string{
 		"primary_key":  "TEXT NOT NULL",
 		"plain_value":  "LONGTEXT NOT NULL",
@@ -501,17 +577,20 @@ func (w *DatabaseWriter) readSpool(path string) ([]databaseEnvelope, error) {
 
 func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 	var query strings.Builder
-	query.WriteString("INSERT INTO jm_sql_audit(created_at,username,client_ip,database_name,command,original_sql,executed_sql,success,error_message,duration_us,affected_rows,result_rows) VALUES ")
-	args := make([]any, 0, len(records)*12)
+	query.WriteString("INSERT INTO jm_sql_audit(created_at,username,client_ip,transaction_id,transaction_seq,database_name,command,technical,original_sql,executed_sql,success,error_message,duration_us,affected_rows,result_rows,process_pid,process_name,process_exe,process_command) VALUES ")
+	args := make([]any, 0, len(records)*19)
 	for i, record := range records {
 		if i != 0 {
 			query.WriteByte(',')
 		}
-		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?)")
-		args = append(args, record.Timestamp, record.Username, record.ClientIP, record.DatabaseName,
-			record.Command, truncateSQL(record.OriginalSQL), truncateSQL(record.ExecutedSQL),
+		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+		args = append(args, record.Timestamp, record.Username, record.ClientIP,
+			truncateText(record.TransactionID, 64), record.TransactionSeq, record.DatabaseName,
+			record.Command, record.Technical, truncateSQL(record.OriginalSQL), truncateSQL(record.ExecutedSQL),
 			record.Success, truncateText(record.ErrorMessage, 512), record.DurationMicros,
-			record.AffectedRows, record.ResultRows)
+			record.AffectedRows, record.ResultRows, record.ProcessPID,
+			truncateText(record.ProcessName, 128), truncateText(record.ProcessExe, 512),
+			truncateText(record.ProcessCommand, 1024))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
