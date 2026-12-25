@@ -173,6 +173,43 @@ func TestProxy(t *testing.T) {
 	if !seen["phone"] || seen["phone_cipher"] {
 		t.Fatal("protected column metadata not mapped:", seen)
 	}
+	visibleTables := func(query string) (string, []string) {
+		t.Helper()
+		result, err := proxy.Query(query)
+		must(t, err)
+		defer result.Close()
+		columns, err := result.Columns()
+		must(t, err)
+		var names []string
+		for result.Next() {
+			values := make([]sql.NullString, len(columns))
+			destinations := make([]any, len(columns))
+			for i := range values {
+				destinations[i] = &values[i]
+			}
+			must(t, result.Scan(destinations...))
+			names = append(names, values[0].String)
+		}
+		must(t, result.Err())
+		return columns[0], names
+	}
+	header, names := visibleTables("SHOW TABLES")
+	if header != "Tables_in_demo" || len(names) != 1 || names[0] != "jm_people" {
+		t.Fatalf("SHOW TABLES leaked metadata: header=%q tables=%v", header, names)
+	}
+	_, names = visibleTables("SHOW TABLE STATUS")
+	if len(names) != 1 || names[0] != "jm_people" {
+		t.Fatalf("SHOW TABLE STATUS leaked metadata: %v", names)
+	}
+	var visibleCount int
+	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo'").Scan(&visibleCount))
+	if visibleCount != 1 {
+		t.Fatalf("information_schema.TABLES exposed unconfigured tables: %d", visibleCount)
+	}
+	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo' AND TABLE_NAME='schema_migrations'").Scan(&visibleCount))
+	if visibleCount != 0 {
+		t.Fatal("unconfigured table remained visible in information_schema")
+	}
 	rows, e := proxy.Query("SHOW FULL TABLES FROM information_schema")
 	must(t, e)
 	count := 0

@@ -1,0 +1,15 @@
+environment: original DataSafe 192.168.0.34:3506 via unified bin/jm
+proxy: 127.0.0.1:13307, logical database test, physical backend srun4k
+dataset: synthetic rows in actual_people_num only, removed after run
+duration: 10.004s
+workers: 4
+workload: prepared encrypted point SELECT, encrypted equality SELECT, encrypted UPDATE, transaction UPDATE + ROLLBACK, information_schema table count
+operations: 835
+failures: 0
+qps: 83.5
+latency: p50=23183us p95=141384us p99=237550us
+metrics: jm_queries_total=1131 jm_database_audit_dropped_total=0
+audit_spool_files: 0
+field_audit_rows_after_run: 31
+blank_primary_keys: 0
+note: this is a short bounded smoke/soak against a remote shared lab database, not a production capacity benchmark.

@@ -127,7 +127,7 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 			return nil
 		}
 		if changed {
-			if p.Info {
+			if p.Info || p.ShowTables || p.ShowTableStatus {
 				var keep bool
 				d, keep, err = infoRow(d, fields, body[0] == m.COM_STMT_EXECUTE, allowedSchemas)
 				if err == nil && !keep {
