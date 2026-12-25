@@ -265,6 +265,10 @@ func (r *Restart) publish(c *gin.Context, options proxyPublishOptions) {
 	if os.Getenv("JM_NATIVE_CONFIG_SOURCE") == "1" {
 		// Unified jm reloads DataSafe tables directly in memory. Avoid
 		// generating legacy YAML or invoking Java service scripts.
+		if err := common.RestartProxy(); err != nil {
+			response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
+			return
+		}
 		response.Success(c, consts.CurdStatusOkMsg, nil)
 		return
 	}

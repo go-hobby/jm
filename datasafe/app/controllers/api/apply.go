@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	dscommon "data-safe/app/common"
 	"data-safe/app/global/consts"
 	"data-safe/app/global/variable"
 	safegorm "data-safe/utils/gorm"
@@ -51,7 +52,7 @@ func applyProxyRules(targets []proxyApplyTarget) error {
 	// have already been persisted before this callback, so Java DistSQL is not
 	// applicable and must not turn a successful save into a UI error.
 	if os.Getenv("JM_NATIVE_CONFIG_SOURCE") == "1" {
-		return nil
+		return dscommon.RestartProxy()
 	}
 	for _, target := range targets {
 		if err := applyDatabaseRules(target); err != nil {

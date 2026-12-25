@@ -220,8 +220,10 @@ func applyDataSafeDSN() {
 	_ = os.Setenv("JM_AUDIT_SPOOL_DIR", envDefault("JM_AUDIT_SPOOL_DIR", "/tmp/jm-audit-spool"))
 	if os.Getenv("SRUN_PROXY_RELOAD_MODE") == "" {
 		_ = os.Setenv("SRUN_PROXY_RELOAD_MODE", "container")
-		_ = os.Setenv("SRUN_PROXY_RELOAD_FILE", envDefault("JM_PROXY_RELOAD_FILE", "/tmp/jm-proxy-reload"))
 	}
+	reloadFile := envDefault("JM_PROXY_RELOAD_FILE", "/tmp/jm-proxy-reload")
+	_ = os.Setenv("JM_PROXY_RELOAD_FILE", reloadFile)
+	_ = os.Setenv("SRUN_PROXY_RELOAD_FILE", reloadFile)
 }
 
 func loadConfiguration(confDirectory string) (*config.Snapshot, error) {

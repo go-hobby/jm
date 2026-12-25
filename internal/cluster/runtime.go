@@ -255,6 +255,18 @@ func (r *Runtime) Run(ctx context.Context) {
 	}
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
+	reloadFile := strings.TrimSpace(os.Getenv("JM_PROXY_RELOAD_FILE"))
+	var markerTicker *time.Ticker
+	var marker <-chan time.Time
+	var lastMarker string
+	if reloadFile != "" {
+		markerTicker = time.NewTicker(200 * time.Millisecond)
+		marker = markerTicker.C
+		defer markerTicker.Stop()
+		if data, err := os.ReadFile(reloadFile); err == nil {
+			lastMarker = string(data)
+		}
+	}
 	for {
 		if r.redis != nil {
 			status := fmt.Sprintf("%s:%t", r.Current.Load().Version, r.Serving())
@@ -262,6 +274,7 @@ func (r *Runtime) Run(ctx context.Context) {
 				log.Print("node heartbeat failed")
 			}
 		}
+		reloadNow := false
 		select {
 		case <-ctx.Done():
 			return
@@ -274,7 +287,19 @@ func (r *Runtime) Run(ctx context.Context) {
 				r.Epoch.Add(1)
 				continue
 			}
+			reloadNow = true
 		case <-tick.C:
+			reloadNow = true
+		case <-marker:
+			data, err := os.ReadFile(reloadFile)
+			if err != nil || len(data) == 0 || string(data) == lastMarker {
+				continue
+			}
+			lastMarker = string(data)
+			reloadNow = true
+		}
+		if !reloadNow {
+			continue
 		}
 		if err := r.Reload(ctx); err != nil {
 			r.Rejected.Add(1)
