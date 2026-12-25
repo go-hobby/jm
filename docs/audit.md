@@ -27,6 +27,7 @@ export JM_SQL_AUDIT_DSN='user:password@tcp(db-host:3306)/ss_config?timeout=5s&re
 | `username` / `client_ip` | 代理账号和来源 |
 | `database_name` | 逻辑库 |
 | `command` | `COM_QUERY`、`COM_STMT_PREPARE`、`COM_STMT_EXECUTE` |
+| `operation` | 操作类型：`INSERT`、`UPDATE`、`DELETE`、`QUERY`、`DDL`、`CONTROL`、`OTHER` |
 | `technical` | 是否事务控制或预处理准备记录；默认业务列表隐藏，完整审计仍保留 |
 | `transaction_id` / `transaction_seq` | 同一事务批次的稳定标识和语句顺序 |
 | `original_sql` | 客户端提交的逻辑 SQL |
@@ -50,6 +51,7 @@ DataSafe 左侧“SQL执行记录”页面直接展示同一张表，支持：
 
 - 按用户、来源 IP、调用进程、事务批次、逻辑库、原始 SQL 和实际执行 SQL 搜索
 - 按成功/失败筛选
+- 按操作类型筛选：新增、修改、删除、查询、结构变更、事务/会话控制和其他
 - 分页查看执行时间、命令、耗时、影响行数、返回行数
 - 默认只显示实际业务 SQL；事务控制、回滚和 `STMT_PREPARE` 可通过“显示事务控制/准备记录”查看
 - 同一事务的 SQL 共享 `transaction_id`，点击批次可查看完整执行顺序；预处理准备阶段默认折叠
@@ -58,7 +60,7 @@ DataSafe 左侧“SQL执行记录”页面直接展示同一张表，支持：
 
 `STMT_PREPARE` 是协议准备阶段，不会执行 SQL。随后的 `STMT_EXECUTE` 才绑定参数并执行一次。`START TRANSACTION`、`COMMIT`、`ROLLBACK` 属于事务边界记录，因此不能用“出现两行相同 SQL”判断重复执行；应比较 `transaction_id`、`transaction_seq` 和 `command`。
 
-默认列表使用 `technical = 0` 与 `(technical, created_at)` 索引。事务批次使用 `(transaction_id, transaction_seq)` 复合索引按顺序读取。调用进程识别只在新 TCP 连接接入时执行，不进入连接池里每条 SQL 的热路径；目标机最坏路径 `/proc` 扫描基准约 46 ms，主要耗时来自遍历进程文件描述符。
+操作类型在代理写入审计时直接生成，查询使用 `(operation, created_at)` 索引，不需要临时扫描 SQL 文本。默认列表使用 `technical = 0` 与 `(technical, created_at)` 索引。事务批次使用 `(transaction_id, transaction_seq)` 复合索引按顺序读取。调用进程识别只在新 TCP 连接接入时执行，不进入连接池里每条 SQL 的热路径；目标机最坏路径 `/proc` 扫描基准约 46 ms，主要耗时来自遍历进程文件描述符。
 
 `executed_sql` 可能包含加密后的值、普通字段明文或业务数据。应限制审计表访问权限，并根据合规要求设置保留期限。
 

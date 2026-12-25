@@ -308,6 +308,7 @@ func (s *session) run(conn net.Conn, cfg *tls.Config) {
 				Timestamp: time.Now().UTC(), Username: s.user, ClientIP: s.ip,
 				TransactionID: recordTransactionID, TransactionSeq: recordTransactionSeq,
 				DatabaseName: databaseName, Command: s.auditCommand,
+				Operation:   classifyAuditOperation(s.auditCommand, s.auditOriginal),
 				Technical:   isTechnicalAuditStatement(s.auditCommand, s.auditOriginal),
 				OriginalSQL: s.auditOriginal, ExecutedSQL: s.auditExecuted,
 				Success: success, ErrorMessage: errorMessage,

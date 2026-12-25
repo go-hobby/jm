@@ -62,3 +62,31 @@ func TestTechnicalAuditStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyAuditOperation(t *testing.T) {
+	tests := []struct {
+		command string
+		sql     string
+		want    string
+	}{
+		{"COM_QUERY", "INSERT INTO users(name) VALUES ('a')", "INSERT"},
+		{"COM_QUERY", "REPLACE INTO users(name) VALUES ('a')", "INSERT"},
+		{"COM_STMT_EXECUTE", "UPDATE users SET name=? WHERE id=?", "UPDATE"},
+		{"COM_STMT_EXECUTE", "DELETE FROM users WHERE id=?", "DELETE"},
+		{"COM_QUERY", "SELECT * FROM users", "QUERY"},
+		{"COM_QUERY", "SHOW TABLES", "QUERY"},
+		{"COM_QUERY", "EXPLAIN SELECT * FROM users", "QUERY"},
+		{"COM_QUERY", "ALTER TABLE users ADD COLUMN x int", "DDL"},
+		{"COM_QUERY", "START TRANSACTION", "CONTROL"},
+		{"COM_QUERY", "ROLLBACK", "CONTROL"},
+		{"COM_QUERY", "SET NAMES utf8mb4", "CONTROL"},
+		{"COM_QUERY", "/* leading comment */ UPDATE users SET name='x'", "UPDATE"},
+		{"COM_QUERY", "", "OTHER"},
+		{"COM_STMT_PREPARE", "SELECT * FROM users WHERE id=?", "QUERY"},
+	}
+	for _, test := range tests {
+		if got := classifyAuditOperation(test.command, test.sql); got != test.want {
+			t.Errorf("classifyAuditOperation(%q, %q) = %q, want %q", test.command, test.sql, got, test.want)
+		}
+	}
+}

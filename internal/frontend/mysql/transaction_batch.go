@@ -73,6 +73,32 @@ func isTechnicalAuditStatement(command, sqlText string) bool {
 	}
 }
 
+func classifyAuditOperation(command, sqlText string) string {
+	if command != "COM_QUERY" && command != "COM_STMT_PREPARE" && command != "COM_STMT_EXECUTE" {
+		return "OTHER"
+	}
+	words := leadingSQLWords(sqlText, 1)
+	if len(words) == 0 {
+		return "OTHER"
+	}
+	switch words[0] {
+	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN":
+		return "QUERY"
+	case "INSERT", "REPLACE":
+		return "INSERT"
+	case "UPDATE":
+		return "UPDATE"
+	case "DELETE":
+		return "DELETE"
+	case "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME":
+		return "DDL"
+	case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "USE", "GRANT", "REVOKE", "CALL", "LOCK", "UNLOCK":
+		return "CONTROL"
+	default:
+		return "OTHER"
+	}
+}
+
 func leadingSQLWords(sqlText string, limit int) []string {
 	result := make([]string, 0, limit)
 	for i := 0; i < len(sqlText) && len(result) < limit; {

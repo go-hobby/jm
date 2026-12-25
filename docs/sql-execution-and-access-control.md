@@ -65,3 +65,5 @@ Linux 下，代理在接入本机连接时读取 `/proc/net/tcp`、`/proc/net/tc
 密码、令牌、密钥等参数在记录前替换为 `***`，URL 中的用户信息和查询密码也会脱敏。容器跨网络命名空间或跨主机调用无法通过本机 `/proc` 映射进程，此时仍保留来源 IP，进程字段留空。
 
 `jm_sql_audit.technical` 在写入时标记事务控制和预处理准备记录，后台回填历史记录，并建立 `(technical, created_at)` 索引。页面默认只显示实际业务 SQL，完整技术记录仍保留在数据库中供审计追踪。
+
+`jm_sql_audit.operation` 在写入时把 SQL 归类为 `INSERT`、`UPDATE`、`DELETE`、`QUERY`、`DDL`、`CONTROL` 或 `OTHER`，历史记录启动时自动回填，并建立 `(operation, created_at)` 索引。页面“操作类型”筛选直接使用该字段，预处理执行按实际 SQL 归类。

@@ -1,6 +1,9 @@
 package model
 
-import "data-safe/app/global/variable"
+import (
+	"data-safe/app/global/variable"
+	"strings"
+)
 
 type SQLAuditRecord struct {
 	ID             int64  `json:"id" gorm:"primaryKey"`
@@ -11,6 +14,7 @@ type SQLAuditRecord struct {
 	TransactionSeq int    `json:"transaction_seq" gorm:"transaction_seq"`
 	DatabaseName   string `json:"database_name" gorm:"database_name"`
 	Command        string `json:"command" gorm:"command"`
+	Operation      string `json:"operation" gorm:"operation"`
 	Technical      bool   `json:"technical" gorm:"technical"`
 	OriginalSQL    string `json:"original_sql" gorm:"original_sql"`
 	ExecutedSQL    string `json:"executed_sql" gorm:"executed_sql"`
@@ -29,7 +33,7 @@ func (*SQLAuditRecord) TableName() string {
 	return "jm_sql_audit"
 }
 
-func (SQLAuditRecord) List(page, size int, status, search string, includeTechnical ...bool) ([]SQLAuditRecord, int64, error) {
+func (SQLAuditRecord) List(page, size int, status, search, operation string, includeTechnical ...bool) ([]SQLAuditRecord, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -42,6 +46,10 @@ func (SQLAuditRecord) List(page, size int, status, search string, includeTechnic
 	query := variable.GormDb.Table("jm_sql_audit")
 	if len(includeTechnical) == 0 || !includeTechnical[0] {
 		query = query.Where("technical = ?", false)
+	}
+	switch strings.ToUpper(strings.TrimSpace(operation)) {
+	case "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
+		query = query.Where("operation = ?", strings.ToUpper(strings.TrimSpace(operation)))
 	}
 	switch status {
 	case "success":

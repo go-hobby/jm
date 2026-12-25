@@ -17,6 +17,7 @@ func (*SQLAudit) List(c *gin.Context) {
 		Size             int    `form:"size"`
 		Status           string `form:"status"`
 		Search           string `form:"search"`
+		Operation        string `form:"operation"`
 		TransactionID    string `form:"transaction_id"`
 		IncludeTechnical bool   `form:"include_technical"`
 	}{}
@@ -44,7 +45,21 @@ func (*SQLAudit) List(c *gin.Context) {
 		response.Success(c, consts.CurdStatusOkMsg, map[string]any{"list": rows, "count": len(rows), "transaction_id": transactionID})
 		return
 	}
-	rows, total, err := model.SQLAuditRecord{}.List(params.Page, params.Size, strings.ToLower(strings.TrimSpace(params.Status)), strings.TrimSpace(params.Search), params.IncludeTechnical)
+	operation := strings.ToUpper(strings.TrimSpace(params.Operation))
+	switch operation {
+	case "", "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
+	default:
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, "不支持的操作类型筛选条件", "")
+		return
+	}
+	rows, total, err := model.SQLAuditRecord{}.List(
+		params.Page,
+		params.Size,
+		strings.ToLower(strings.TrimSpace(params.Status)),
+		strings.TrimSpace(params.Search),
+		operation,
+		params.IncludeTechnical,
+	)
 	if err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "读取 SQL 审计记录失败："+err.Error(), "")
 		return
