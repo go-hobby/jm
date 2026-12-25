@@ -1,0 +1,7 @@
+## Bootstrap only. DataSafe supplies users, data sources and rules.
+## Set the same service token in DataSafe and the proxy environment.
+cluster:
+  enabled: false
+  nodeId: proxy-1
+  configSource: datasafe
+  dataSafeUrl: http://127.0.0.1:8089

@@ -1,0 +1,79 @@
+package gorm
+
+import (
+	goMysql "github.com/go-sql-driver/mysql"
+	"strings"
+	"testing"
+)
+
+func TestDriverName(t *testing.T) {
+	tests := map[string]string{
+		"mysql":      "mysql",
+		"mariadb":    "mysql",
+		"postgresql": "pgx",
+		"postgres":   "pgx",
+		"sqlserver":  "sqlserver",
+		"mssql":      "sqlserver",
+		"oracle":     "oracle",
+		"sqlite":     "sqlite",
+		"sqlite3":    "sqlite",
+	}
+	for databaseType, expected := range tests {
+		t.Run(databaseType, func(t *testing.T) {
+			actual, err := testDriverName(databaseType)
+			if err != nil {
+				t.Fatalf("testDriverName returned an error: %v", err)
+			}
+			if actual != expected {
+				t.Fatalf("unexpected driver name: got %q, want %q", actual, expected)
+			}
+		})
+	}
+}
+
+func TestSqlDriverWithSQLite(t *testing.T) {
+	if err := TestSqlDriver("sqlite", ":memory:"); err != nil {
+		t.Fatalf("SQLite connection test failed: %v", err)
+	}
+}
+
+func TestSqlDriverRejectsUnsupportedDatabase(t *testing.T) {
+	if err := TestSqlDriver("unknown", ""); err == nil {
+		t.Fatal("expected unsupported database type to return an error")
+	}
+}
+
+func TestEnsureMysqlDatabaseRejectsInvalidArgumentsBeforeConnecting(t *testing.T) {
+	if err := EnsureMysqlDatabase("invalid dsn", "ss_config"); err == nil {
+		t.Fatal("expected an invalid server DSN to be rejected")
+	}
+
+	serverDSN := BuildMysqlDSN("user", "password", "127.0.0.1", 3306, "", "1s", "")
+	if err := EnsureMysqlDatabase(serverDSN, ""); err == nil {
+		t.Fatal("expected an empty database name to be rejected")
+	}
+	if err := EnsureMysqlDatabase(serverDSN, strings.Repeat("a", 65)); err == nil {
+		t.Fatal("expected an oversized database name to be rejected")
+	}
+	selectedDSN := BuildMysqlDSN("user", "password", "127.0.0.1", 3306, "ss_config", "1s", "")
+	if err := EnsureMysqlDatabase(selectedDSN, "ss_config"); err == nil {
+		t.Fatal("expected a server DSN that already selects a database to be rejected")
+	}
+}
+
+func TestMysqlDDLTimeouts(t *testing.T) {
+	dsn := BuildMysqlDSN("user", "password", "127.0.0.1", 3306, "srun4k", "10s", "")
+	cfg, err := goMysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	cfg.ReadTimeout = ddlOperationTimeout
+	cfg.WriteTimeout = ddlOperationTimeout
+	actual, err := goMysql.ParseDSN(cfg.FormatDSN())
+	if err != nil {
+		t.Fatalf("parse DDL DSN: %v", err)
+	}
+	if actual.ReadTimeout != ddlOperationTimeout || actual.WriteTimeout != ddlOperationTimeout {
+		t.Fatalf("unexpected DDL timeouts: read=%s write=%s", actual.ReadTimeout, actual.WriteTimeout)
+	}
+}

@@ -1,0 +1,16 @@
+authority:
+  users:
+    - user: demo@%
+      password: demo_local_only
+  privilege:
+    type: DATABASE_PERMITTED
+    props:
+      user-database-mappings: demo@%=demo,demo@%=information_schema
+props:
+  proxy-server-version: 8.0.33
+  proxy-server-version-suffix: jm
+cluster:
+  enabled: false
+  nodeId: local-1
+  configSource: file
+  redis: 127.0.0.1:6379

@@ -1,0 +1,8 @@
+username="datasafe"
+password="change-me"
+hostname="127.0.0.1"
+dbname="ss_config"
+port="3306"
+encryptDir="/tmp/jm-datasafe/"
+dir="/tmp/jm-datasafe/"
+serverip=""

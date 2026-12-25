@@ -1,0 +1,542 @@
+package audit
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+)
+
+const maxAuditedSQLBytes = 1 << 20
+
+type SQLRecord struct {
+	Timestamp      time.Time
+	Username       string
+	ClientIP       string
+	DatabaseName   string
+	Command        string
+	OriginalSQL    string
+	ExecutedSQL    string
+	Success        bool
+	ErrorMessage   string
+	DurationMicros int64
+	AffectedRows   int64
+	ResultRows     int64
+}
+
+type EncryptionRecord struct {
+	Timestamp      time.Time
+	Username       string
+	ClientIP       string
+	DatabaseName   string
+	SchemaName     string
+	TableName      string
+	LogicalColumn  string
+	PhysicalColumn string
+	Algorithm      string
+	AlgorithmID    string
+	Operation      string
+	ValueCount     int64
+	PrimaryKey     string
+	PlainValue     string
+	CipherValue    string
+	ValueHash      string
+}
+
+type databaseEnvelope struct {
+	SQL        *SQLRecord
+	Encryption *EncryptionRecord
+}
+
+// DatabaseWriter persists SQL and field operation records without blocking
+// the client query path. If the audit database is unavailable, records are
+// counted as dropped and the proxy continues serving queries.
+type DatabaseWriter struct {
+	db            *sql.DB
+	queue         chan databaseEnvelope
+	done          chan struct{}
+	Dropped       atomic.Uint64
+	Spooled       atomic.Uint64
+	cipher        *valueCipher
+	spoolDir      string
+	retention     time.Duration
+	lastCleanup   time.Time
+	spoolSequence atomic.Uint64
+	spoolMu       sync.Mutex
+}
+
+type valueCipher struct{ aead cipher.AEAD }
+
+func newValueCipher(keyText string) (*valueCipher, error) {
+	keyText = strings.TrimSpace(keyText)
+	if keyText == "" {
+		return nil, nil
+	}
+	var key []byte
+	var err error
+	if decoded, decodeErr := hex.DecodeString(keyText); decodeErr == nil && len(decoded) == 32 {
+		key = decoded
+	} else if decoded, decodeErr := base64.StdEncoding.DecodeString(keyText); decodeErr == nil && len(decoded) == 32 {
+		key = decoded
+	} else {
+		err = fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY must be 32-byte hex or base64")
+	}
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return &valueCipher{aead: aead}, nil
+}
+
+func (c *valueCipher) encrypt(value string) (string, error) {
+	if c == nil || value == "" {
+		return value, nil
+	}
+	nonce := make([]byte, c.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	sealed := c.aead.Seal(nonce, nonce, []byte(value), []byte("jm-audit-v1"))
+	return "enc:v1:" + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func (c *valueCipher) decrypt(value string) (string, error) {
+	if c == nil || !strings.HasPrefix(value, "enc:v1:") {
+		return value, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, "enc:v1:"))
+	if err != nil || len(raw) < c.aead.NonceSize() {
+		return "", fmt.Errorf("invalid encrypted audit value")
+	}
+	nonce := raw[:c.aead.NonceSize()]
+	plain, err := c.aead.Open(nil, nonce, raw[c.aead.NonceSize():], []byte("jm-audit-v1"))
+	return string(plain), err
+}
+
+// DecryptAuditValue decrypts a database value produced with JM_AUDIT_ENCRYPTION_KEY.
+func DecryptAuditValue(keyText, value string) (string, error) {
+	c, err := newValueCipher(keyText)
+	if err != nil {
+		return "", err
+	}
+	if c == nil {
+		return "", fmt.Errorf("audit encryption key is required")
+	}
+	return c.decrypt(value)
+}
+
+func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, fmt.Errorf("empty audit database DSN")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	valueCrypt, err := newValueCipher(os.Getenv("JM_AUDIT_ENCRYPTION_KEY"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if valueCrypt == nil && os.Getenv("JM_AUDIT_REQUIRE_ENCRYPTION") == "1" {
+		db.Close()
+		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_REQUIRE_ENCRYPTION=1")
+	}
+	for _, statement := range []string{
+		`CREATE TABLE IF NOT EXISTS jm_sql_audit (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			created_at DATETIME(6) NOT NULL,
+			username VARCHAR(128) NOT NULL,
+			client_ip VARCHAR(64) NOT NULL,
+			database_name VARCHAR(128) NOT NULL,
+			command VARCHAR(32) NOT NULL,
+			original_sql MEDIUMTEXT NOT NULL,
+			executed_sql MEDIUMTEXT NOT NULL,
+			success TINYINT(1) NOT NULL,
+			error_message VARCHAR(512) NOT NULL DEFAULT '',
+			duration_us BIGINT NOT NULL,
+			affected_rows BIGINT NOT NULL DEFAULT 0,
+			result_rows BIGINT NOT NULL DEFAULT 0,
+			KEY idx_jm_sql_audit_time (created_at),
+			KEY idx_jm_sql_audit_user (username, created_at),
+			KEY idx_jm_sql_audit_database (database_name, created_at)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS jm_encrypt_audit (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			created_at DATETIME(6) NOT NULL,
+			username VARCHAR(128) NOT NULL,
+			client_ip VARCHAR(64) NOT NULL,
+			database_name VARCHAR(128) NOT NULL,
+			schema_name VARCHAR(128) NOT NULL,
+			table_name VARCHAR(128) NOT NULL,
+			logical_column VARCHAR(128) NOT NULL,
+			physical_column VARCHAR(128) NOT NULL,
+			algorithm VARCHAR(64) NOT NULL,
+			algorithm_id VARCHAR(64) NOT NULL,
+			operation VARCHAR(16) NOT NULL,
+			value_count BIGINT NOT NULL,
+			primary_key TEXT NOT NULL,
+			plain_value LONGTEXT NOT NULL,
+			cipher_value LONGTEXT NOT NULL,
+			value_hash CHAR(64) NOT NULL,
+			UNIQUE KEY uniq_jm_encrypt_audit_value (database_name(64), table_name(64), primary_key(128), logical_column(64), algorithm_id(32), value_hash),
+			KEY idx_jm_encrypt_audit_time (created_at),
+			KEY idx_jm_encrypt_audit_column (database_name, table_name, logical_column, created_at)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("create audit table: %w", err)
+		}
+	}
+	if err := ensureAuditColumns(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	spoolDir := strings.TrimSpace(os.Getenv("JM_AUDIT_SPOOL_DIR"))
+	if spoolDir == "" {
+		spoolDir = "/tmp/jm-audit-spool"
+	}
+	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create audit spool: %w", err)
+	}
+	var retention time.Duration
+	if days, parseErr := strconv.Atoi(strings.TrimSpace(os.Getenv("JM_AUDIT_RETENTION_DAYS"))); parseErr == nil && days > 0 {
+		retention = time.Duration(days) * 24 * time.Hour
+	}
+	writer := &DatabaseWriter{
+		db: db, queue: make(chan databaseEnvelope, 4096), done: make(chan struct{}),
+		cipher: valueCrypt, spoolDir: spoolDir, retention: retention,
+	}
+	go writer.run()
+	return writer, nil
+}
+
+func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
+	for column, definition := range map[string]string{
+		"primary_key":  "TEXT NOT NULL",
+		"plain_value":  "LONGTEXT NOT NULL",
+		"cipher_value": "LONGTEXT NOT NULL",
+		"value_hash":   "CHAR(64) NOT NULL DEFAULT ''",
+	} {
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_encrypt_audit' AND COLUMN_NAME=?", column).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			if _, err := db.ExecContext(ctx, "ALTER TABLE jm_encrypt_audit ADD COLUMN "+column+" "+definition); err != nil {
+				return fmt.Errorf("migrate audit column %s: %w", column, err)
+			}
+		}
+	}
+	var indexes int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_encrypt_audit' AND INDEX_NAME='uniq_jm_encrypt_audit_value'").Scan(&indexes); err != nil {
+		return err
+	}
+	if indexes == 0 {
+		_, err := db.ExecContext(ctx, "ALTER TABLE jm_encrypt_audit ADD UNIQUE KEY uniq_jm_encrypt_audit_value (database_name(64),table_name(64),primary_key(128),logical_column(64),algorithm_id(32),value_hash)")
+		if err != nil {
+			return fmt.Errorf("migrate audit deduplication index: %w", err)
+		}
+	}
+	return nil
+}
+
+func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
+	if w == nil {
+		return
+	}
+	if record.Timestamp.IsZero() {
+		record.Timestamp = time.Now().UTC()
+	}
+	select {
+	case w.queue <- databaseEnvelope{SQL: &record}:
+	default:
+		if err := w.writeSpool([]databaseEnvelope{{SQL: &record}}); err != nil {
+			w.Dropped.Add(1)
+		} else {
+			w.Spooled.Add(1)
+		}
+	}
+}
+
+func (w *DatabaseWriter) RecordEncryption(record EncryptionRecord) {
+	if w == nil {
+		return
+	}
+	if record.Timestamp.IsZero() {
+		record.Timestamp = time.Now().UTC()
+	}
+	select {
+	case w.queue <- databaseEnvelope{Encryption: &record}:
+	default:
+		if err := w.writeSpool([]databaseEnvelope{{Encryption: &record}}); err != nil {
+			w.Dropped.Add(1)
+		} else {
+			w.Spooled.Add(1)
+		}
+	}
+}
+
+func (w *DatabaseWriter) Close() {
+	if w == nil {
+		return
+	}
+	close(w.queue)
+	<-w.done
+	w.db.Close()
+}
+
+func (w *DatabaseWriter) run() {
+	defer close(w.done)
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	var sqlRecords []SQLRecord
+	var encryptionRecords []EncryptionRecord
+	flush := func() {
+		if len(sqlRecords) != 0 {
+			if err := w.insertSQL(sqlRecords); err != nil {
+				if spoolErr := w.spoolRecords(sqlRecords, nil); spoolErr != nil {
+					w.Dropped.Add(uint64(len(sqlRecords)))
+				} else {
+					w.Spooled.Add(uint64(len(sqlRecords)))
+				}
+			}
+			sqlRecords = sqlRecords[:0]
+		}
+		if len(encryptionRecords) != 0 {
+			if err := w.insertEncryption(encryptionRecords); err != nil {
+				if spoolErr := w.spoolRecords(nil, encryptionRecords); spoolErr != nil {
+					w.Dropped.Add(uint64(len(encryptionRecords)))
+				} else {
+					w.Spooled.Add(uint64(len(encryptionRecords)))
+				}
+			}
+			encryptionRecords = encryptionRecords[:0]
+		}
+	}
+	replay := func() {
+		w.spoolMu.Lock()
+		defer w.spoolMu.Unlock()
+		paths, _ := filepath.Glob(filepath.Join(w.spoolDir, "*.spool"))
+		sort.Strings(paths)
+		for _, path := range paths {
+			envelopes, err := w.readSpool(path)
+			if err != nil {
+				continue
+			}
+			var sqlRecords []SQLRecord
+			var encryptionRecords []EncryptionRecord
+			for _, envelope := range envelopes {
+				if envelope.SQL != nil {
+					sqlRecords = append(sqlRecords, *envelope.SQL)
+				}
+				if envelope.Encryption != nil {
+					encryptionRecords = append(encryptionRecords, *envelope.Encryption)
+				}
+			}
+			if len(sqlRecords) != 0 && w.insertSQL(sqlRecords) != nil {
+				continue
+			}
+			if len(encryptionRecords) != 0 && w.insertEncryption(encryptionRecords) != nil {
+				continue
+			}
+			_ = os.Remove(path)
+		}
+	}
+	cleanup := func() {
+		if w.retention <= 0 || time.Since(w.lastCleanup) < time.Minute {
+			return
+		}
+		w.lastCleanup = time.Now()
+		cutoff := time.Now().UTC().Add(-w.retention)
+		for _, table := range []string{"jm_sql_audit", "jm_encrypt_audit"} {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_, _ = w.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE created_at < ? ORDER BY id LIMIT 5000", cutoff)
+			cancel()
+		}
+	}
+	for {
+		select {
+		case event, ok := <-w.queue:
+			if !ok {
+				flush()
+				return
+			}
+			if event.SQL != nil {
+				sqlRecords = append(sqlRecords, *event.SQL)
+			}
+			if event.Encryption != nil {
+				encryptionRecords = append(encryptionRecords, *event.Encryption)
+			}
+			if len(sqlRecords)+len(encryptionRecords) >= 100 {
+				flush()
+			}
+		case <-ticker.C:
+			replay()
+			flush()
+			cleanup()
+		}
+	}
+}
+
+func (w *DatabaseWriter) spoolRecords(sqlRecords []SQLRecord, encryptionRecords []EncryptionRecord) error {
+	envelopes := make([]databaseEnvelope, 0, len(sqlRecords)+len(encryptionRecords))
+	for index := range sqlRecords {
+		record := sqlRecords[index]
+		envelopes = append(envelopes, databaseEnvelope{SQL: &record})
+	}
+	for index := range encryptionRecords {
+		record := encryptionRecords[index]
+		envelopes = append(envelopes, databaseEnvelope{Encryption: &record})
+	}
+	return w.writeSpool(envelopes)
+}
+
+func (w *DatabaseWriter) writeSpool(envelopes []databaseEnvelope) error {
+	w.spoolMu.Lock()
+	defer w.spoolMu.Unlock()
+	data, err := json.Marshal(envelopes)
+	if err != nil {
+		return err
+	}
+	payload := string(data)
+	if w.cipher != nil {
+		payload, err = w.cipher.encrypt(payload)
+		if err != nil {
+			return err
+		}
+	}
+	sequence := w.spoolSequence.Add(1)
+	path := filepath.Join(w.spoolDir, fmt.Sprintf("%020d-%020d.spool", time.Now().UnixNano(), sequence))
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = file.WriteString(payload); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+func (w *DatabaseWriter) readSpool(path string) ([]databaseEnvelope, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	payload := string(data)
+	if w.cipher != nil {
+		payload, err = w.cipher.decrypt(payload)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var envelopes []databaseEnvelope
+	if err := json.Unmarshal([]byte(payload), &envelopes); err != nil {
+		return nil, err
+	}
+	return envelopes, nil
+}
+
+func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
+	var query strings.Builder
+	query.WriteString("INSERT INTO jm_sql_audit(created_at,username,client_ip,database_name,command,original_sql,executed_sql,success,error_message,duration_us,affected_rows,result_rows) VALUES ")
+	args := make([]any, 0, len(records)*12)
+	for i, record := range records {
+		if i != 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?)")
+		args = append(args, record.Timestamp, record.Username, record.ClientIP, record.DatabaseName,
+			record.Command, truncateSQL(record.OriginalSQL), truncateSQL(record.ExecutedSQL),
+			record.Success, truncateText(record.ErrorMessage, 512), record.DurationMicros,
+			record.AffectedRows, record.ResultRows)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := w.db.ExecContext(ctx, query.String(), args...)
+	return err
+}
+
+func (w *DatabaseWriter) insertEncryption(records []EncryptionRecord) error {
+	var query strings.Builder
+	query.WriteString("INSERT IGNORE INTO jm_encrypt_audit(created_at,username,client_ip,database_name,schema_name,table_name,logical_column,physical_column,algorithm,algorithm_id,operation,value_count,primary_key,plain_value,cipher_value,value_hash) VALUES ")
+	args := make([]any, 0, len(records)*16)
+	for i, record := range records {
+		if i != 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+		plainValue, cipherValue := record.PlainValue, record.CipherValue
+		if w.cipher != nil {
+			var err error
+			plainValue, err = w.cipher.encrypt(plainValue)
+			if err != nil {
+				return err
+			}
+			cipherValue, err = w.cipher.encrypt(cipherValue)
+			if err != nil {
+				return err
+			}
+		}
+		args = append(args, record.Timestamp, record.Username, record.ClientIP, record.DatabaseName,
+			record.SchemaName, record.TableName, record.LogicalColumn, record.PhysicalColumn,
+			record.Algorithm, record.AlgorithmID, record.Operation, record.ValueCount,
+			record.PrimaryKey, plainValue, cipherValue, record.ValueHash)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := w.db.ExecContext(ctx, query.String(), args...)
+	return err
+}
+
+func truncateSQL(value string) string {
+	if len(value) <= maxAuditedSQLBytes {
+		return value
+	}
+	return value[:maxAuditedSQLBytes] + "/* truncated */"
+}
+
+func truncateText(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	return value[:limit]
+}

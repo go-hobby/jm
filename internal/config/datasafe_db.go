@@ -1,0 +1,364 @@
+package config
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	_ "github.com/go-sql-driver/mysql"
+)
+
+type dataSafeSource struct {
+	ID                 int64
+	Name, Type         string
+	IP, Username       string
+	Password, DBName   string
+	Port               int64
+	CAPath, TLSVersion string
+}
+type dataSafeAlgorithm struct {
+	ID                int64
+	Name, Value, Keys string
+	Type, Achieve     int
+}
+type dataSafeStrategy struct {
+	ID, DataSourceID, AlgoID int64
+	Table, Columns, Type     string
+	Status, AlgoType         int
+	N, M                     int64
+	ReplaceChar, SpecialChar string
+}
+type dataSafeApp struct {
+	ID, DataSourceID         int64
+	Username, Password, Name string
+	DataSourceIDsJSON        sql.NullString
+}
+type dataSafeSettings struct {
+	Version, Suffix, LogLevel string
+	SQLShow                   bool
+	CommandExecutors          int
+}
+type dataSafeRows struct {
+	Sources    []dataSafeSource
+	Algorithms []dataSafeAlgorithm
+	Strategies []dataSafeStrategy
+	Apps       []dataSafeApp
+	Settings   dataSafeSettings
+}
+
+// LoadDataSafeDatabase reads the DataSafe control tables directly and builds
+// a validated runtime snapshot in memory. No YAML files or export directory
+// are required.
+func LoadDataSafeDatabase(ctx context.Context, dsn string, cluster *Cluster) (*Snapshot, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errors.New("JM_DATASAFE_DSN is required for datasafe-db source")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("DataSafe database unavailable: %w", err)
+	}
+	rows, err := queryDataSafeRows(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return buildDataSafeSnapshot(rows, cluster)
+}
+
+func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
+	var result dataSafeRows
+	query := func(sqlText string, scan func(*sql.Rows) error) error {
+		rows, err := db.QueryContext(ctx, sqlText)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}
+	if err := query("SELECT id,name,type,ip,port,dbname,username,password,ca_path,mysql_tls_version FROM cnf_data_source ORDER BY id", func(rows *sql.Rows) error {
+		var row dataSafeSource
+		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.IP, &row.Port, &row.DBName, &row.Username, &row.Password, &row.CAPath, &row.TLSVersion); err != nil {
+			return err
+		}
+		result.Sources = append(result.Sources, row)
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read DataSafe data sources: %w", err)
+	}
+	if err := query("SELECT id,name,value,`keys`,type,achieve FROM cnf_algo WHERE achieve=1 ORDER BY id", func(rows *sql.Rows) error {
+		var row dataSafeAlgorithm
+		if err := rows.Scan(&row.ID, &row.Name, &row.Value, &row.Keys, &row.Type, &row.Achieve); err != nil {
+			return err
+		}
+		result.Algorithms = append(result.Algorithms, row)
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read DataSafe algorithms: %w", err)
+	}
+	if err := query("SELECT id,data_source_id,`table`,`columns`,algo_id,status,algo_type,n,m,replace_char,special_char FROM cnf_strategy WHERE status=1 ORDER BY id", func(rows *sql.Rows) error {
+		var row dataSafeStrategy
+		if err := rows.Scan(&row.ID, &row.DataSourceID, &row.Table, &row.Columns, &row.AlgoID, &row.Status, &row.AlgoType, &row.N, &row.M, &row.ReplaceChar, &row.SpecialChar); err != nil {
+			return err
+		}
+		result.Strategies = append(result.Strategies, row)
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read DataSafe strategies: %w", err)
+	}
+	if err := query("SELECT id,username,password,name,data_source_id,data_source_ids FROM cnf_sharding_sphere ORDER BY id", func(rows *sql.Rows) error {
+		var row dataSafeApp
+		if err := rows.Scan(&row.ID, &row.Username, &row.Password, &row.Name, &row.DataSourceID, &row.DataSourceIDsJSON); err != nil {
+			return err
+		}
+		result.Apps = append(result.Apps, row)
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read DataSafe applications: %w", err)
+	}
+	settingRows, err := db.QueryContext(ctx, "SELECT sql_show,system_log_level,proxy_server_version,proxy_server_version_suffix,command_executor_size FROM cnf_proxy_setting WHERE id=1")
+	if err != nil {
+		return result, fmt.Errorf("read DataSafe proxy settings: %w", err)
+	}
+	defer settingRows.Close()
+	if settingRows.Next() {
+		var show int
+		if err := settingRows.Scan(&show, &result.Settings.LogLevel, &result.Settings.Version, &result.Settings.Suffix, &result.Settings.CommandExecutors); err != nil {
+			return result, err
+		}
+		result.Settings.SQLShow = show != 0
+	}
+	if err := settingRows.Err(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot, error) {
+	if len(input.Sources) == 0 {
+		return nil, errors.New("DataSafe has no configured data source")
+	}
+	algorithms := make(map[int64]dataSafeAlgorithm, len(input.Algorithms))
+	for _, algorithm := range input.Algorithms {
+		algorithms[algorithm.ID] = algorithm
+	}
+	databases := make(map[string]*Database, len(input.Sources))
+	sourceNames := make(map[int64]string, len(input.Sources))
+	for _, source := range input.Sources {
+		if source.Type != "mysql" && source.Type != "mariadb" {
+			return nil, fmt.Errorf("unsupported DataSafe source type %q", source.Type)
+		}
+		sourceNames[source.ID] = source.Name
+		databases[source.Name] = &Database{
+			Name: source.Name,
+			Source: Source{
+				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=false", source.IP, source.Port, source.DBName),
+				Username: source.Username, Password: source.Password, Type: "mysql",
+				Max: 64, Timeout: 5000,
+				Address: fmt.Sprintf("%s:%d", source.IP, source.Port), Schema: source.DBName,
+				TLS: strings.TrimSpace(source.CAPath) != "",
+			},
+			Tables: make(map[string]*Table),
+		}
+	}
+	encryptorsBySource := make(map[int64]map[string]algorithm)
+	encryptTables := make(map[int64]map[string]tableRule)
+	maskAlgorithms := make(map[int64]map[string]algorithm)
+	maskTables := make(map[int64]map[string]tableRule)
+	encryptors := func(source int64) map[string]algorithm {
+		if encryptorsBySource[source] == nil {
+			encryptorsBySource[source] = make(map[string]algorithm)
+		}
+		return encryptorsBySource[source]
+	}
+	encTables := func(source int64) map[string]tableRule {
+		if encryptTables[source] == nil {
+			encryptTables[source] = make(map[string]tableRule)
+		}
+		return encryptTables[source]
+	}
+	masks := func(source int64) map[string]algorithm {
+		if maskAlgorithms[source] == nil {
+			maskAlgorithms[source] = make(map[string]algorithm)
+		}
+		return maskAlgorithms[source]
+	}
+	maskTablesFor := func(source int64) map[string]tableRule {
+		if maskTables[source] == nil {
+			maskTables[source] = make(map[string]tableRule)
+		}
+		return maskTables[source]
+	}
+	for _, strategy := range input.Strategies {
+		if _, exists := sourceNames[strategy.DataSourceID]; !exists {
+			continue
+		}
+		algo, exists := algorithms[strategy.AlgoID]
+		if !exists {
+			return nil, fmt.Errorf("strategy %d references unavailable algorithm %d", strategy.ID, strategy.AlgoID)
+		}
+		if algo.Type == 1 {
+			encryptorName, err := addDataSafeEncryptor(encryptors(strategy.DataSourceID), algo)
+			if err != nil {
+				return nil, err
+			}
+			table := encTables(strategy.DataSourceID)[strategy.Table]
+			if table.Columns == nil {
+				table.Columns = make(map[string]columnRule)
+			}
+			column := table.Columns[strategy.Columns]
+			column.Cipher = item{Name: strategy.Columns, Encryptor: encryptorName}
+			if strings.Contains(strings.ToUpper(algo.Value), "LIKE") {
+				// LIKE support is a query-only capability bound to the original
+				// logical column. It does not add a @@@ physical or virtual column.
+				column.Like = &item{Name: strategy.Columns, Encryptor: "like_encryptor_" + strconv.FormatInt(algo.ID, 10)}
+			}
+			table.Columns[strategy.Columns] = column
+			encTables(strategy.DataSourceID)[strategy.Table] = table
+		} else {
+			name := "mask_" + strconv.FormatInt(strategy.ID, 10)
+			properties, err := dataSafeMaskProperties(strategy, algo.Value)
+			if err != nil {
+				return nil, err
+			}
+			masks(strategy.DataSourceID)[name] = algorithm{Type: algo.Value, Props: properties}
+			table := maskTablesFor(strategy.DataSourceID)[strategy.Table]
+			if table.Columns == nil {
+				table.Columns = make(map[string]columnRule)
+			}
+			column := table.Columns[strategy.Columns]
+			column.Mask = name
+			table.Columns[strategy.Columns] = column
+			maskTablesFor(strategy.DataSourceID)[strategy.Table] = table
+		}
+	}
+	for sourceID, name := range sourceNames {
+		db := databases[name]
+		if tables := encryptTables[sourceID]; len(tables) != 0 {
+			if err := db.bind("!ENCRYPT", rule{Tables: tables, Encryptors: encryptorsBySource[sourceID]}); err != nil {
+				return nil, err
+			}
+		}
+		if tables := maskTables[sourceID]; len(tables) != 0 {
+			if err := db.bind("!MASK", rule{Tables: tables, Masks: maskAlgorithms[sourceID]}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	snapshot := &Snapshot{DB: databases}
+	settings := input.Settings
+	if settings.LogLevel == "" {
+		settings.LogLevel = "ERROR"
+	}
+	snapshot.Global.Props = map[string]string{
+		"proxy-server-version": settings.Version, "proxy-server-version-suffix": settings.Suffix,
+		"system-log-level": settings.LogLevel,
+	}
+	if localCluster != nil {
+		snapshot.Global.Cluster = *localCluster
+	}
+	snapshot.Global.Authority.Privilege.Type = "DATABASE_PERMITTED"
+	mappings := []string{"root@127.0.0.1=*"}
+	snapshot.Global.Authority.Users = append(snapshot.Global.Authority.Users, struct {
+		User, Password string
+	}{"root@127.0.0.1", "root"})
+	for _, app := range input.Apps {
+		var ids []int64
+		if strings.TrimSpace(app.DataSourceIDsJSON.String) != "" {
+			_ = json.Unmarshal([]byte(app.DataSourceIDsJSON.String), &ids)
+		}
+		if len(ids) == 0 && app.DataSourceID > 0 {
+			ids = []int64{app.DataSourceID}
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if name := sourceNames[id]; name != "" && !seen[name] {
+				mappings = append(mappings, app.Username+"@%="+name)
+				seen[name] = true
+			}
+		}
+		mappings = append(mappings, app.Username+"@%=information_schema", app.Username+"@%=mysql")
+		snapshot.Global.Authority.Users = append(snapshot.Global.Authority.Users, struct {
+			User, Password string
+		}{app.Username, app.Password})
+	}
+	snapshot.Global.Authority.Privilege.Props = map[string]string{"user-database-mappings": strings.Join(mappings, ",")}
+	if err := snapshot.validate(); err != nil {
+		return nil, err
+	}
+	canonical := struct {
+		Input   dataSafeRows
+		Cluster Cluster
+	}{input, Cluster{}}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(encoded)
+	snapshot.Version = hex.EncodeToString(hash[:])
+	return snapshot, nil
+}
+
+func addDataSafeEncryptor(target map[string]algorithm, source dataSafeAlgorithm) (string, error) {
+	value := strings.ToUpper(source.Value)
+	base := strings.TrimSuffix(value, "_LIKE")
+	prefix := map[string]string{"AES": "aes", "SM4": "sm4", "SM4-A": "sm4", "RC4": "rc4"}[base]
+	if prefix == "" {
+		return "", fmt.Errorf("unsupported DataSafe algorithm %q", source.Value)
+	}
+	name := prefix + "_encryptor_" + strconv.FormatInt(source.ID, 10)
+	var properties map[string]string
+	switch base {
+	case "AES":
+		properties = map[string]string{"aes-key-value": source.Keys, "digest-algorithm-name": "SHA-1", "key-id": strconv.FormatInt(source.ID, 10)}
+	case "SM4", "SM4-A":
+		mode := "CBC"
+		if base == "SM4-A" {
+			mode = "ECB"
+		}
+		properties = map[string]string{"sm4-key": source.Keys, "sm4-iv": source.Keys, "sm4-mode": mode, "sm4-padding": "PKCS5Padding", "key-id": strconv.FormatInt(source.ID, 10)}
+	case "RC4":
+		properties = map[string]string{"rc4-key-value": source.Keys, "key-id": strconv.FormatInt(source.ID, 10)}
+	}
+	target[name] = algorithm{Type: value, Props: properties}
+	if strings.HasSuffix(value, "_LIKE") {
+		fixtureName := "like_encryptor_" + strconv.FormatInt(source.ID, 10)
+		property := map[string]string{"AES": "aes-key-value", "SM4": "sm4-key", "RC4": "rc4-key-value"}[base]
+		target[fixtureName] = algorithm{Type: base + ".ENCRYPT.LIKE.FIXTURE", Props: map[string]string{property: source.Keys, "digest-algorithm-name": "SHA-1"}}
+	}
+	return name, nil
+}
+
+func dataSafeMaskProperties(strategy dataSafeStrategy, maskType string) (map[string]string, error) {
+	properties := map[string]string{"key-id": strconv.FormatInt(strategy.ID, 10), "replace-char": strategy.ReplaceChar}
+	switch maskType {
+	case "MD5":
+		properties["salt"] = strategy.ReplaceChar
+	case "KEEP_FIRST_N_LAST_M", "MASK_FIRST_N_LAST_M":
+		properties["first-n"] = strconv.FormatInt(strategy.N, 10)
+		properties["last-m"] = strconv.FormatInt(strategy.M, 10)
+	case "KEEP_FROM_X_TO_Y", "MASK_FROM_X_TO_Y":
+		properties["from-x"] = strconv.FormatInt(strategy.N, 10)
+		properties["to-y"] = strconv.FormatInt(strategy.M, 10)
+	case "MASK_BEFORE_SPECIAL_CHARS", "MASK_AFTER_SPECIAL_CHARS":
+		properties["special-chars"] = strategy.SpecialChar
+	default:
+		return nil, fmt.Errorf("unsupported DataSafe mask %q", maskType)
+	}
+	return properties, nil
+}

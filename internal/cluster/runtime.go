@@ -1,0 +1,352 @@
+// Package cluster publishes validated file snapshots and coordinates optional
+// Redis-backed node leases and statement invalidation.
+package cluster
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-hobby/jm/internal/audit"
+	"github.com/go-hobby/jm/internal/backend"
+	"github.com/go-hobby/jm/internal/config"
+	"github.com/go-hobby/jm/internal/engine"
+	"github.com/redis/go-redis/v9"
+)
+
+const ddlTopic = "encrypt:ddl:invalidate"
+const configTopic = "encrypt:config:changed"
+
+type State struct {
+	*config.Snapshot
+	Pools map[string]*backend.Pool
+}
+type Runtime struct {
+	totalNanos                                        atomic.Uint64
+	required                                          string
+	Current                                           atomic.Pointer[State]
+	Ready, draining                                   atomic.Bool
+	Epoch, Queries, Failures, Reloads, Rejected, Hits atomic.Uint64
+	Active                                            atomic.Int64
+	Latency                                           [6]atomic.Uint64
+	Audit                                             *audit.Reporter
+	DBAudit                                           *audit.DatabaseWriter
+	dir                                               string
+	redis                                             *redis.Client
+	localCluster                                      config.Cluster
+	remoteETag                                        string
+	reloadMu                                          sync.Mutex
+}
+
+func New(dir string) *Runtime {
+	r := &Runtime{dir: dir}
+	if global, err := config.LoadBootstrap(dir); err == nil {
+		r.localCluster = global.Cluster
+	}
+	return r
+}
+func NewWithCluster(dir string, local config.Cluster) *Runtime {
+	return &Runtime{dir: dir, localCluster: local}
+}
+func (r *Runtime) Drain()        { r.draining.Store(true) }
+func (r *Runtime) Serving() bool { return r.Ready.Load() && !r.draining.Load() }
+func (r *Runtime) LocalConfigSource() string {
+	return r.localCluster.ConfigSource
+}
+
+func (r *Runtime) RecordSQL(record audit.SQLRecord) {
+	if r.DBAudit != nil {
+		r.DBAudit.RecordSQL(record)
+	}
+}
+
+func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Database, plan *engine.Plan, counts map[*config.Column]int, pairs []engine.ValuePair) {
+	if r.Audit != nil {
+		r.Audit.Record(db, plan, counts)
+	}
+	if r.DBAudit == nil || plan == nil {
+		return
+	}
+	operation := "ENCRYPT"
+	if plan.Operation == "DECRYPT" {
+		// Recovery records capture the write-time plaintext/ciphertext pair.
+		// Decrypting a value for SELECT must not create a second record.
+		return
+	}
+	seen := make(map[string]bool)
+	for _, pair := range pairs {
+		column := pair.Column
+		if column == nil || column.Codec == nil || pair.Cipher == "" {
+			continue
+		}
+		digest := sha256.Sum256([]byte(pair.Cipher))
+		valueHash := hex.EncodeToString(digest[:])
+		dedup := column.Physical + "\x00" + pair.PrimaryKey + "\x00" + valueHash
+		if seen[dedup] {
+			continue
+		}
+		seen[dedup] = true
+		r.DBAudit.RecordEncryption(audit.EncryptionRecord{
+			Timestamp: time.Now().UTC(), Username: username, ClientIP: clientIP, DatabaseName: db.Name, SchemaName: db.Source.Schema,
+			TableName: plan.Table, LogicalColumn: column.Name, PhysicalColumn: column.Physical,
+			Algorithm: column.Codec.Type, AlgorithmID: column.Codec.ID,
+			Operation: operation, ValueCount: 1,
+			PrimaryKey: pair.PrimaryKey, PlainValue: pair.Plain, CipherValue: pair.Cipher, ValueHash: valueHash,
+		})
+	}
+}
+func (s *State) check(ctx context.Context) error {
+	for name, p := range s.Pools {
+		c, err := p.Acquire(ctx)
+		if err != nil {
+			return fmt.Errorf("backend unavailable for %s", name)
+		}
+		s.DB[name].MariaDB = strings.Contains(strings.ToLower(c.GetServerVersion()), "mariadb")
+		_, err = c.Execute("SHOW TABLES")
+		if err == nil {
+			for tableName, table := range s.DB[name].Tables {
+				schema := strings.ReplaceAll(s.DB[name].Source.Schema, "'", "''")
+				object := strings.ReplaceAll(tableName, "'", "''")
+				query := fmt.Sprintf("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='%s' AND TABLE_NAME='%s' AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION", schema, object)
+				primary, queryErr := c.Execute(query)
+				if queryErr != nil {
+					continue
+				}
+				table.Primary = table.Primary[:0]
+				for row := range primary.Values {
+					if column, valueErr := primary.GetString(row, 0); valueErr == nil {
+						table.Primary = append(table.Primary, column)
+					}
+				}
+				primary.Close()
+			}
+		}
+		p.Release(c, err == nil)
+		if err != nil {
+			return fmt.Errorf("metadata unavailable for %s", name)
+		}
+	}
+	return nil
+}
+func (s *State) close() {
+	for _, p := range s.Pools {
+		p.Close()
+	}
+}
+
+func (r *Runtime) readSnapshot(ctx context.Context) (*config.Snapshot, string, error) {
+	source := strings.ToLower(strings.TrimSpace(r.localCluster.ConfigSource))
+	if source == "datasafe-db" {
+		snapshot, err := config.LoadDataSafeDatabase(ctx, os.Getenv("JM_DATASAFE_DSN"), &r.localCluster)
+		return snapshot, "", err
+	}
+	if source == "datasafe" {
+		token := os.Getenv("JM_DATASAFE_TOKEN")
+		if token == "" {
+			return nil, "", errors.New("JM_DATASAFE_TOKEN is required for datasafe source")
+		}
+		files, etag, notModified, err := config.FetchSnapshot(ctx, r.localCluster.DataSafeURL, token, r.remoteETag)
+		if err != nil {
+			return nil, "", err
+		}
+		if notModified {
+			return nil, "", nil
+		}
+		snapshot, err := config.DecodeFiles(files, &r.localCluster)
+		return snapshot, etag, err
+	}
+	snapshot, err := config.Load(r.dir)
+	return snapshot, "", err
+}
+
+func (r *Runtime) Reload(ctx context.Context) error {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	cfg, etag, err := r.readSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		return nil
+	}
+	prev := r.Current.Load()
+	if prev != nil {
+		if prev.Global.Cluster != cfg.Global.Cluster {
+			return errors.New("cluster settings require restart")
+		}
+		if prev.Version == cfg.Version {
+			if etag != "" {
+				r.remoteETag = etag
+			}
+			return nil
+		}
+	}
+	next := &State{cfg, map[string]*backend.Pool{}}
+	for name, db := range cfg.DB {
+		next.Pools[name] = backend.New(db.Source)
+	}
+	if err = next.check(ctx); err != nil {
+		next.close()
+		return err
+	}
+	if prev == nil && cfg.Global.Cluster.Enabled {
+		r.redis = redis.NewClient(&redis.Options{Addr: cfg.Global.Cluster.Redis, Password: os.Getenv("JM_REDIS_PASSWORD"), DialTimeout: 2 * time.Second, MaxRetries: -1})
+	}
+	r.Current.Store(next)
+	if prev != nil {
+		prev.close()
+		r.Reloads.Add(1)
+	}
+	if etag != "" {
+		r.remoteETag = etag
+	}
+	r.Ready.Store(r.compatible(ctx, next.Version))
+	log.Printf("loaded configuration %s", cfg.Version[:12])
+	return nil
+}
+
+// Operators may pin a published revision during file distribution.
+// Keep the last known decision when Redis is temporarily unreachable.
+func (r *Runtime) compatible(ctx context.Context, version string) bool {
+	if r.redis == nil {
+		return true
+	}
+	required, err := r.redis.Get(ctx, "encrypt:config:version").Result()
+	if errors.Is(err, redis.Nil) {
+		r.required = ""
+	} else if err == nil {
+		r.required = required
+	}
+	return r.required == "" || r.required == version
+}
+
+func (r *Runtime) Invalidate(db string) {
+	r.Epoch.Add(1)
+	if r.redis != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if r.redis.Publish(ctx, ddlTopic, db).Err() != nil {
+			log.Print("DDL notification failed")
+		}
+	}
+}
+func (r *Runtime) Run(ctx context.Context) {
+	var events <-chan *redis.Message
+	var key string
+	if r.redis != nil {
+		key = "encrypt:node:" + r.Current.Load().Global.Cluster.NodeID
+		sub := r.redis.Subscribe(ctx, ddlTopic, configTopic)
+		events = sub.Channel()
+		defer sub.Close()
+		defer func() {
+			c, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			r.redis.Del(c, key)
+		}()
+	}
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	for {
+		if r.redis != nil {
+			status := fmt.Sprintf("%s:%t", r.Current.Load().Version, r.Serving())
+			if r.redis.Set(ctx, key, status, 12*time.Second).Err() != nil && ctx.Err() == nil {
+				log.Print("node heartbeat failed")
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			if msg.Channel == ddlTopic {
+				r.Epoch.Add(1)
+				continue
+			}
+		case <-tick.C:
+		}
+		if err := r.Reload(ctx); err != nil {
+			r.Rejected.Add(1)
+			log.Printf("retaining current snapshot: %v", err)
+		}
+		s := r.Current.Load()
+		// When every slot is busy avoid starving active sessions for a probe.
+		ok := true
+		for name, p := range s.Pools {
+			if p.Used() >= s.DB[name].Source.Max {
+				continue
+			}
+			c, err := p.Acquire(ctx)
+			if err != nil {
+				ok = false
+				break
+			}
+			p.Release(c, true)
+		}
+		r.Ready.Store(ok && r.compatible(ctx, s.Version))
+	}
+}
+func (r *Runtime) Close() {
+	if s := r.Current.Load(); s != nil {
+		s.close()
+	}
+	if r.redis != nil {
+		r.redis.Close()
+	}
+}
+
+var limits = []time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, time.Second}
+
+func (r *Runtime) Observe(d time.Duration) {
+	r.Queries.Add(1)
+	r.totalNanos.Add(uint64(d))
+	for i, b := range limits {
+		if d <= b {
+			r.Latency[i].Add(1)
+		}
+	}
+}
+func (r *Runtime) HTTP() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !r.Serving() {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		fmt.Fprintln(w, "ready")
+	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintf(w, "jm_ddl_epoch %d\n", r.Epoch.Load())
+		fmt.Fprintf(w, "jm_queries_total %d\njm_errors_total %d\njm_connections %d\njm_reloads_total %d\njm_reload_errors_total %d\njm_statement_hits_total %d\n", r.Queries.Load(), r.Failures.Load(), r.Active.Load(), r.Reloads.Load(), r.Rejected.Load(), r.Hits.Load())
+		if r.Audit != nil {
+			fmt.Fprintf(w, "jm_audit_dropped_total %d\n", r.Audit.Dropped.Load())
+		}
+		if r.DBAudit != nil {
+			fmt.Fprintf(w, "jm_database_audit_dropped_total %d\n", r.DBAudit.Dropped.Load())
+		}
+		fmt.Fprintf(w, "# TYPE jm_query_seconds histogram\njm_query_seconds_sum %g\n", float64(r.totalNanos.Load())/1e9)
+		for i, b := range limits {
+			fmt.Fprintf(w, "jm_query_seconds_bucket{le=\"%g\"} %d\n", b.Seconds(), r.Latency[i].Load())
+		}
+		fmt.Fprintf(w, "jm_query_seconds_bucket{le=\"+Inf\"} %d\njm_query_seconds_count %d\n", r.Queries.Load(), r.Queries.Load())
+		if s := r.Current.Load(); s != nil {
+			for name, p := range s.Pools {
+				fmt.Fprintf(w, "jm_pool_used{database=%q} %d\n", name, p.Used())
+			}
+		}
+	})
+	return mux
+}

@@ -1,0 +1,9 @@
+mode,target,clients,queries,qps,p50_us,p95_us,p99_us
+no_audit,go,1,5000,588.6,1520,2907,4971
+no_audit,go,10,5000,3375.3,2603,5030,7683
+no_audit,go,50,5000,8091.1,5028,10953,18347
+no_audit,go,100,5000,8550.9,9290,21991,28238
+sql_and_field_audit,go,1,5000,594.6,1544,2706,4465
+sql_and_field_audit,go,10,5000,3441.2,2588,4961,7492
+sql_and_field_audit,go,50,5000,7270.7,5761,12415,16851
+sql_and_field_audit,go,100,5000,8583.5,9764,21624,28873

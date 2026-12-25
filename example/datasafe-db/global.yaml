@@ -1,0 +1,6 @@
+## Bootstrap only. The proxy reads DataSafe's ss_config tables directly.
+## Set JM_DATASAFE_DSN in the environment; no YAML export is generated.
+cluster:
+  enabled: false
+  nodeId: proxy-datasafe-db
+  configSource: datasafe-db

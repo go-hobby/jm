@@ -1,0 +1,38 @@
+databaseName: demo
+dataSources:
+  main:
+    url: jdbc:mysql://127.0.0.1:3306/physical?useSSL=false
+    username: jm
+    password: jm_demo
+    maxPoolSize: 20
+rules:
+  - !SINGLE
+    tables: ['*.*']
+  - !ENCRYPT
+    tables:
+      jm_people:
+        columns:
+          phone:
+            cipher: {name: phone_cipher, encryptorName: phone_aes}
+            likeQuery: {name: 'phone@@@', encryptorName: phone_like}
+          note:
+            cipher: {name: note, encryptorName: note_sm4}
+    encryptors:
+      phone_aes:
+        type: AES_LIKE
+        props: {aes-key-value: demo-key-only, digest-algorithm-name: SHA-1, key-id: 1}
+      phone_like:
+        type: AES.ENCRYPT.LIKE.FIXTURE
+        props: {aes-key-value: demo-key-only}
+      note_sm4:
+        type: SM4
+        props: {sm4-key: '0123456789abcdef', sm4-iv: '0123456789abcdef', sm4-mode: CBC, sm4-padding: PKCS5Padding, key-id: 2}
+  - !MASK
+    tables:
+      jm_people:
+        columns:
+          email: {maskAlgorithm: email_mask}
+    maskAlgorithms:
+      email_mask:
+        type: MASK_BEFORE_SPECIAL_CHARS
+        props: {special-chars: '@', replace-char: '*'}

@@ -1,0 +1,127 @@
+# jm · Go 数据库加密代理
+
+按《Go 版加密代理架构设计》首期范围实现的可运行版本。前端兼容 MySQL 文本和二进制预处理协议，后端支持 MySQL 和 MariaDB。当前适合隔离联调与回归测试。完整业务验收和上线前检查见[验证记录](docs/validation.md)。
+
+## 本机连接
+
+最终交付只有一个程序 `bin/jm`。同一进程同时启动 DataSafe 完整管理端、MySQL 加密代理、内存配置加载、审计和集群运行时。DataSafe 源码已经迁入本仓库 `datasafe/`，SPA 资源嵌入到 `jm` 二进制。
+
+| MySQL 连接项 | 值 |
+| --- | --- |
+| 主机与端口 | `127.0.0.1`、`13307` |
+| 数据库 | `demo` |
+| 用户名 | `demo` |
+| 密码 | `demo_local_only` |
+| SSL | 关闭 |
+
+在 Navicat 或 DBeaver 选择 MySQL，填入以上参数。没有本机 MySQL 命令行客户端时，可直接在容器里连接同一个代理。
+
+```sh
+docker exec -it jm-demo-db-1 mysql --default-character-set=utf8mb4 -hproxy -P3307 -udemo -p demo
+```
+
+```sql
+SELECT * FROM jm_people;
+SELECT phone, note FROM jm_people WHERE phone LIKE '138%';
+SHOW CREATE TABLE jm_people;
+```
+
+首条示例返回手机号、姓名和 `***@example.org`。在终端运行 `docker exec -it jm-demo-db-1 mysql -ujm -p physical`，输入演示后端密码 `jm_demo`，执行 `SELECT phone_cipher, note FROM jm_people` 可核对密文。虚拟列 `phone@@@` 不落库。容器内部的 3307 对应宿主机的 13307。健康检查地址为 `http://127.0.0.1:19307/readyz`。
+
+```sh
+docker compose -p jm-demo -f deploy/demo.yaml stop
+docker compose -p jm-demo -f deploy/demo.yaml up -d
+```
+
+## 独立启动
+
+```sh
+make build
+export SRUN4K_ENCRYPT_CONF="$PWD/encrypt.conf"
+export JM_AUDIT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export JM_AUDIT_SPOOL_DIR="$PWD/data/audit-spool"
+bin/jm \
+  -listen 127.0.0.1:3307 \
+  -health 127.0.0.1:9307 \
+  -datasafe-listen 127.0.0.1:8089
+```
+
+`encrypt.conf` 指向 DataSafe 的 `ss_config` 数据库。启动后不再需要另外运行代理、DataSafe 后端或单独生成 YAML。DataSafe 页面在 `http://127.0.0.1:8089/`，MySQL 代理在 `127.0.0.1:3307`。
+
+迁移、校验和恢复使用同一个二进制：
+
+```sh
+bin/jm -mode plan    -backup backup.jsonl
+bin/jm -mode migrate -backup backup.jsonl -batch 200
+bin/jm -mode verify  -backup backup.jsonl
+bin/jm -mode restore -backup backup.jsonl
+```
+
+## 配置与运行
+
+- 默认通过 `encrypt.conf` 直接读取 DataSafe 的 `ss_config`，在内存构建配置。`example/` 的 YAML 仅用于隔离演示和兼容测试。
+- `global.yaml` 支持 `authority.users`、`DATABASE_PERMITTED` 的 `user-database-mappings`、`ALL_PERMITTED` 和版本号、版本后缀。可重复映射同一账号到多个逻辑库。来源主机匹配精确 IP 或 `%`，经过 L4 时看到的是代理地址。未选库时默认进入按名称排序的第一个授权库。事务中拒绝切库。
+- 每个 `database-encrypt-*.yaml` 对应一个逻辑库、一个 JDBC MySQL/MariaDB 数据源。使用 `maxPoolSize` 和 `connectionTimeoutMilliseconds`。DataSafe 生成的连接池大小按单节点使用，不再除以节点数。Java 线程池、联邦查询及缓存参数不生效。代理不记录 SQL 原文。
+- 默认只监听本机。配置 `-tls-cert server.crt -tls-key server.key` 后要求前端 TLS。后端 `useSSL=true` 或 `requireSSL=true` 使用系统信任链和主机名校验。Java PKCS12 信任库不能直接使用。给每个后端账号设置最小库级权限，特别是允许访问 information_schema 时。
+- SQL 和字段审计写入 `ss_config`。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；设置 `JM_AUDIT_RETENTION_DAYS` 自动清理旧记录。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。
+- `/livez` 返回存活状态，`/readyz` 用于摘流，`/metrics` 提供请求、错误、连接、池占用、预处理命中、延迟直方图和重载指标。查询速率可用 `rate(jm_queries_total[1m])`。健康端口没有鉴权，仅开放到管理网。
+
+## 请求与状态
+
+1. `cmd/jm` 是唯一主入口，组装 DataSafe 管理端、代理运行时、HTTP 服务、审计和集群。`internal/config` 校验规则，启动时探测后端并读取表清单。有授权的客户端可只读浏览 `information_schema`；代理会把后端物理库名和密文列名映射回逻辑名称，切换回业务库时恢复业务会话。
+2. `internal/frontend/mysql` 完成握手、账号和库授权。每个前端会话按需独占后端连接，保持本地事务、保存点、会话变量和预处理语句。断开时执行 `COM_RESET_CONNECTION`，重置失败就销毁连接。
+3. `internal/dialect` 封装 TiDB Parser 和 SQL 生成。`internal/engine` 绑定表列、定位参数、改写字面量与 DDL。加密表的无列名 INSERT 按会话获取列序并生成显式列清单。无法确定语义的受保护表达式会返回错误。
+4. 执行时只转换命中的值，逐行处理结果，用 64 KiB 写缓冲输出。普通列保留原始编码。预处理语句缓存参数类型和后端句柄，支持重复绑定、NULL、长数据和 RESET。DDL 使列序缓存和预处理句柄失效，下次执行重新准备。建表、加列会跳过虚拟 LIKE 列 `@@@`，删除或修改这类虚拟列不会改动后端物理表。
+5. `internal/crypto` 实现与定制 Java 版匹配的 AES、SM4、SM4-A、RC4 和三种 LIKE 变体。AES 与 RC4 使用 Base64，SM4 使用小写十六进制。LIKE 格式为 `掩码|^|载荷|^|`。算法仅用于旧数据兼容，尤其不要把 RC4 作为新系统的默认选择。更改配置不会重加密已有数据。
+
+## 双节点部署
+
+采用文档方案 B。各节点持有同一份数据库文件和授权配置，`global.yaml` 中的 `cluster.nodeId` 必须唯一。启用 `cluster.enabled`，设置 `configSource: file` 和 `redis` 地址，按需通过 `JM_REDIS_PASSWORD` 传密码。使用 [HAProxy 示例](example/haproxy.cfg)，将 jm1、jm2 解析到实际节点，并让 HAProxy 能访问 3307 与 9307。
+
+每 3 秒核对文件版本，Redis `encrypt:config:changed` 可触发立即重读。建议在独立目录写完并校验整组文件后再原子切换。新快照完成校验和数据库探测后才发布，失败沿用上次快照。已开始的命令使用原快照。版本变化后旧预处理语句需重新准备，未完成事务、凭证或权限失效的会话将被断开。集群参数修改需重启。
+
+Redis 的 `encrypt:node:<nodeId>` 租约有效 12 秒，内容为配置摘要和就绪状态。可把 `-check` 输出的摘要写到 `encrypt:config:version`，让版本不符的节点停止接受新连接。未设置该键时各节点独立校验。`encrypt:ddl:invalidate` 广播后保守失效本节点全部会话的相关缓存。Pub/Sub 没有历史回放，Redis 中断期间如有 DDL，恢复后应重新广播失效事件。SIGTERM 停止接入，最多等待 `-drain 30s`，超时关闭前后端连接。滚动升级前先从负载均衡摘除节点，已建立的事务不能迁移。
+
+## DataSafe 配置控制面
+
+DataSafe 继续负责管理数据源、算法、加密/脱敏策略和账号授权。Go 代理可以不再同步物理 YAML 文件，直接从 DataSafe 拉取版本化快照。DataSafe 已提供 `GET /admin/proxy/config`：读取自己生成的 `global.yaml` 和全部 `database-encrypt-*.yaml`，连同内容摘要一起返回；支持 ETag/304，响应包含密钥和数据库口令，只在受信任内网通过 HTTPS 或加密隧道访问。
+
+1. 在两端的受保护环境中设置同一个随机服务令牌：DataSafe 使用 `DATASAFE_PROXY_TOKEN`，Go 代理使用 `JM_DATASAFE_TOKEN`。令牌只放在环境变量中，不写入配置文件或提交到仓库。
+2. DataSafe 启动时设置该变量；代理启动目录只需放一份 [DataSafe 引导配置](example/datasafe/global.yaml)，把 `dataSafeUrl` 改为实际地址。`configSource: datasafe` 可单机使用；再加 Redis 和 `enabled: true` 即组成集群。`nodeId`、Redis 和 DataSafe 地址属于节点本地设置，不参与业务配置摘要。
+3. 启动 `bin/proxy -conf example/datasafe`。启动探测会通过 DataSafe 获取快照，再校验规则、连接后端并探测元数据，全部成功后才开始监听；`-check` 也会拉取并校验远端配置。
+4. DataSafe 的“应用/重启”流程写入新 YAML 后，代理每 3 秒带 ETag 校验一次。304 不触发重建；新快照完成解析、规则校验和后端探测后再原子切换，之后才关闭旧连接池。解析错误、权限错误或后端不可用时继续使用上一版，并增加 `jm_reload_errors_total`。每条已开始或正在事务中的 SQL 保持原快照，下一次命令切换到已生效的新快照。
+
+服务令牌鉴权独立于 DataSafe 管理员的 JWT，也不使用 DataSafe 用户密码。代理拒绝配置接口重定向，避免把令牌转发到其它地址；不要把 `/admin/proxy/config` 暴露到公网。DataSafe 仍是独立控制面，不把管理端数据库、页面或备份任务塞进代理进程；代理停机或与 DataSafe 失联时继续使用内存中的最后有效快照。
+
+### 直接读取 DataSafe 配置库
+
+不需要生成 YAML 文件或共享目录时，使用 [datasafe-db 引导配置](example/datasafe-db/global.yaml)：
+
+```sh
+export JM_DATASAFE_DSN='user:password@tcp(data-safe-db:3306)/ss_config?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4'
+bin/proxy -conf example/datasafe-db
+```
+
+代理每 3 秒读取 `cnf_data_source`、`cnf_algo`、`cnf_strategy`、`cnf_sharding_sphere`、`cnf_proxy_setting`，直接在内存中生成并校验规则。配置版本未变化时不重建连接池；DataSafe 页面保存数据源、算法、策略、应用账号后，下一轮自动生效。节点本地开启集群时，Redis 与节点 ID 仍来自引导目录，不参与共享配置摘要。
+
+新的 LIKE 规则直接绑定原逻辑列，例如 `phone LIKE '138%'`，不再要求 `phone@@@`。`likeQuery` 只参与查询模式生成，不创建物理列；旧配置中的 `@@@` 仍可兼容读取并在 DDL 中跳过。
+
+### SQL 与字段加密审计
+
+`datasafe-db` 模式自动复用 `JM_DATASAFE_DSN` 开启审计；文件模式可设置 `JM_SQL_AUDIT_DSN`。代理异步批量写入：
+
+- `jm_sql_audit`：原始 SQL、改写/代入参数后实际执行的 SQL、用户、来源、耗时、行数和错误。
+- `jm_encrypt_audit`：数据源、表、主键、逻辑/物理列、算法、加密前明文、加密后密文和摘要；按“数据源+表+主键+列+算法+密文摘要”去重。
+
+审计写入失败不会阻塞查询，计入 `jm_database_audit_dropped_total`。字段表和权限要求见 [审计文档](docs/audit.md)。
+
+## 验证
+
+```sh
+go vet ./...
+go test -race ./...
+./test/integration.sh
+JM_DB_IMAGE=mysql:8.4 ./test/integration.sh
+```
+
+脚本创建临时数据库与 Redis，动态选择本地端口，结束后清理。设置 `JM_JDBC_CLASSPATH` 可额外运行一次指定 Connector/J 测试。安装了 PHP 和 pdo_mysql 时自动测试 PDO。手动设置 `JM_TEST_BACKEND`、`JM_TEST_PROXY`、`JM_TEST_REDIS` 时务必使用隔离环境，集成用例会重建 `jm_people` 和 `jm_cluster_check`。详见[测试与压测报告](docs/validation.md)。

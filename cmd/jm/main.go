@@ -1,0 +1,286 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	jmassets "github.com/go-hobby/jm"
+	"github.com/go-hobby/jm/internal/audit"
+	"github.com/go-hobby/jm/internal/cluster"
+	"github.com/go-hobby/jm/internal/config"
+	"github.com/go-hobby/jm/internal/frontend/mysql"
+	"github.com/go-hobby/jm/internal/migration"
+
+	dsbackup "data-safe/app/backup"
+	dscommon "data-safe/app/common"
+	"data-safe/app/global/variable"
+	dsmodel "data-safe/app/model"
+	dsbootstrap "data-safe/bootstrap"
+	"data-safe/route"
+)
+
+type options struct {
+	mode           string
+	conf           string
+	listen         string
+	health         string
+	dataSafeListen string
+	drain          time.Duration
+	check          bool
+	cert           string
+	key            string
+	database       string
+	table          string
+	backup         string
+	batch          int
+	force          bool
+}
+
+func main() {
+	dsbootstrap.Initialize()
+	var opts options
+	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, or restore")
+	flag.StringVar(&opts.conf, "conf", "", "optional proxy bootstrap directory")
+	flag.StringVar(&opts.listen, "listen", "127.0.0.1:3307", "MySQL proxy address")
+	flag.StringVar(&opts.health, "health", "127.0.0.1:9307", "proxy health and metrics address")
+	flag.StringVar(&opts.dataSafeListen, "datasafe-listen", envDefault("JM_DATASAFE_LISTEN", ":8089"), "DataSafe management address")
+	flag.DurationVar(&opts.drain, "drain", 30*time.Second, "connection drain timeout")
+	flag.BoolVar(&opts.check, "check", false, "validate configuration and exit")
+	flag.StringVar(&opts.cert, "tls-cert", "", "frontend TLS certificate chain")
+	flag.StringVar(&opts.key, "tls-key", "", "frontend TLS private key")
+	flag.StringVar(&opts.database, "database", "", "migration logical database filter")
+	flag.StringVar(&opts.table, "table", "", "migration table filter")
+	flag.StringVar(&opts.backup, "backup", "", "migration backup JSONL path")
+	flag.IntVar(&opts.batch, "batch", 200, "migration rows per transaction")
+	flag.BoolVar(&opts.force, "force", false, "force restore despite concurrent changes")
+	flag.Parse()
+	var err error
+	switch strings.ToLower(opts.mode) {
+	case "plan", "migrate", "verify", "restore":
+		err = runMigration(opts)
+	default:
+		err = runUnified(opts)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runUnified(opts options) error {
+	applyDataSafeDSN()
+	var security *tls.Config
+	if opts.cert != "" || opts.key != "" {
+		pair, err := tls.LoadX509KeyPair(opts.cert, opts.key)
+		if err != nil {
+			return err
+		}
+		security = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	}
+	if opts.check {
+		snapshot, err := loadConfiguration(opts.conf)
+		if err == nil {
+			log.Printf("configuration OK %s", snapshot.Version)
+		}
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	localCluster := clusterDefaults(opts.conf)
+	runner := cluster.NewWithCluster(opts.conf, localCluster)
+	if err := runner.Reload(ctx); err != nil {
+		return err
+	}
+	defer runner.Close()
+	if err := initializeAudit(ctx, runner); err != nil {
+		return err
+	}
+	if runner.DBAudit != nil {
+		defer runner.DBAudit.Close()
+	}
+	if endpoint := os.Getenv("JM_AUDIT_URL"); endpoint != "" {
+		key := os.Getenv("JM_AUDIT_SIGN_KEY")
+		if key == "" {
+			return errors.New("missing JM_AUDIT_SIGN_KEY")
+		}
+		runner.Audit = audit.New(endpoint, key)
+		defer runner.Audit.Close()
+	}
+	if _, portText, splitErr := net.SplitHostPort(opts.listen); splitErr == nil {
+		if port, parseErr := strconv.Atoi(portText); parseErr == nil {
+			variable.ProxyPort = port
+		}
+	}
+	management := startDataSafe(opts.dataSafeListen)
+	defer management.Close()
+	ln, err := net.Listen("tcp", opts.listen)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	healthListener, err := net.Listen("tcp", opts.health)
+	if err != nil {
+		return err
+	}
+	defer healthListener.Close()
+	healthServer := http.Server{Handler: runner.HTTP(), ReadHeaderTimeout: 5 * time.Second}
+	defer healthServer.Close()
+	go func() {
+		if serveErr := healthServer.Serve(healthListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			log.Print(serveErr)
+			stop()
+		}
+	}()
+	pollDone := make(chan struct{})
+	go func() {
+		runner.Run(ctx)
+		close(pollDone)
+	}()
+	go func() {
+		<-ctx.Done()
+		runner.Drain()
+	}()
+	log.Printf("DataSafe http://%s, MySQL %s, health %s", opts.dataSafeListen, ln.Addr(), healthListener.Addr())
+	err = (mysql.Frontend{Runtime: runner, Drain: opts.drain, TLS: security}).Serve(ctx, ln)
+	stop()
+	<-pollDone
+	return err
+}
+
+func startDataSafe(address string) *http.Server {
+	router := route.InitApiRouterWithPrefix(jmassets.DataSafeSPA, "datasafe-spa")
+	dsbackup.StartScheduler()
+	dsmodel.RecoverInterruptedTasks()
+	dscommon.StartLicenseOnlineValidation(dscommon.LicenseOnlineValidationInterval)
+	server := &http.Server{Addr: address, Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("DataSafe management server: %v", err)
+		}
+	}()
+	return server
+}
+
+func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
+	dsn := strings.TrimSpace(os.Getenv("JM_SQL_AUDIT_DSN"))
+	if dsn == "" && strings.EqualFold(runner.LocalConfigSource(), "datasafe-db") {
+		dsn = strings.TrimSpace(os.Getenv("JM_DATASAFE_DSN"))
+	}
+	if dsn == "" {
+		return nil
+	}
+	writer, err := audit.NewDatabaseWriter(ctx, dsn)
+	if err != nil {
+		return errors.New("initialize SQL audit writer: " + err.Error())
+	}
+	runner.DBAudit = writer
+	return nil
+}
+
+func clusterDefaults(confDirectory string) config.Cluster {
+	if confDirectory != "" {
+		if snapshot, err := config.Load(confDirectory); err == nil {
+			return snapshot.Global.Cluster
+		}
+	}
+	enabled, _ := strconv.ParseBool(os.Getenv("JM_CLUSTER_ENABLED"))
+	return config.Cluster{
+		Enabled: enabled, NodeID: envDefault("JM_NODE_ID", hostname()),
+		Redis: os.Getenv("JM_REDIS_ADDR"), ConfigSource: "datasafe-db",
+	}
+}
+
+func applyDataSafeDSN() {
+	if os.Getenv("JM_DATASAFE_DSN") != "" {
+		return
+	}
+	conf := variable.Conf
+	if conf["username"] == "" || conf["hostname"] == "" || conf["dbname"] == "" {
+		return
+	}
+	port := conf["port"]
+	if port == "" {
+		port = "3306"
+	}
+	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4",
+		conf["username"], conf["password"], conf["hostname"], port, conf["dbname"])
+	_ = os.Setenv("JM_DATASAFE_DSN", dsn)
+	_ = os.Setenv("JM_AUDIT_SPOOL_DIR", envDefault("JM_AUDIT_SPOOL_DIR", "/tmp/jm-audit-spool"))
+	if os.Getenv("SRUN_PROXY_RELOAD_MODE") == "" {
+		_ = os.Setenv("SRUN_PROXY_RELOAD_MODE", "container")
+		_ = os.Setenv("SRUN_PROXY_RELOAD_FILE", envDefault("JM_PROXY_RELOAD_FILE", "/tmp/jm-proxy-reload"))
+	}
+}
+
+func loadConfiguration(confDirectory string) (*config.Snapshot, error) {
+	applyDataSafeDSN()
+	if bootstrap, err := config.LoadBootstrap(confDirectory); err == nil && bootstrap.Cluster.ConfigSource == "datasafe" {
+		token := os.Getenv("JM_DATASAFE_TOKEN")
+		if token == "" {
+			return nil, errors.New("JM_DATASAFE_TOKEN is required for datasafe source")
+		}
+		files, _, _, err := config.FetchSnapshot(context.Background(), bootstrap.Cluster.DataSafeURL, token, "")
+		if err != nil {
+			return nil, err
+		}
+		return config.DecodeFiles(files, &bootstrap.Cluster)
+	}
+	if dsn := os.Getenv("JM_DATASAFE_DSN"); dsn != "" {
+		return config.LoadDataSafeDatabase(context.Background(), dsn, &config.Cluster{ConfigSource: "datasafe-db"})
+	}
+	return config.Load(confDirectory)
+}
+
+func runMigration(opts options) error {
+	ctx := context.Background()
+	applyDataSafeDSN()
+	snapshot, err := loadConfiguration(opts.conf)
+	if err != nil {
+		return err
+	}
+	runner := &migration.Migrator{Snapshot: snapshot}
+	settings := migration.Options{
+		Database: opts.database, Table: opts.table, BackupPath: opts.backup,
+		BatchSize: opts.batch, DryRun: opts.mode == "plan", ForceRestore: opts.force,
+	}
+	switch opts.mode {
+	case "plan", "migrate":
+		count, err := runner.Migrate(ctx, settings)
+		fmt.Printf("mode=%s rows=%d backup=%s\n", opts.mode, count, opts.backup)
+		return err
+	case "verify":
+		count, err := runner.Verify(ctx, settings)
+		fmt.Printf("mode=verify rows=%d backup=%s\n", count, opts.backup)
+		return err
+	default:
+		count, err := runner.Restore(ctx, settings)
+		fmt.Printf("mode=restore rows=%d backup=%s\n", count, opts.backup)
+		return err
+	}
+}
+
+func envDefault(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func hostname() string {
+	name, _ := os.Hostname()
+	if name == "" {
+		return "jm-node"
+	}
+	return name
+}

@@ -1,0 +1,52 @@
+package config
+
+import (
+	"database/sql"
+	"testing"
+)
+
+func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
+	rows := dataSafeRows{
+		Sources: []dataSafeSource{{ID: 1, Name: "test", Type: "mysql", IP: "127.0.0.1", Port: 3306, DBName: "physical", Username: "backend", Password: "secret"}},
+		Algorithms: []dataSafeAlgorithm{
+			{ID: 1, Name: "AES LIKE", Value: "AES_LIKE", Keys: "0123456789abcdef", Type: 1, Achieve: 1},
+			{ID: 2, Name: "MD5", Value: "MD5", Type: 2, Achieve: 1},
+		},
+		Strategies: []dataSafeStrategy{
+			{ID: 10, DataSourceID: 1, Table: "users", Columns: "phone", AlgoID: 1, Status: 1, AlgoType: 1},
+			{ID: 11, DataSourceID: 1, Table: "users", Columns: "email", AlgoID: 2, Status: 1, AlgoType: 2, ReplaceChar: "salt"},
+		},
+		Apps:     []dataSafeApp{{ID: 1, Username: "root1", Password: "root", Name: "app", DataSourceID: 1, DataSourceIDsJSON: sql.NullString{String: "[1]", Valid: true}}},
+		Settings: dataSafeSettings{Version: "8.0.33", Suffix: "jm", LogLevel: "ERROR"},
+	}
+	cluster := Cluster{NodeID: "node-1", ConfigSource: "datasafe-db"}
+	snapshot, err := buildDataSafeSnapshot(rows, &cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.DB["test"] == nil || snapshot.Global.Cluster.ConfigSource != "datasafe-db" {
+		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	table := snapshot.DB["test"].Tables["users"]
+	jump := table.Columns["phone"]
+	if jump == nil || jump.Codec == nil || !jump.Like || jump.Codec.Type != "AES_LIKE" {
+		t.Fatalf("phone encryption rule: %+v", jump)
+	}
+	cipher := jump.Codec.Encrypt("13800138000")
+	plain, err := jump.Codec.Decrypt(cipher)
+	if err != nil || plain != "13800138000" {
+		t.Fatalf("round trip: %q %v", plain, err)
+	}
+	email := table.Columns["email"]
+	if email == nil || email.Mask == nil || email.MaskType != "MD5" || email.Mask("a@b.com") != "b26571aa1966cd8b95576fb3ff89bd0e" {
+		t.Fatalf("mask rule: %+v", email)
+	}
+	password, grants := snapshot.Account("root1", "172.24.0.1")
+	if password != "root" || !grants["test"] || grants["physical"] {
+		t.Fatalf("application account: %q %+v", password, grants)
+	}
+	again, err := buildDataSafeSnapshot(rows, &cluster)
+	if err != nil || again.Version != snapshot.Version {
+		t.Fatalf("non-deterministic version: %q %q %v", snapshot.Version, again.Version, err)
+	}
+}

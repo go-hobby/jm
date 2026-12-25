@@ -1,0 +1,14 @@
+/conf/
+/bin/
+/proxy
+*.log
+*.class
+.env
+.DS_Store
+
+.idea/
+.coverage/
+*.test
+datasafe/cli/cli
+datasafe/srun4kEncryptionCli
+datasafe/encrypt.conf

@@ -1,0 +1,140 @@
+package engine
+
+import (
+	"github.com/go-hobby/jm/internal/config"
+	"strings"
+	"testing"
+)
+
+func TestMatrix(t *testing.T) {
+	s, e := config.Load("../../example")
+	if e != nil {
+		t.Fatal(e)
+	}
+	db := s.DB["demo"]
+	for _, tc := range []struct {
+		sql, contains string
+		bindings      int
+	}{
+		{"insert into jm_people(id,phone,note) values(?, ?, '秘密'),(4,'138',NULL)", "phone_cipher", 1},
+		{"select * from jm_people where id=? and phone like ?", "phone_cipher", 1},
+		{"update jm_people set note=? where phone in (?,?)", "phone_cipher", 3},
+		{"delete from jm_people where phone='138'", "phone_cipher", 0},
+		{"create table jm_people(id int, phone varchar(20))", "VARCHAR(4000)", 0},
+		{"alter table jm_people add column phone varchar(50)", "phone_cipher", 0},
+		{"rename table a to b", "rename table", 0},
+		{"select * from information_schema.columns", "information_schema", 0},
+		{"select * from demo.jm_people", "physical", 0},
+		{"show create table jm_people", "show create", 0},
+		{"select length(phone) from jm_people", "", -1},
+		{"select * from jm_people where phone like '%138'", "", -1},
+		{"select * from jm_people where phone between 1 and 3", "", -1},
+		{"select phone_cipher from jm_people", "", -1},
+		{"insert into jm_people values (1,2)", "", -1},
+		{"alter table jm_people drop column phone", "", -1},
+		{"alter table jm_people modify phone varchar(4)", "", -1},
+		{"alter table jm_people change phone a text", "", -1},
+		{"rename table jm_people to x", "", -1},
+		{"select * from other.users", "", -1},
+		{"select 1;select 2", "", -1},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			p, e := Build(db, tc.sql)
+			if tc.bindings < 0 {
+				if e == nil {
+					t.Errorf("unexpected success %v", p)
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			if len(p.Bindings) != tc.bindings || !strings.Contains(p.SQL, tc.contains) || strings.Contains(p.SQL, "秘密") || strings.Contains(p.SQL, "@@@") {
+				t.Errorf("%+v", p)
+			}
+		})
+	}
+}
+
+func TestInformationSchema(t *testing.T) {
+	s, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := s.DB["demo"]
+	for _, test := range []struct {
+		sql, want string
+	}{
+		{"SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='demo'", "'physical'"},
+		{"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()", "'physical'"},
+		{"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA IN ('demo','information_schema')", "'physical'"},
+		{"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo'", "'physical'"},
+		{"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='demo' AND TABLE_NAME='jm_people' AND COLUMN_NAME='phone'", "'phone_cipher'"},
+	} {
+		plan, err := Build(db, test.sql)
+		if err != nil || !plan.Info || !strings.Contains(plan.SQL, test.want) {
+			t.Errorf("%s: %+v, %v", test.sql, plan, err)
+		}
+	}
+	show, err := Build(db, "SHOW FULL TABLES FROM information_schema")
+	if err != nil || !show.Info || !strings.Contains(show.SQL, "information_schema") {
+		t.Fatalf("system schema SHOW failed: %+v, %v", show, err)
+	}
+}
+
+func TestVirtualLikeDDL(t *testing.T) {
+	s, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := s.DB["demo"]
+	create, err := Build(db, "CREATE TABLE `jm_people`(id INT, phone VARCHAR(32), `phone@@@` VARCHAR(64))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(create.SQL, "phone_cipher") || strings.Contains(create.SQL, "@@@") || !strings.Contains(create.SQL, "VARCHAR(4000)") {
+		t.Fatal(create.SQL)
+	}
+	add, err := Build(db, "ALTER TABLE jm_people ADD COLUMN note VARCHAR(50), ADD COLUMN `phone@@@` VARCHAR(64)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(add.SQL, "`note`") || strings.Contains(add.SQL, "@@@") || add.Noop {
+		t.Fatal(add.SQL)
+	}
+	drop, err := Build(db, "ALTER TABLE jm_people DROP COLUMN `phone@@@`")
+	if err != nil || !drop.Noop {
+		t.Fatalf("virtual drop: %+v, %v", drop, err)
+	}
+	noop, err := Build(db, "ALTER TABLE jm_people ADD COLUMN `phone@@@` VARCHAR(64)")
+	if err != nil || !noop.Noop {
+		t.Fatalf("virtual add: %+v, %v", noop, err)
+	}
+}
+
+func TestMultiTablePlainColumnPaths(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+	for _, query := range []string{
+		"SELECT u.id FROM jm_people u JOIN users p ON u.id=p.id",
+		"SELECT id FROM jm_people WHERE id IN (SELECT user_id FROM users)",
+		"SELECT p.name FROM users p JOIN jm_people u ON p.id=u.id",
+	} {
+		if _, err := Build(db, query); err != nil {
+			t.Errorf("safe query rejected %q: %v", query, err)
+		}
+	}
+	for _, query := range []string{
+		"SELECT u.phone FROM jm_people u JOIN users p ON u.id=p.id",
+		"SELECT u.* FROM jm_people u JOIN users p ON u.id=p.id",
+		"SELECT phone FROM jm_people WHERE id IN (SELECT user_id FROM users)",
+		"SELECT u.phone FROM jm_people u JOIN users p ON u.phone=p.phone",
+	} {
+		if _, err := Build(db, query); err == nil {
+			t.Errorf("protected multi-table query allowed: %q", query)
+		}
+	}
+}

@@ -1,0 +1,229 @@
+// Package crypto implements the existing DataSafe storage format. These
+// deterministic algorithms are for interoperability with legacy databases.
+package crypto
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/md5"
+	"crypto/rc4"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/emmansun/gmsm/sm4"
+)
+
+const sep = "|^|"
+
+type Codec struct {
+	Type, ID  string
+	block     cipher.Block
+	key, iv   []byte
+	hex, Like bool
+	masks     [6]rune
+}
+
+func New(kind string, p map[string]string) (*Codec, error) {
+	c := &Codec{Type: kind, ID: p["key-id"], Like: strings.HasSuffix(kind, "_LIKE")}
+	var key string
+	var err error
+	switch strings.TrimSuffix(kind, "_LIKE") {
+	case "AES":
+		key = p["aes-key-value"]
+		var digest []byte
+		switch strings.ToUpper(p["digest-algorithm-name"]) {
+		case "", "SHA-1", "SHA1":
+			d := sha1.Sum([]byte(key))
+			digest = d[:]
+		case "SHA-256", "SHA256":
+			d := sha256.Sum256([]byte(key))
+			digest = d[:]
+		case "MD5":
+			d := md5.Sum([]byte(key))
+			digest = d[:]
+		default:
+			return nil, errors.New("unsupported AES digest")
+		}
+		c.block, err = aes.NewCipher(digest[:16])
+	case "SM4", "SM4-A":
+		key = p["sm4-key"]
+		c.hex = true
+		switch strings.ToUpper(p["sm4-mode"]) {
+		case "CBC":
+			c.iv = []byte(p["sm4-iv"])
+			if len(c.iv) != 16 {
+				return nil, errors.New("SM4 CBC needs a 16-byte IV")
+			}
+		case "ECB":
+		default:
+			return nil, errors.New("invalid SM4 mode")
+		}
+		switch strings.ToUpper(p["sm4-padding"]) {
+		case "PKCS5PADDING", "PKCS7PADDING":
+		default:
+			return nil, errors.New("invalid SM4 padding")
+		}
+		c.block, err = sm4.NewCipher([]byte(key))
+	case "RC4":
+		key = p["rc4-key-value"]
+		c.key = []byte(key)
+		if len(key) < 5 || len(key) > 255 {
+			return nil, errors.New("invalid RC4 key length")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported encryptor %q", kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if key == "" {
+		return nil, errors.New("missing key")
+	}
+	for i, g := range []string{"ASCII", "LATIN", "CJK", "ARABIC", "CYRILLIC", "OTHER"} {
+		d := sha256.Sum256([]byte(key + g + "LIKE_ENCRYPT_V2"))
+		c.masks[i] = rune(binary.BigEndian.Uint16(d[:2]))
+	}
+	return c, nil
+}
+
+func (c *Codec) mask(s string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var b strings.Builder
+	for _, r := range s {
+		var group int
+		switch {
+		case r < 128:
+		case r <= 0x24f:
+			group = 1
+		case r >= 0x4e00 && r <= 0x9fff:
+			group = 2
+		case r >= 0x600 && r <= 0x6ff:
+			group = 3
+		case r >= 0x400 && r <= 0x4ff:
+			group = 4
+		case r > 0xffff:
+			b.WriteRune(r)
+			continue
+		default:
+			group = 5
+		}
+		x := r ^ c.masks[group]
+		b.WriteByte(alphabet[x>>12])
+		b.WriteByte(alphabet[(x>>6)&63])
+		b.WriteByte(alphabet[x&63])
+	}
+	return b.String()
+}
+
+func (c *Codec) Pattern(s string) (string, error) {
+	if !c.Like {
+		return "", errors.New("column does not support LIKE")
+	}
+	if s == "" || s == "%" {
+		return s, nil
+	}
+	left, right := strings.HasPrefix(s, "%"), strings.HasSuffix(s, "%")
+	s = strings.TrimSuffix(strings.TrimPrefix(s, "%"), "%")
+	if (left && !right) || strings.ContainsAny(s, "%_\\") {
+		return "", errors.New("unsupported encrypted LIKE pattern")
+	}
+	pattern := strings.ReplaceAll(c.mask(s), "_", "\\_")
+	if left {
+		pattern = "%" + pattern
+	}
+	return pattern + "%", nil
+}
+
+func (c *Codec) crypt(b []byte, enc bool) {
+	if c.block == nil {
+		stream, _ := rc4.NewCipher(c.key)
+		stream.XORKeyStream(b, b)
+		return
+	}
+	if c.iv != nil {
+		var mode cipher.BlockMode
+		if enc {
+			mode = cipher.NewCBCEncrypter(c.block, c.iv)
+		} else {
+			mode = cipher.NewCBCDecrypter(c.block, c.iv)
+		}
+		mode.CryptBlocks(b, b)
+		return
+	}
+	for len(b) > 0 {
+		if enc {
+			c.block.Encrypt(b, b)
+		} else {
+			c.block.Decrypt(b, b)
+		}
+		b = b[16:]
+	}
+}
+
+func (c *Codec) Encrypt(s string) string {
+	if s == "" && c.Type != "AES" {
+		return ""
+	}
+	b := []byte(s)
+	if c.block != nil {
+		n := 16 - len(b)%16
+		b = append(b, bytes.Repeat([]byte{byte(n)}, n)...)
+	}
+	c.crypt(b, true)
+	var out string
+	if c.hex {
+		out = hex.EncodeToString(b)
+	} else {
+		out = base64.StdEncoding.EncodeToString(b)
+	}
+	if c.Like {
+		out = c.mask(s) + sep + out
+	}
+	return out + sep
+}
+
+var invalid = errors.New("invalid stored ciphertext")
+
+func (c *Codec) Decrypt(s string) (string, error) {
+	if s == "" || !strings.HasSuffix(s, sep) {
+		return s, nil
+	}
+	s = strings.TrimSuffix(s, sep)
+	if c.Like {
+		_, v, ok := strings.Cut(s, sep)
+		if !ok {
+			return "", invalid
+		}
+		s = v
+	}
+	var b []byte
+	var err error
+	if c.hex {
+		b, err = hex.DecodeString(s)
+	} else {
+		b, err = base64.StdEncoding.DecodeString(s)
+	}
+	if err != nil || len(b) == 0 || (c.block != nil && len(b)%16 != 0) {
+		return "", invalid
+	}
+	c.crypt(b, false)
+	if c.block != nil {
+		n := int(b[len(b)-1])
+		if n < 1 || n > 16 || !bytes.Equal(b[len(b)-n:], bytes.Repeat([]byte{byte(n)}, n)) {
+			return "", invalid
+		}
+		b = b[:len(b)-n]
+	}
+	if !utf8.Valid(b) {
+		return "", invalid
+	}
+	return string(b), nil
+}

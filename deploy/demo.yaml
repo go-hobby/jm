@@ -1,0 +1,29 @@
+version: "3.8"
+services:
+  db:
+    image: mariadb:10.5
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: physical
+      MARIADB_USER: jm
+      MARIADB_PASSWORD: jm_demo
+    volumes:
+      - data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD","mysql","-h127.0.0.1","-ujm","-pjm_demo","physical","-e","SELECT 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  proxy:
+    build: ../bin/demo
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["-listen","0.0.0.0:3307","-health","0.0.0.0:9307","-drain","2s","-conf","/conf"]
+    ports:
+      - "127.0.0.1:13307:3307"
+      - "127.0.0.1:19307:9307"
+    volumes:
+      - ../bin/demo/conf:/conf:ro
+volumes:
+  data:

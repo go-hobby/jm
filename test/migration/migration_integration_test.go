@@ -1,0 +1,97 @@
+package migration_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/go-hobby/jm/internal/config"
+	"github.com/go-hobby/jm/internal/crypto"
+	"github.com/go-hobby/jm/internal/migration"
+
+	_ "github.com/go-sql-driver/mysql"
+)
+
+func TestMigrateVerifyRestore(t *testing.T) {
+	backend := os.Getenv("JM_TEST_BACKEND")
+	if backend == "" {
+		t.Skip("requires disposable MariaDB/MySQL")
+	}
+	db, err := sql.Open("mysql", "jm:jm_demo@tcp("+backend+")/physical")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DROP TABLE IF EXISTS jm_migration_people"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE jm_migration_people(id BIGINT PRIMARY KEY, phone VARCHAR(4000), note TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO jm_migration_people VALUES(1,'13800138000','张三'),(2,'13800138000','李四')"); err != nil {
+		t.Fatal(err)
+	}
+	phone, err := crypto.New("AES_LIKE", map[string]string{"aes-key-value": "0123456789abcdef", "digest-algorithm-name": "SHA-1", "key-id": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := crypto.New("SM4", map[string]string{"sm4-key": "0123456789abcdef", "sm4-iv": "0123456789abcdef", "sm4-mode": "CBC", "sm4-padding": "PKCS5Padding", "key-id": "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := &config.Table{
+		Columns: map[string]*config.Column{
+			"phone": {Name: "phone", Physical: "phone", Codec: phone, Like: true},
+			"note":  {Name: "note", Physical: "note", Codec: note},
+		},
+		Physical: map[string]*config.Column{},
+		Primary:  []string{"id"},
+	}
+	table.Physical["phone"] = table.Columns["phone"]
+	table.Physical["note"] = table.Columns["note"]
+	snapshot := &config.Snapshot{
+		DB: map[string]*config.Database{
+			"test": {
+				Name: "test",
+				Source: config.Source{
+					Username: "jm", Password: "jm_demo", Type: "mysql",
+					Address: backend, Schema: "physical",
+				},
+				Tables: map[string]*config.Table{"jm_migration_people": table},
+			},
+		},
+	}
+	backup := filepath.Join(t.TempDir(), "backup.jsonl")
+	runner := &migration.Migrator{Snapshot: snapshot}
+	options := migration.Options{BackupPath: backup, BatchSize: 1}
+	migrated, err := runner.Migrate(context.Background(), options)
+	if err != nil || migrated != 2 {
+		t.Fatalf("migrate=%d err=%v", migrated, err)
+	}
+	info, err := os.Stat(backup)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("backup permissions: %v %v", info, err)
+	}
+	var phoneRaw, noteRaw string
+	if err := db.QueryRow("SELECT phone,note FROM jm_migration_people WHERE id=1").Scan(&phoneRaw, &noteRaw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(phoneRaw, "13800138000") || !strings.HasSuffix(phoneRaw, "|^|") || !strings.HasSuffix(noteRaw, "|^|") {
+		t.Fatal("column was not encrypted")
+	}
+	if verified, err := runner.Verify(context.Background(), options); err != nil || verified != 2 {
+		t.Fatalf("verify=%d err=%v", verified, err)
+	}
+	if restored, err := runner.Restore(context.Background(), options); err != nil || restored != 2 {
+		t.Fatalf("restore=%d err=%v", restored, err)
+	}
+	if err := db.QueryRow("SELECT phone,note FROM jm_migration_people WHERE id=1").Scan(&phoneRaw, &noteRaw); err != nil {
+		t.Fatal(err)
+	}
+	if phoneRaw != "13800138000" || noteRaw != "张三" {
+		t.Fatalf("restore mismatch: %q %q", phoneRaw, noteRaw)
+	}
+}
