@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,12 @@ func applyCurrentConfig(c *gin.Context) error {
 }
 
 func applyProxyRules(targets []proxyApplyTarget) error {
+	// The unified jm process reads ss_config directly into memory. Strategies
+	// have already been persisted before this callback, so Java DistSQL is not
+	// applicable and must not turn a successful save into a UI error.
+	if os.Getenv("JM_NATIVE_CONFIG_SOURCE") == "1" {
+		return nil
+	}
 	for _, target := range targets {
 		if err := applyDatabaseRules(target); err != nil {
 			return fmt.Errorf("数据库%s在线发布失败: %w", target.DatabaseName, err)

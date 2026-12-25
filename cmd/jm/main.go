@@ -202,6 +202,7 @@ func clusterDefaults(confDirectory string) config.Cluster {
 }
 
 func applyDataSafeDSN() {
+	_ = os.Setenv("JM_NATIVE_CONFIG_SOURCE", "1")
 	if os.Getenv("JM_DATASAFE_DSN") != "" {
 		return
 	}

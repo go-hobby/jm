@@ -262,6 +262,12 @@ func (r *Restart) publish(c *gin.Context, options proxyPublishOptions) {
 		version = int(time.Now().Unix())
 		*options.version = version
 	}
+	if os.Getenv("JM_NATIVE_CONFIG_SOURCE") == "1" {
+		// Unified jm reloads DataSafe tables directly in memory. Avoid
+		// generating legacy YAML or invoking Java service scripts.
+		response.Success(c, consts.CurdStatusOkMsg, nil)
+		return
+	}
 	token := c.GetHeader("Authorization")
 	ip := variable.Conf["serverip"]
 	localOnly := c.GetHeader("X-DATASAFE-LOCAL-ONLY") == "1"
