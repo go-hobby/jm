@@ -81,24 +81,6 @@ func TestInformationSchema(t *testing.T) {
 	if err != nil || !show.Info || !strings.Contains(show.SQL, "information_schema") {
 		t.Fatalf("system schema SHOW failed: %+v, %v", show, err)
 	}
-	tables, err := Build(db, "SHOW TABLES")
-	if err != nil || !tables.ShowTables {
-		t.Fatalf("logical SHOW TABLES failed: %+v, %v", tables, err)
-	}
-	status, err := Build(db, "SHOW TABLE STATUS")
-	if err != nil || !status.ShowTableStatus {
-		t.Fatalf("logical SHOW TABLE STATUS failed: %+v, %v", status, err)
-	}
-	for _, query := range []string{
-		"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo'",
-		"SELECT COUNT(*) FROM information_schema.tables t WHERE t.TABLE_SCHEMA='demo'",
-		"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='demo'",
-	} {
-		plan, err := Build(db, query)
-		if err != nil || !plan.Info || !strings.Contains(plan.SQL, "jm_people") || !strings.Contains(plan.SQL, "information_schema") {
-			t.Errorf("information_schema table restriction %q: %+v, %v", query, plan, err)
-		}
-	}
 }
 
 func TestVirtualLikeDDL(t *testing.T) {

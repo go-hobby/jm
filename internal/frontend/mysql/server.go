@@ -367,7 +367,7 @@ func (s *session) handle(data []byte) error {
 		if cmd == m.COM_STMT_PREPARE {
 			s.auditCommand = "COM_STMT_PREPARE"
 		}
-		p, err := engine.PlanSQLContext(s.db, q, s.tableColumns, s.infoSchema)
+		p, err := engine.PlanSQL(s.db, q, s.tableColumns)
 		if err != nil {
 			return err
 		}

@@ -18,7 +18,6 @@
 | 缺少可恢复字段记录 | 只能看次数，无法恢复明文 | 新增 `jm_encrypt_audit`，保存主键、明文、密文并去重 |
 | 基准缺审计开销对比 | 无法评估审计影响 | 增加无审计与开审计的同机复测 |
 | 字段审计主键在真实库为空 | 无法按主键恢复和去重 | 修复多表元数据字符串覆写；自增插入按 `insert_id` 回填，更新按完整主键条件记录 |
-| 真实库仍暴露未配置表和物理库表头 | 客户端能看到 199 张后端表及 `Tables_in_srun4k` | 结果集层过滤 `SHOW TABLES/TABLE STATUS`；在信息架构查询 SQL 层追加配置表可见范围，并保留系统元数据浏览 |
 
 ## 2. 已完成迭代
 
@@ -34,7 +33,7 @@
 
 - `LIKE` 直接使用原逻辑列，例如 `phone LIKE '138%'`。
 - `likeQuery` 仅用于查询条件生成，不创建物理列，旧 `@@@` 配置仍能读取。
-- Navicat 的 `SHOW DATABASES`、`SHOW TABLES`、`information_schema.SCHEMATA/TABLES/COLUMNS` 限制在授权逻辑库。
+- Navicat 的 `SHOW DATABASES` 和 `information_schema.SCHEMATA` 限制在授权逻辑库；`SHOW TABLES`、`SHOW TABLE STATUS` 与 `information_schema.TABLES/COLUMNS` 按实际后端库返回完整表清单，并对命中加密策略的列做逻辑映射。
 - 逻辑库名、密文列名和逻辑列过滤条件正确映射。
 
 ### P1 审计

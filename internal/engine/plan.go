@@ -42,7 +42,6 @@ type Plan struct {
 	Original, SQL, Operation, Use, Table, PhysicalTable string
 	TableDef                                            *config.Table
 	DDL, Noop, ShowDB, ShowCreate, ShowColumns, Info    bool
-	ShowTables, ShowTableStatus                         bool
 	Insert                                              bool
 	Params                                              int
 	Bindings                                            map[int]Binding
@@ -137,16 +136,15 @@ func multiTableSafe(db *config.Database, stmt ast.StmtNode) bool {
 
 type planner struct {
 	*Plan
-	dialect           dialect.Dialect
-	table             *config.Table
-	database          *config.Database
-	sources           map[string]*config.Table
-	allowed           map[*ast.ColumnName]bool
-	offsets           []int
-	changed           bool
-	currentPK         string
-	currentRow        int
-	informationSchema bool
+	dialect    dialect.Dialect
+	table      *config.Table
+	database   *config.Database
+	sources    map[string]*config.Table
+	allowed    map[*ast.ColumnName]bool
+	offsets    []int
+	changed    bool
+	currentPK  string
+	currentRow int
 }
 
 func Build(db *config.Database, q string) (*Plan, error) { return PlanSQL(db, q, nil) }
@@ -154,10 +152,6 @@ func Build(db *config.Database, q string) (*Plan, error) { return PlanSQL(db, q,
 // PlanSQL requests physical column order only for positional protected inserts.
 // The resulting SQL always contains an explicit list, even if the caller omitted it.
 func PlanSQL(db *config.Database, q string, columns func(string) ([]string, error)) (*Plan, error) {
-	return PlanSQLContext(db, q, columns, false)
-}
-
-func PlanSQLContext(db *config.Database, q string, columns func(string) ([]string, error), informationSchema bool) (*Plan, error) {
 	d, err := dialect.For(db.Source.Type)
 	if err != nil {
 		return nil, err
@@ -169,7 +163,7 @@ func PlanSQLContext(db *config.Database, q string, columns func(string) ([]strin
 	if err != nil {
 		return nil, errors.New("invalid or unsupported SQL")
 	}
-	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}, Counts: map[*config.Column]int{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}, informationSchema: informationSchema}
+	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}, Counts: map[*config.Column]int{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}}
 	tables := 0
 	var tableName string
 	schema := func(s *ast.CIStr) error {
@@ -202,9 +196,6 @@ func PlanSQLContext(db *config.Database, q string, columns func(string) ([]strin
 			}
 		case *ast.TableName:
 			tables++
-			if p.informationSchema && x.Schema.O == "" {
-				p.Info = true
-			}
 			if err := schema(&x.Schema); err != nil {
 				return err
 			}
@@ -272,7 +263,6 @@ func PlanSQLContext(db *config.Database, q string, columns func(string) ([]strin
 			return nil, unsupported
 		}
 		p.rewriteInfoSchema(stmt, db)
-		p.restrictInfoSchema(stmt, db)
 	}
 	switch s := stmt.(type) {
 	case *ast.UseStmt:
@@ -302,12 +292,6 @@ func PlanSQLContext(db *config.Database, q string, columns func(string) ([]strin
 		}
 	case *ast.BeginStmt, *ast.CommitStmt, *ast.RollbackStmt, *ast.SavepointStmt, *ast.ReleaseSavepointStmt:
 	case *ast.ShowStmt:
-		if p.informationSchema && s.DBName == "" {
-			switch s.Tp {
-			case ast.ShowTables, ast.ShowTableStatus, ast.ShowColumns, ast.ShowCreateTable, ast.ShowIndex:
-				p.Info = true
-			}
-		}
 		if s.DBName != "" {
 			if strings.EqualFold(s.DBName, "information_schema") {
 				p.Info = true
@@ -328,13 +312,7 @@ func PlanSQLContext(db *config.Database, q string, columns func(string) ([]strin
 			p.ShowCreate = true
 		case ast.ShowColumns:
 			p.ShowColumns = true
-		case ast.ShowTables:
-			p.ShowTables = true
-			p.changed = true
-		case ast.ShowTableStatus:
-			p.ShowTableStatus = true
-			p.changed = true
-		case ast.ShowWarnings, ast.ShowErrors, ast.ShowVariables, ast.ShowStatus, ast.ShowCharset, ast.ShowCollation, ast.ShowEngines, ast.ShowIndex:
+		case ast.ShowTables, ast.ShowTableStatus, ast.ShowWarnings, ast.ShowErrors, ast.ShowVariables, ast.ShowStatus, ast.ShowCharset, ast.ShowCollation, ast.ShowEngines, ast.ShowIndex:
 		default:
 			return nil, unsupported
 		}
@@ -502,84 +480,6 @@ func (p *planner) rewriteInfoSchema(stmt ast.StmtNode, db *config.Database) {
 		}
 		return nil
 	})
-}
-
-// Information_schema returns physical tables for every schema the backend
-// account can read. Filter those rows in SQL as well as on the wire so COUNT
-// and other aggregates cannot reveal unconfigured tables.
-func (p *planner) restrictInfoSchema(stmt ast.StmtNode, db *config.Database) {
-	selectStmt, ok := stmt.(*ast.SelectStmt)
-	if !ok || selectStmt.From == nil || len(db.Tables) == 0 {
-		return
-	}
-	names := make([]string, 0, len(db.Tables))
-	for name := range db.Tables {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	var restrictions []ast.ExprNode
-	column := func(alias, table, name string) *ast.ColumnName {
-		if alias != "" {
-			return &ast.ColumnName{Table: ast.NewCIStr(alias), Name: ast.NewCIStr(name)}
-		}
-		return &ast.ColumnName{Table: ast.NewCIStr(table), Name: ast.NewCIStr(name)}
-	}
-	add := func(alias, table string) {
-		schema := &ast.ColumnNameExpr{Name: column(alias, table, "table_schema")}
-		infoSchema := &ast.BinaryOperationExpr{
-			Op: opcode.EQ, L: schema,
-			R: ast.NewValueExpr("information_schema", "utf8mb4", "utf8mb4_bin"),
-		}
-		physicalSchema := &ast.BinaryOperationExpr{
-			Op: opcode.EQ, L: &ast.ColumnNameExpr{Name: column(alias, table, "table_schema")},
-			R: ast.NewValueExpr(db.Source.Schema, "utf8mb4", "utf8mb4_bin"),
-		}
-		values := make([]ast.ExprNode, 0, len(names))
-		for _, name := range names {
-			values = append(values, ast.NewValueExpr(name, "utf8mb4", "utf8mb4_bin"))
-		}
-		configured := &ast.PatternInExpr{Expr: &ast.ColumnNameExpr{Name: column(alias, table, "table_name")}, List: values}
-		physical := &ast.BinaryOperationExpr{Op: opcode.LogicAnd, L: physicalSchema, R: configured}
-		restrictions = append(restrictions, &ast.BinaryOperationExpr{Op: opcode.LogicOr, L: infoSchema, R: physical})
-	}
-	var collect func(ast.ResultSetNode)
-	collect = func(node ast.ResultSetNode) {
-		switch value := node.(type) {
-		case *ast.Join:
-			collect(value.Left)
-			if value.Right != nil {
-				collect(value.Right)
-			}
-		case *ast.TableSource:
-			table, ok := value.Source.(*ast.TableName)
-			if !ok || (table.Schema.L != "information_schema" && !(p.informationSchema && table.Schema.O == "")) {
-				return
-			}
-			switch table.Name.L {
-			case "tables", "columns", "statistics", "key_column_usage", "triggers", "views", "events":
-				add(value.AsName.O, table.Name.O)
-			}
-		}
-	}
-	if selectStmt.From.TableRefs != nil {
-		collect(selectStmt.From.TableRefs)
-	}
-	if len(restrictions) == 0 {
-		return
-	}
-	var combined ast.ExprNode = restrictions[0]
-	for _, restriction := range restrictions[1:] {
-		combined = &ast.BinaryOperationExpr{Op: opcode.LogicAnd, L: combined, R: restriction}
-	}
-	restriction := &ast.ParenthesesExpr{Expr: combined}
-	if selectStmt.Where == nil {
-		selectStmt.Where = restriction
-	} else {
-		selectStmt.Where = &ast.BinaryOperationExpr{
-			Op: opcode.LogicAnd, L: &ast.ParenthesesExpr{Expr: selectStmt.Where}, R: restriction,
-		}
-	}
-	p.changed = true
 }
 
 func (p *planner) column(n *ast.ColumnName) *config.Column {

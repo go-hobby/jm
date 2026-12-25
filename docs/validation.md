@@ -47,14 +47,12 @@
 - 最终验证中 `id>24` 的 8 条新字段记录主键均非空；同值重复预处理更新没有新增记录。测试结束后删除 `actual_people_num` 的 6 条合成记录并清空测试审计记录，保留审计表结构和原 DataSafe 策略。
 - 最终代码重新通过 `go test -race ./...`、`go vet ./...`、DataSafe 单测，以及 MariaDB 10.5 与 MySQL 8.4 两套隔离集成脚本。
 
-### 原 DataSafe 环境继续验证
+### 元数据按实际后端库透传
 
-- 复测发现 `SHOW DATABASES` 已隐藏物理库，但 `SHOW TABLES` 曾返回 `srun4k` 的 199 张表，表头为 `Tables_in_srun4k`，`information_schema.TABLES` 的聚合也能统计到未配置表。修复后真实环境只显示 `actual_people_num`、`users`，表头为 `Tables_in_test`，`information_schema.TABLES` 为 2，查询 `schema_migrations` 为 0。
-- `SHOW TABLE STATUS` 返回相同的两张已配置表。普通会话的 `SHOW TABLES` 在结果集层过滤，`information_schema.TABLES/COLUMNS/STATISTICS/KEY_COLUMN_USAGE/TRIGGERS/VIEWS/EVENTS` 在后端 SQL 层追加可见范围，包含 `COUNT(*)` 的聚合也不能绕过限制；系统库 `information_schema` 自身仍可浏览。
-- 综合功能矩阵全部通过：多行加密 INSERT、AES/SM4 实体密文、代理解密、加密等值预处理查询、同构密文自连接、全链路 CRUD、OR 多行更新、无主键条件更新回查、事务保存点回滚、预处理 INSERT、字面量加密值加参数主键更新、错误 SQL 拒绝和物理库切换拒绝。
-- 综合矩阵生成 15 条字段审计，数量和唯一维度一致，所有主键都是非空 JSON 数组。`plain_value`、`cipher_value` 均加密存储并能解密，密文摘要与 `value_hash` 一致。预处理 SQL 的 `executed_sql` 已代入实际密文和主键参数，失败语句保留错误信息。
-- 10 秒、4 并发有界混合负载执行 835 次操作，0 失败、83.5 QPS、P50 23.2 ms、P95 141.4 ms、P99 237.6 ms，审计丢弃 0、补偿文件 0。负载覆盖加密点查、等值查询、更新、事务回滚与元数据统计，详见 [真实环境混合负载](soak-2026-12-25-datasafe34.txt)。
-- 负载结束后 `actual_people_num` 合成行数量回到 0，字段审计没有空主键。最终代码重新通过竞态、静态检查、DataSafe 单测和两类数据库隔离集成。
+- 按使用要求，`SHOW TABLES`、`SHOW TABLE STATUS` 和 `information_schema` 返回后端实际库信息，不按当前加密策略隐藏未配置表。`srun4k` 的 199 张表是预期结果，表头为实际库 `Tables_in_srun4k`。
+- 本次没有修改表清单和结构。代理仍只负责把连接限制在已授权逻辑库，并在查询已配置表时完成加密、脱敏、逻辑列名和结果映射。
+- 继续验证的综合矩阵覆盖加密 CRUD、等值查询、自连接、事务保存点、预处理语句、错误路径和字段审计，全部通过。10 秒、4 并发真实环境混合负载完成 835 次操作，0 失败、83.5 QPS、P50 23.2 ms、P99 237.6 ms，审计丢弃 0、补偿积压 0，见 [真实环境混合负载](soak-2026-12-25-datasafe34.txt)。
+- 测试结束后 `actual_people_num` 合成行归零，自增计数恢复为测试前的 7，测试审计记录清空，原有 3 条策略保持不变。
 
 HAProxy 3.0 实测使用两台 Go 容器、Redis 7 和独立 MariaDB。首次使用较长检查周期时，停机后有新连接超时。调整 [HAProxy 参数](../example/haproxy.cfg) 后，双节点运行、停一台后立即重连、摘除后重连三次测试均通过。每次 8 个新连接，预热后共执行 200 次查询。该测试未验证故障发生时在途事务的恢复。
 

@@ -173,14 +173,14 @@ func TestProxy(t *testing.T) {
 	if !seen["phone"] || seen["phone_cipher"] {
 		t.Fatal("protected column metadata not mapped:", seen)
 	}
-	visibleTables := func(query string) (string, []string) {
+	visibleTables := func(query string) (string, map[string]bool) {
 		t.Helper()
 		result, err := proxy.Query(query)
 		must(t, err)
 		defer result.Close()
 		columns, err := result.Columns()
 		must(t, err)
-		var names []string
+		names := map[string]bool{}
 		for result.Next() {
 			values := make([]sql.NullString, len(columns))
 			destinations := make([]any, len(columns))
@@ -188,27 +188,23 @@ func TestProxy(t *testing.T) {
 				destinations[i] = &values[i]
 			}
 			must(t, result.Scan(destinations...))
-			names = append(names, values[0].String)
+			names[values[0].String] = true
 		}
 		must(t, result.Err())
 		return columns[0], names
 	}
-	header, names := visibleTables("SHOW TABLES")
-	if header != "Tables_in_demo" || len(names) != 1 || names[0] != "jm_people" {
-		t.Fatalf("SHOW TABLES leaked metadata: header=%q tables=%v", header, names)
+	header, tables := visibleTables("SHOW TABLES")
+	if header != "Tables_in_physical" || !tables["jm_people"] || !tables["schema_migrations"] {
+		t.Fatalf("SHOW TABLES did not pass through physical catalog: header=%q tables=%v", header, tables)
 	}
-	_, names = visibleTables("SHOW TABLE STATUS")
-	if len(names) != 1 || names[0] != "jm_people" {
-		t.Fatalf("SHOW TABLE STATUS leaked metadata: %v", names)
+	_, tables = visibleTables("SHOW TABLE STATUS")
+	if !tables["jm_people"] || !tables["schema_migrations"] {
+		t.Fatalf("SHOW TABLE STATUS did not pass through physical catalog: %v", tables)
 	}
-	var visibleCount int
-	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo'").Scan(&visibleCount))
-	if visibleCount != 1 {
-		t.Fatalf("information_schema.TABLES exposed unconfigured tables: %d", visibleCount)
-	}
-	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo' AND TABLE_NAME='schema_migrations'").Scan(&visibleCount))
-	if visibleCount != 0 {
-		t.Fatal("unconfigured table remained visible in information_schema")
+	var physicalTableCount int
+	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='demo' AND TABLE_NAME='schema_migrations'").Scan(&physicalTableCount))
+	if physicalTableCount != 1 {
+		t.Fatalf("information_schema did not expose physical table: %d", physicalTableCount)
 	}
 	rows, e := proxy.Query("SHOW FULL TABLES FROM information_schema")
 	must(t, e)

@@ -323,7 +323,6 @@ const (
 	metaSchema
 	metaTable
 	metaColumn
-	metaShowTable
 )
 
 func metadataRole(f *m.Field) metaRole {
@@ -347,29 +346,9 @@ func metadataRole(f *m.Field) metaRole {
 func describe(db *config.Database, p *engine.Plan, f *m.Field, i int) (field, bool) {
 	d := field{kind: f.Type, unsigned: f.Flag&m.UNSIGNED_FLAG != 0, primary: -1}
 	if p.Info {
-		if p.ShowTables || p.ShowTableStatus {
-			// SHOW TABLES FROM information_schema lists the system metadata
-			// tables themselves and must not be restricted to business rules.
-			return d, false
-		}
 		d.db = db
 		d.meta = metadataRole(f)
 		return d, d.meta != metaNone
-	}
-	if p.ShowTables {
-		d.db = db
-		d.meta = metaShowTable
-		if name := string(f.Name); strings.HasPrefix(name, "Tables_in_") {
-			f.Name = []byte("Tables_in_" + db.Name)
-			f.OrgName = append(f.OrgName[:0], f.Name...)
-			f.Data = nil
-		}
-		return d, true
-	}
-	if p.ShowTableStatus && i == 0 {
-		d.db = db
-		d.meta = metaShowTable
-		return d, true
 	}
 	if (p.ShowCreate && i == 1) || (p.ShowColumns && i == 0) {
 		d.show = db.Tables[p.Table]
@@ -456,7 +435,7 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 				return nil, false, err
 			}
 			cells[i].value = value
-			if f.meta == metaTable || f.meta == metaShowTable {
+			if f.meta == metaTable {
 				tableName = value
 			}
 		}
@@ -465,8 +444,6 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 	if pos != len(data) {
 		return nil, false, malformed
 	}
-	schemaName := ""
-	database := fields[0].db
 	for i, f := range fields {
 		if f.meta != metaSchema || cells[i].null {
 			continue
@@ -477,14 +454,6 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 			cells[i].value = value
 		}
 		if allowedSchemas != nil && !allowedSchemas[strings.ToLower(value)] {
-			return nil, false, nil
-		}
-		if schemaName == "" {
-			schemaName = value
-		}
-	}
-	if tableName != "" && (schemaName == "" || strings.EqualFold(schemaName, database.Name)) {
-		if _, ok := database.Tables[strings.ToLower(tableName)]; !ok {
 			return nil, false, nil
 		}
 	}
@@ -508,8 +477,6 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 		switch f.meta {
 		case metaSchema:
 			// Already mapped and authorized in the first pass.
-		case metaShowTable:
-			value = strings.ToLower(tableName)
 		case metaColumn:
 			if table := f.db.Tables[strings.ToLower(tableName)]; table != nil {
 				if col := table.Physical[strings.ToLower(value)]; col != nil && col.Codec != nil && col.Physical != col.Name {
