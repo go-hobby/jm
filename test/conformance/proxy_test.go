@@ -161,6 +161,11 @@ func TestProxy(t *testing.T) {
 	if table != "demo" {
 		t.Fatal("logical table metadata missing:", table)
 	}
+	var boundTableCount int
+	must(t, proxy.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", "demo", "jm_people").Scan(&boundTableCount))
+	if boundTableCount != 1 {
+		t.Fatalf("parameterized logical schema was not mapped: %d", boundTableCount)
+	}
 	columns, e := proxy.Query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='demo' AND TABLE_NAME='jm_people' AND COLUMN_NAME='phone'")
 	must(t, e)
 	seen := map[string]bool{}

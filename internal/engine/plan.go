@@ -18,9 +18,10 @@ import (
 var unsupported = errors.New("unsupported SQL for this proxy or protected column")
 
 type Binding struct {
-	Column *config.Column
-	Like   bool
-	Row    int
+	Column  *config.Column
+	Like    bool
+	Row     int
+	Literal string
 }
 
 type ValuePair struct {
@@ -32,6 +33,9 @@ type ValuePair struct {
 }
 
 func (b Binding) Apply(s string) (string, error) {
+	if b.Column == nil {
+		return b.Literal, nil
+	}
 	if b.Like {
 		return b.Column.Codec.Pattern(s)
 	}
@@ -273,7 +277,7 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 				return nil, unsupported
 			}
 			switch strings.ToLower(v.Name) {
-			case "autocommit", "time_zone", "transaction_isolation", "tx_isolation", "transaction_read_only", "tx_read_only", "sql_select_limit", "net_write_timeout":
+			case "autocommit", "time_zone", "transaction_isolation", "tx_isolation", "transaction_read_only", "tx_read_only", "sql_select_limit", "net_write_timeout", "sql_mode":
 			case "setnames", "setcharset", "character_set_results":
 				if v.Value != nil {
 					val, ok := v.Value.(ast.ValueExpr)
@@ -374,6 +378,10 @@ func (p *planner) rewriteInfoSchema(stmt ast.StmtNode, db *config.Database) {
 	}
 	rewrite := func(expr ast.ExprNode) ast.ExprNode {
 		switch value := expr.(type) {
+		case *driver.ParamMarkerExpr:
+			if index, found := slices.BinarySearch(p.offsets, value.Offset); found {
+				p.Bindings[index] = Binding{Literal: db.Source.Schema}
+			}
 		case ast.ValueExpr:
 			if name, ok := value.GetValue().(string); ok && name == db.Name {
 				value.SetValue(db.Source.Schema)
@@ -498,7 +506,7 @@ func (p *planner) value(c *config.Column, v ast.ExprNode, like, record bool) err
 	if like && !c.Like {
 		return unsupported
 	}
-	b := Binding{c, like, p.currentRow}
+	b := Binding{Column: c, Like: like, Row: p.currentRow}
 	switch x := v.(type) {
 	case *driver.ParamMarkerExpr:
 		idx, ok := slices.BinarySearch(p.offsets, x.Offset)

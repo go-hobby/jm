@@ -153,9 +153,9 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 	}
 	for i := range n {
 		kind := s.types[i*2]
-		bind, protected := p.Bindings[i]
+		bind, bound := p.Bindings[i]
 		if bit(bitmap, i) || kind == m.MYSQL_TYPE_NULL {
-			if protected && !bind.Like {
+			if bound && bind.Column != nil && !bind.Like {
 				counts[bind.Column]--
 			}
 			continue
@@ -172,7 +172,7 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 			kind = m.MYSQL_TYPE_LONG_BLOB
 			out[start+2*i] = kind
 		}
-		if protected {
+		if bound {
 			val, err := stringValue(raw, kind, s.types[2*i+1]&0x80 != 0)
 			if err != nil {
 				return nil, nil, "", nil, err
@@ -186,7 +186,7 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 			out = append(out, m.PutLengthEncodedString([]byte(v))...)
 			rendered[i] = quoteSQL(v)
 			rawValues[i] = v
-			if !bind.Like {
+			if bind.Column != nil && !bind.Like {
 				pairs = append(pairs, engine.ValuePair{Column: bind.Column, Plain: val, Cipher: v, Row: bind.Row})
 			}
 		} else if long {

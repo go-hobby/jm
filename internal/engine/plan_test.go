@@ -57,6 +57,47 @@ func TestMatrix(t *testing.T) {
 	}
 }
 
+func TestSessionSQLModeCompatibility(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+	for _, query := range []string{
+		"SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'",
+		"SET sql_mode='STRICT_TRANS_TABLES'",
+	} {
+		if _, err := Build(db, query); err != nil {
+			t.Fatalf("session sql_mode rejected %q: %v", query, err)
+		}
+	}
+	if _, err := Build(db, "SET GLOBAL sql_mode='STRICT_TRANS_TABLES'"); err == nil {
+		t.Fatal("global sql_mode modification was allowed")
+	}
+}
+
+func TestParameterizedInformationSchemaMapping(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Build(snapshot.DB["demo"], "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, ok := plan.Bindings[0]
+	if !ok {
+		t.Fatalf("logical schema parameter was not bound: %+v", plan)
+	}
+	rewritten, err := binding.Apply("demo")
+	if err != nil || rewritten != "physical" {
+		t.Fatalf("schema parameter rewrite: %q, %v", rewritten, err)
+	}
+	if _, ok := plan.Bindings[1]; ok {
+		t.Fatal("table name parameter must remain unchanged")
+	}
+}
+
 func TestInformationSchema(t *testing.T) {
 	s, err := config.Load("../../example")
 	if err != nil {
