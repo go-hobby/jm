@@ -96,3 +96,5 @@ JM_BIN=/srun3/bin/jm /usr/local/sbin/jm-vs-pack-v1.4.3
 ```
 
 脚本默认读取最新 `.jmenc` 备份，使用独立端口和 `/dev/shm/jm-java-bench`，结束后清理全部隔离进程与临时数据。如需缩短验证，可设置 `JM_BENCH_ROUNDS=1`、`JM_BENCH_QUERIES=500`、`JM_BENCH_MIX_DURATION=10s`。
+
+脚本的 `JM_BENCH_SUITE=sql` 或默认 `all` 模式还会运行按 SQL 类型拆分的效率测试，结果见 [SQL 执行效率测试记录](sql-execution-performance-2026-12-27.md)。

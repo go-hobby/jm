@@ -1,0 +1,7 @@
+target,workload,round,statements,rows,workers,qps,rows_per_sec,p50_us,p95_us,p99_us,failures
+jm,select_like,1,2000,2000,4,8858.5,8858.5,431,618,826,0
+jm,select_like,2,2000,2000,4,9120.8,9120.8,419,611,809,0
+jm,select_like,3,2000,2000,4,9035.6,9035.6,416,633,791,0
+jm,select_like,1,4000,4000,16,13204.8,13204.8,1014,2286,3685,0
+jm,select_like,2,4000,4000,16,7404.1,7404.1,1494,5110,10440,0
+jm,select_like,3,4000,4000,16,8739.7,8739.7,1515,3836,5165,0

@@ -333,3 +333,15 @@
 - 升级前二进制 SHA-256 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`，完整回滚副本位于 `/srun3/backup/jm-deploy-v2.0.0-20261227-004704/jm`。
 - `srun-jm.service` 重启后为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行，错误、配置重载错误和审计丢弃计数均为 0。
 - 单机自动验收脚本在 2026-12-27 00:47:42 CST 返回 `pass=26 fail=0`，24 小时隔离任务保持 `active`。
+
+### SQL 类型执行效率测试
+
+- 新增 `test/sqlbench/main.go`，按 SQL 类型独立测试点查、密文等值查询、脱敏查询、计数查询、单条插入、10 行批量插入、更新、删除和事务回滚。
+- 每个工作负载独立准备样本、预热、计时和清理，校验影响行数、插入行数、解密结果、脱敏结果、删除结果和回滚恢复结果。
+- `deploy/bench/jm-vs-pack-v1.4.3.sh` 增加 `JM_BENCH_SUITE=sql` 和 `all` 模式，支持为 `jm` 与 Java 分别指定工作负载。
+- 4 并发下 `jm` 相对 Java 的 QPS 为 1.43x 至 2.68x，P99 降低 41.6% 至 84.7%。`select_eq` 为 8,869.9 QPS 对 3,312.9 QPS。
+- 16 并发下 QPS 为 Java 的 1.87x 至 2.64x，P99 降低 35.4% 至 74.9%。`select_eq` 为 21,346.3 QPS 对 8,097.1 QPS，`tx_rollback` 为 3,726.4 对 1,808.3 事务/秒。
+- 10 行批量插入按行数计算，4 并发 `jm` 为 47,231.8 行/秒，Java 为 33,065.2 行/秒。16 并发 `jm` 为 83,718.4 行/秒，Java 为 44,737.0 行/秒。
+- `jm` 加密 LIKE 在 4 并发达到 9,035.6 QPS、P99 809 µs。Java 包在当前共享表结构上无法完成 `phone LIKE` 和 `phone@@@ LIKE`，记录为兼容边界。
+- 新增 4 并发、16 并发和 LIKE 原始 CSV。完整结论见 [SQL 执行效率测试记录](sql-execution-performance-2026-12-27.md)。
+- `go test -race ./...`、`go vet ./...` 和 DataSafe 核心模块测试通过。

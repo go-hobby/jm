@@ -10,6 +10,7 @@ result_dir="${JM_BENCH_RESULT_DIR:-/var/lib/jm-java-bench}"
 jm_bin="${JM_BIN:-/srun3/bin/jm}"
 bench_bin="${JM_BENCH_BIN:-/usr/local/bin/jm-bench-linux-amd64}"
 soak_bin="${JM_SOAK_BENCH_BIN:-/usr/local/bin/jm-soak-bench-linux-amd64}"
+sql_bin="${JM_SQL_BENCH_BIN:-/usr/local/bin/jm-sqlbench-linux-amd64}"
 java_home="${JM_JAVA_HOME:-/tmp/jm-java-pack-v1.4.3/jdk-17.0.1}"
 java_proxy="${JM_JAVA_PROXY:-/tmp/jm-java-pack-v1.4.3/shardingsphere-proxy-bin}"
 mysql_port="${JM_BENCH_MYSQL_PORT:-3518}"
@@ -22,6 +23,14 @@ queries="${JM_BENCH_QUERIES:-15000}"
 rounds="${JM_BENCH_ROUNDS:-3}"
 mix_duration="${JM_BENCH_MIX_DURATION:-60s}"
 mix_workers="${JM_BENCH_MIX_WORKERS:-4}"
+suite="${JM_BENCH_SUITE:-all}"
+sql_workers="${JM_SQL_WORKERS:-4}"
+sql_operations="${JM_SQL_OPERATIONS:-2000}"
+sql_rounds="${JM_SQL_ROUNDS:-3}"
+sql_batch="${JM_SQL_BATCH:-10}"
+sql_warmup="${JM_SQL_WARMUP:-20}"
+sql_workloads="${JM_SQL_WORKLOADS:-select_pk,select_eq,select_mask,select_count,insert,insert_batch,update,delete,tx_rollback}"
+sql_java_workloads="${JM_SQL_JAVA_WORKLOADS-$sql_workloads}"
 
 mysql_pid=""
 go_pid=""
@@ -61,7 +70,12 @@ dump_logs() {
 trap cleanup EXIT TERM INT
 trap 'rc=$?; if (( rc != 0 )); then dump_logs; fi; exit $rc' ERR
 
-for path in "$jm_bin" "$bench_bin" "$soak_bin" "$java_home/bin/java" \
+case "$suite" in
+  proxy|sql|all) ;;
+  *) echo "invalid JM_BENCH_SUITE=$suite" >&2; exit 2 ;;
+esac
+
+for path in "$jm_bin" "$bench_bin" "$soak_bin" "$sql_bin" "$java_home/bin/java" \
   "$java_proxy/bin/start.sh" "$java_proxy/lib" "$java_proxy/ext-lib"; do
   test -e "$path"
 done
@@ -80,7 +94,8 @@ fi
 install -d -m 700 "$root" "$root/conf-go" "$root/conf-java" "$root/run"
 chmod 711 "$root"
 install -d -m 755 "$result_dir"
-rm -f "$result_dir/point.csv" "$result_dir/mixed.txt" "$result_dir/resources.log" "$result_dir/environment.txt"
+rm -f "$result_dir/point.csv" "$result_dir/mixed.csv" "$result_dir/mixed.txt" \
+  "$result_dir/sql.csv" "$result_dir/resources.log" "$result_dir/environment.txt"
 
 /srun3/bin/jm -mode backup-decrypt -input "$archive" -output - -backup-key-file /etc/jm/backup.key |
   zstd -dc | tar -xf - -C "$root"
@@ -196,12 +211,16 @@ rules:
         columns:
           phone:
             cipher: {name: phone_cipher, encryptorName: phone_aes}
+            likeQuery: {name: 'phone@@@', encryptorName: phone_like}
           note:
             cipher: {name: note, encryptorName: note_sm4}
     encryptors:
       phone_aes:
         type: AES_LIKE
         props: {aes-key-value: bench-key-only, digest-algorithm-name: SHA-1, key-id: 1}
+      phone_like:
+        type: AES.ENCRYPT.LIKE.FIXTURE
+        props: {aes-key-value: bench-key-only, digest-algorithm-name: SHA-1}
       note_sm4:
         type: SM4
         props: {sm4-key: '0123456789abcdef', sm4-iv: '0123456789abcdef', sm4-mode: CBC, sm4-padding: PKCS5Padding, key-id: 2}
@@ -296,6 +315,13 @@ timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/${java_port}"
   printf 'point_rounds=%s\n' "$rounds"
   printf 'mixed_duration=%s\n' "$mix_duration"
   printf 'mixed_workers=%s\n' "$mix_workers"
+  printf 'suite=%s\n' "$suite"
+  printf 'sql_workers=%s\n' "$sql_workers"
+  printf 'sql_operations=%s\n' "$sql_operations"
+  printf 'sql_rounds=%s\n' "$sql_rounds"
+  printf 'sql_batch=%s\n' "$sql_batch"
+  printf 'sql_workloads=%s\n' "$sql_workloads"
+  printf 'sql_java_workloads=%s\n' "$sql_java_workloads"
 } > "$result_dir/environment.txt"
 
 printf 'timestamp,go_rss_kb,java_rss_kb,go_cpu_ticks,java_cpu_ticks\n' > "$result_dir/resources.log"
@@ -311,40 +337,66 @@ printf 'timestamp,go_rss_kb,java_rss_kb,go_cpu_ticks,java_cpu_ticks\n' > "$resul
 ) >> "$result_dir/resources.log" &
 sampler_pid=$!
 
-printf 'target,clients,queries,qps,p50_us,p95_us,p99_us\n' > "$result_dir/point.csv"
-for round in $(seq 1 "$rounds"); do
-  printf 'round=%s\n' "$round" >> "$result_dir/point.csv"
-  "$bench_bin" \
-    -backend "127.0.0.1:${mysql_port}" \
-    -proxy "127.0.0.1:${go_port}" \
-    -java "127.0.0.1:${java_port}" \
-    -c "$concurrency" -n "$queries" \
-    -login "jmbench:${client_password}" \
-    -schema demo -column phone \
-    -backend-login "jm_bench_backend:${backend_password}" \
-    -backend-schema physical -backend-column phone_cipher |
-    tail -n +2 >> "$result_dir/point.csv"
-done
+if [[ "$suite" == "proxy" || "$suite" == "all" ]]; then
+  printf 'target,clients,queries,qps,p50_us,p95_us,p99_us\n' > "$result_dir/point.csv"
+  for round in $(seq 1 "$rounds"); do
+    printf 'round=%s\n' "$round" >> "$result_dir/point.csv"
+    "$bench_bin" \
+      -backend "127.0.0.1:${mysql_port}" \
+      -proxy "127.0.0.1:${go_port}" \
+      -java "127.0.0.1:${java_port}" \
+      -c "$concurrency" -n "$queries" \
+      -login "jmbench:${client_password}" \
+      -schema demo -column phone \
+      -backend-login "jm_bench_backend:${backend_password}" \
+      -backend-schema physical -backend-column phone_cipher |
+      tail -n +2 >> "$result_dir/point.csv"
+  done
 
-printf 'proxy,duration,workers,operations,failures,qps,p50_us,p95_us,p99_us\n' > "$result_dir/mixed.csv"
-for entry in "go:${go_port}" "java:${java_port}" "go:${go_port}" "java:${java_port}"; do
-  label="${entry%%:*}"
-  port="${entry##*:}"
-  output="$(
-    "$soak_bin" \
+  printf 'proxy,duration,workers,operations,failures,qps,p50_us,p95_us,p99_us\n' > "$result_dir/mixed.csv"
+  for entry in "go:${go_port}" "java:${java_port}" "go:${go_port}" "java:${java_port}"; do
+    label="${entry%%:*}"
+    port="${entry##*:}"
+    output="$(
+      "$soak_bin" \
+        -dsn "jmbench:${client_password}@tcp(127.0.0.1:${port})/demo?charset=utf8mb4&readTimeout=10s&writeTimeout=10s" \
+        -duration "$mix_duration" -workers "$mix_workers" -pause 0 -skip-metadata
+    )"
+    printf '%s\n' "$output" >> "$result_dir/mixed.txt"
+    duration="$(printf '%s\n' "$output" | sed -n 's/.*duration=\([^ ]*\).*/\1/p')"
+    operations="$(printf '%s\n' "$output" | sed -n 's/.*operations=\([0-9]*\).*/\1/p')"
+    failures="$(printf '%s\n' "$output" | sed -n 's/.*failures=\([0-9]*\).*/\1/p')"
+    qps="$(printf '%s\n' "$output" | sed -n 's/.*qps=\([0-9.]*\).*/\1/p')"
+    p50="$(printf '%s\n' "$output" | sed -n 's/.*p50_us=\([0-9]*\).*/\1/p')"
+    p95="$(printf '%s\n' "$output" | sed -n 's/.*p95_us=\([0-9]*\).*/\1/p')"
+    p99="$(printf '%s\n' "$output" | sed -n 's/.*p99_us=\([0-9]*\).*/\1/p')"
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+      "$label" "$duration" "$mix_workers" "$operations" "$failures" "$qps" "$p50" "$p95" "$p99" >> "$result_dir/mixed.csv"
+  done
+fi
+
+if [[ "$suite" == "sql" || "$suite" == "all" ]]; then
+  printf 'target,workload,round,statements,rows,workers,qps,rows_per_sec,p50_us,p95_us,p99_us,failures\n' > "$result_dir/sql.csv"
+  for entry in "jm:${go_port}" "java:${java_port}"; do
+    label="${entry%%:*}"
+    port="${entry##*:}"
+    workloads="$sql_workloads"
+    if [[ "$label" == "java" ]]; then
+      workloads="$sql_java_workloads"
+    fi
+    if [[ -z "$workloads" ]]; then
+      continue
+    fi
+    "$sql_bin" \
       -dsn "jmbench:${client_password}@tcp(127.0.0.1:${port})/demo?charset=utf8mb4&readTimeout=10s&writeTimeout=10s" \
-      -duration "$mix_duration" -workers "$mix_workers" -pause 0 -skip-metadata
-  )"
-  printf '%s\n' "$output" >> "$result_dir/mixed.txt"
-  duration="$(printf '%s\n' "$output" | sed -n 's/.*duration=\([^ ]*\).*/\1/p')"
-  operations="$(printf '%s\n' "$output" | sed -n 's/.*operations=\([0-9]*\).*/\1/p')"
-  failures="$(printf '%s\n' "$output" | sed -n 's/.*failures=\([0-9]*\).*/\1/p')"
-  qps="$(printf '%s\n' "$output" | sed -n 's/.*qps=\([0-9.]*\).*/\1/p')"
-  p50="$(printf '%s\n' "$output" | sed -n 's/.*p50_us=\([0-9]*\).*/\1/p')"
-  p95="$(printf '%s\n' "$output" | sed -n 's/.*p95_us=\([0-9]*\).*/\1/p')"
-  p99="$(printf '%s\n' "$output" | sed -n 's/.*p99_us=\([0-9]*\).*/\1/p')"
-  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
-    "$label" "$duration" "$mix_workers" "$operations" "$failures" "$qps" "$p50" "$p95" "$p99" >> "$result_dir/mixed.csv"
-done
+      -label "$label" \
+      -workers "$sql_workers" \
+      -operations "$sql_operations" \
+      -rounds "$sql_rounds" \
+      -batch "$sql_batch" \
+      -workloads "$workloads" \
+      -warmup "$sql_warmup" >> "$result_dir/sql.csv"
+  done
+fi
 
 printf 'phase=complete date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_dir/environment.txt"
