@@ -470,3 +470,12 @@
 - 备份目标机原规则后完成部署，`/api/v1/rules` 返回 14 条规则，活动告警为 0。
 - 重启 Prometheus 后 7 个抓取目标全部为 `up`，生产服务、监控组件和 24 小时稳定性任务均保持 `active`。
 - 详细记录见 [monitoring.md](monitoring.md)。
+
+### 生产敏感字段分类评估
+
+- 基于 `srun4k` 真实元数据完成 199 张表、2,120 个字段的分类评估，以及全部 5 条现有字段策略核对。
+- 识别出当前已有数据中的高优先级缺口：`users.cert_num` 40,140 条、`users.address` 15,000 条、`users_open_log.user_real_name` 60,156 条、`users_open_log.user_name` 和 `operate_ip` 各 63,806 条未配置保护。
+- 确认 `users.email` 当前只有查询脱敏，不提供存储加密；`iam_sessions` 会话和刷新令牌各 298 条，需核验存储形态并优先改为哈希或独立密钥保护。
+- 盘点 17 个姓名类字段、41 个联系方式字段、10 个证件字段、4 个个人地址字段和 34 个凭据/密钥/令牌/密保字段。
+- 给出三批治理顺序和明确不纳入字段加密的字段类型，未修改生产策略或迁移数据。
+- 详细记录见 [sensitive-field-classification-2026-12-27.md](sensitive-field-classification-2026-12-27.md)。

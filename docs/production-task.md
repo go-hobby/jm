@@ -152,7 +152,9 @@
 - [ ] 执行 24 小时混合读写与审计稳定性测试
 - [x] 模拟审计库完全不可用、加密补偿落盘、进程强杀和重启回放
 - [x] 真实文件系统写满演练（`ENOSPC` 自动化注入测试已通过）
-- [ ] 完成生产加密字段敏感分类评估
+- [x] 完成生产加密字段敏感分类评估
+
+分类评估结果见 [sensitive-field-classification-2026-12-27.md](sensitive-field-classification-2026-12-27.md)。评估覆盖 199 张表、2,120 个字段和全部 5 条现有策略，识别出证件号码、住址、邮箱存储、历史姓名与操作 IP、会话令牌等保护缺口。报告只给出分批治理建议，没有修改生产策略或迁移业务数据。
 
 长时测试进展：
 
@@ -195,7 +197,7 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`a846b8ea44322beecc55296dbc7f4a74d8ba8d2d4df09d7e3eefa976908df55d`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/`
+- 当前部署最终版本 SHA-256：`d96ed4f709b77902c88dad0e9cdc3221a4b9daebfb70853aa0b511c57350d259`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-brand-fix-20261227-031608/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
