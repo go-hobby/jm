@@ -19,6 +19,8 @@ const (
 	MaxProxyServerVersionLength       = 64
 	MaxProxyServerVersionSuffixLength = 128
 	DefaultProxyPort                  = 3307
+	DefaultDataSourceMaxPoolSize      = 64
+	MaxDataSourcePoolSize             = 4096
 
 	SQLAuditStorageMySQL      = "mysql"
 	SQLAuditStorageClickHouse = "clickhouse"
@@ -39,6 +41,7 @@ type CnfProxySettingModel struct {
 	ClickHouseDatabase       string `json:"clickhouse_database" gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
 	ClickHouseUsername       string `json:"clickhouse_username" gorm:"column:clickhouse_username;size:128;not null;default:''"`
 	ClickHousePassword       string `json:"-" gorm:"column:clickhouse_password;size:255;not null;default:''"`
+	DataSourceMaxPoolSize    int    `json:"datasource_max_pool_size" gorm:"column:datasource_max_pool_size;not null;default:64"`
 	CreatedAt                int64  `json:"created_at" gorm:"column:created_at;not null"`
 	UpdatedAt                int64  `json:"updated_at" gorm:"column:updated_at;not null"`
 }
@@ -51,13 +54,14 @@ func (*CnfProxySettingModel) TableName() string {
 // proxy consumes the listen port and version display fields.
 func DefaultProxySetting() CnfProxySettingModel {
 	return CnfProxySettingModel{
-		ID:                  1,
-		ProxyPort:           DefaultProxyPort,
-		SQLShow:             0,
-		SystemLogLevel:      ProxyLogLevelError,
-		CommandExecutorSize: 0,
-		SQLAuditStorage:     SQLAuditStorageMySQL,
-		ClickHouseDatabase:  DefaultClickHouseDatabase,
+		ID:                    1,
+		ProxyPort:             DefaultProxyPort,
+		SQLShow:               0,
+		SystemLogLevel:        ProxyLogLevelError,
+		CommandExecutorSize:   0,
+		SQLAuditStorage:       SQLAuditStorageMySQL,
+		ClickHouseDatabase:    DefaultClickHouseDatabase,
+		DataSourceMaxPoolSize: DefaultDataSourceMaxPoolSize,
 	}
 }
 
@@ -88,6 +92,7 @@ func LoadProxySetting() (CnfProxySettingModel, error) {
 	stored.ClickHouseURL = strings.TrimSpace(stored.ClickHouseURL)
 	stored.ClickHouseDatabase = NormalizeClickHouseDatabase(stored.ClickHouseDatabase)
 	stored.ClickHouseUsername = strings.TrimSpace(stored.ClickHouseUsername)
+	stored.DataSourceMaxPoolSize = NormalizeDataSourceMaxPoolSize(stored.DataSourceMaxPoolSize)
 	return stored, nil
 }
 
@@ -101,6 +106,7 @@ func SaveProxySetting(setting CnfProxySettingModel) error {
 	setting.ClickHouseURL = strings.TrimSpace(setting.ClickHouseURL)
 	setting.ClickHouseDatabase = NormalizeClickHouseDatabase(setting.ClickHouseDatabase)
 	setting.ClickHouseUsername = strings.TrimSpace(setting.ClickHouseUsername)
+	setting.DataSourceMaxPoolSize = NormalizeDataSourceMaxPoolSize(setting.DataSourceMaxPoolSize)
 	now := time.Now().Unix()
 	var stored CnfProxySettingModel
 	err := variable.GormDb.Where("id = ?", 1).First(&stored).Error
@@ -168,6 +174,13 @@ func NormalizeClickHouseDatabase(value string) string {
 	runes := []rune(value)
 	if len(runes) > 64 {
 		return string(runes[:64])
+	}
+	return value
+}
+
+func NormalizeDataSourceMaxPoolSize(value int) int {
+	if value < 1 || value > MaxDataSourcePoolSize {
+		return DefaultDataSourceMaxPoolSize
 	}
 	return value
 }

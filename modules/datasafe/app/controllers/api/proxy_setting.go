@@ -27,6 +27,7 @@ type proxySettingPayload struct {
 	ClickHouseUsername       string `json:"clickhouse_username"`
 	ClickHousePassword       string `json:"clickhouse_password,omitempty"`
 	ClickHousePasswordSet    bool   `json:"clickhouse_password_set"`
+	DataSourceMaxPoolSize    int    `json:"datasource_max_pool_size"`
 }
 
 func (*ProxySetting) Get(c *gin.Context) {
@@ -46,6 +47,10 @@ func (*ProxySetting) Save(c *gin.Context) {
 	}
 	if params.ProxyPort != 0 && (params.ProxyPort < 1 || params.ProxyPort > 65535) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "代理端口必须在 1 到 65535 之间", "")
+		return
+	}
+	if params.DataSourceMaxPoolSize != 0 && (params.DataSourceMaxPoolSize < 1 || params.DataSourceMaxPoolSize > model.MaxDataSourcePoolSize) {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, "数据源连接池大小必须在 1 到 4096 之间", "")
 		return
 	}
 	params.ProxyServerVersion = strings.TrimSpace(params.ProxyServerVersion)
@@ -75,6 +80,9 @@ func (*ProxySetting) Save(c *gin.Context) {
 	}
 	if params.ProxyPort != 0 {
 		setting.ProxyPort = params.ProxyPort
+	}
+	if params.DataSourceMaxPoolSize != 0 {
+		setting.DataSourceMaxPoolSize = params.DataSourceMaxPoolSize
 	}
 	setting.ProxyServerVersion = params.ProxyServerVersion
 	setting.ProxyServerVersionSuffix = params.ProxyServerVersionSuffix
@@ -138,6 +146,7 @@ func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayloa
 		ClickHouseDatabase:       setting.ClickHouseDatabase,
 		ClickHouseUsername:       setting.ClickHouseUsername,
 		ClickHousePasswordSet:    setting.ClickHousePassword != "",
+		DataSourceMaxPoolSize:    setting.DataSourceMaxPoolSize,
 	}
 }
 

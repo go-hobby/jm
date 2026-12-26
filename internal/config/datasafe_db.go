@@ -45,6 +45,7 @@ type dataSafeApp struct {
 type dataSafeSettings struct {
 	Port            int
 	Version, Suffix string
+	MaxPoolSize     int
 }
 type dataSafeRows struct {
 	Sources    []dataSafeSource
@@ -131,13 +132,13 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe applications: %w", err)
 	}
-	settingRows, err := db.QueryContext(ctx, "SELECT proxy_port,proxy_server_version,proxy_server_version_suffix FROM cnf_proxy_setting WHERE id=1")
+	settingRows, err := db.QueryContext(ctx, "SELECT proxy_port,proxy_server_version,proxy_server_version_suffix,datasource_max_pool_size FROM cnf_proxy_setting WHERE id=1")
 	if err != nil {
 		return result, fmt.Errorf("read DataSafe proxy settings: %w", err)
 	}
 	defer settingRows.Close()
 	if settingRows.Next() {
-		if err := settingRows.Scan(&result.Settings.Port, &result.Settings.Version, &result.Settings.Suffix); err != nil {
+		if err := settingRows.Scan(&result.Settings.Port, &result.Settings.Version, &result.Settings.Suffix, &result.Settings.MaxPoolSize); err != nil {
 			return result, err
 		}
 	}
@@ -155,6 +156,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	for _, algorithm := range input.Algorithms {
 		algorithms[algorithm.ID] = algorithm
 	}
+	poolSize := dataSourceMaxPoolSize(input.Settings.MaxPoolSize)
 	databases := make(map[string]*Database, len(input.Sources))
 	sourceNames := make(map[int64]string, len(input.Sources))
 	for _, source := range input.Sources {
@@ -171,7 +173,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			Source: Source{
 				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL),
 				Username: source.Username, Password: source.Password, Type: "mysql",
-				Max: dataSourceMaxPoolSize(), Timeout: 5000,
+				Max: poolSize, Timeout: 5000,
 				Address: fmt.Sprintf("%s:%d", source.IP, source.Port), Schema: source.DBName,
 				TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
 				TLSVersion: strings.TrimSpace(source.TLSVersion),
@@ -326,16 +328,18 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	return snapshot, nil
 }
 
-func dataSourceMaxPoolSize() int {
+func dataSourceMaxPoolSize(configured int) int {
 	raw := strings.TrimSpace(os.Getenv("JM_DATASOURCE_MAX_POOL_SIZE"))
-	if raw == "" {
-		return 64
+	if raw != "" {
+		size, err := strconv.Atoi(raw)
+		if err == nil && size >= 1 && size <= 4096 {
+			return size
+		}
 	}
-	size, err := strconv.Atoi(raw)
-	if err != nil || size < 1 || size > 4096 {
-		return 64
+	if configured >= 1 && configured <= 4096 {
+		return configured
 	}
-	return size
+	return 64
 }
 
 func addDataSafeEncryptor(target map[string]algorithm, source dataSafeAlgorithm) (string, error) {

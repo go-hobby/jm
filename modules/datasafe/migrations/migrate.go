@@ -197,6 +197,18 @@ var registeredMigrations = []migration{
 		description: "add permission for restarting the unified service process from runtime settings",
 		up:          seedServiceRestartPermission,
 	},
+	{
+		version:     "202612270021_add_datasource_pool_size_setting",
+		description: "add datasource backend connection pool size to runtime settings",
+		up: func(db *gorm.DB) error {
+			if err := addColumnIfMissing(db, &cnfProxySetting{}, "DataSourceMaxPoolSize"); err != nil {
+				return err
+			}
+			return db.Model(&cnfProxySetting{}).
+				Where("id = ? AND (datasource_max_pool_size IS NULL OR datasource_max_pool_size < 1 OR datasource_max_pool_size > 4096)", 1).
+				UpdateColumn("datasource_max_pool_size", 64).Error
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

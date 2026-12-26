@@ -178,6 +178,7 @@ type cnfProxySetting struct {
 	ClickHouseDatabase       string `gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
 	ClickHouseUsername       string `gorm:"column:clickhouse_username;size:128;not null;default:''"`
 	ClickHousePassword       string `gorm:"column:clickhouse_password;size:255;not null;default:''"`
+	DataSourceMaxPoolSize    int    `gorm:"column:datasource_max_pool_size;not null;default:64"`
 	CreatedUnix              int64  `gorm:"column:created_at;not null"`
 	UpdatedUnix              int64  `gorm:"column:updated_at;not null"`
 }

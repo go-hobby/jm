@@ -61,15 +61,18 @@ func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
 
 func TestDataSourceMaxPoolSize(t *testing.T) {
 	t.Setenv("JM_DATASOURCE_MAX_POOL_SIZE", "")
-	if got := dataSourceMaxPoolSize(); got != 64 {
+	if got := dataSourceMaxPoolSize(0); got != 64 {
 		t.Fatalf("default pool size = %d, want 64", got)
 	}
+	if got := dataSourceMaxPoolSize(96); got != 96 {
+		t.Fatalf("datasource configured pool size = %d, want 96", got)
+	}
 	t.Setenv("JM_DATASOURCE_MAX_POOL_SIZE", "128")
-	if got := dataSourceMaxPoolSize(); got != 128 {
+	if got := dataSourceMaxPoolSize(96); got != 128 {
 		t.Fatalf("configured pool size = %d, want 128", got)
 	}
 	t.Setenv("JM_DATASOURCE_MAX_POOL_SIZE", "invalid")
-	if got := dataSourceMaxPoolSize(); got != 64 {
-		t.Fatalf("invalid pool size fallback = %d, want 64", got)
+	if got := dataSourceMaxPoolSize(96); got != 96 {
+		t.Fatalf("invalid env pool size fallback = %d, want configured 96", got)
 	}
 }

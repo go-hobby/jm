@@ -54,13 +54,17 @@
 
 ## 后端连接池配置
 
-当前默认值仍为 64，与本次 64 并发测试一致。新增环境变量：
+页面“运行设置 → 后端连接池上限”可直接配置，默认 64，范围 1 至 4096，与本次 64 并发测试一致。
+
+对应配置项为 `cnf_proxy_setting.datasource_max_pool_size`，迁移版本 `202612270021_add_datasource_pool_size_setting`。修改后通过页面“重启服务进程”生效。
+
+环境变量 `JM_DATASOURCE_MAX_POOL_SIZE` 继续保留，用于隔离测试或兼容覆盖，优先级高于数据库页面配置：
 
 ```text
 JM_DATASOURCE_MAX_POOL_SIZE
 ```
 
-- 合法范围 1 至 4096，未配置或非法时回退 64。
+- 合法范围 1 至 4096，未配置或非法时使用页面值，页面值非法时回退 64。
 - 生产 MariaDB `max_connections=151`，若提高连接池，必须同步保证 MariaDB 连接上限留出控制面、审计和运维连接余量。
 - 代理服务 `LimitNOFILE=65536`，满足当前连接池和前端会话文件描述符需求。
 - 不建议让 8,000 个终端直接各自占用一条代理到 MariaDB 的独占长连接。应由业务应用连接池复用，再按应用池总量调整 `JM_DATASOURCE_MAX_POOL_SIZE`。

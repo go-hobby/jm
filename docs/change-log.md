@@ -552,7 +552,7 @@
 - Chrome 真实页面巡检中英文各 12 个主要页面，JavaScript 异常、网络失败和 HTTP 错误均为 0。补齐备份页“下次执行”动态翻译，英文页面无中文残留。
 - 页面功能覆盖安全总览、数据源、算法、策略、任务、备份、SQL 审计、运行设置、应用、用户、角色和授权管理。
 - 重写 2.0.0 安装包内容与 README，新增 `deploy/install-jm.sh`、`docs/INSTALL-AND-OPERATIONS.md`，包内包含当前二进制、systemd 单元、验收、MariaDB/ClickHouse 备份与异地拉取脚本。
-- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `247b3de83155f0559826724093df463ab22b7b432a20bbd2bb9b33175d3101e7`，二进制 SHA-256 `8136d5728a12675db71848c13cbf42a6c0e70b6c974cd26c795032172f6262f8`，与当前生产二进制一致。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `110dd35862976564e1368d093bf41b8ca562f84f57a51ca64516185c3e60b6cb`，二进制 SHA-256 `5fb75a3dc55963df940f1349ad9bff3f849a0c1b5443da7496b6d2b51ed94866`，与当前生产二进制一致。
 - 安装包及校验文件已复制到目标机 `/srun3/backup/`，`sha256sum -c` 与包内 `SHA256SUMS` 均通过，`install-jm.sh` 无重启安装演练成功。
 - 详细验证记录见 [verification-2026-12-27-current.md](verification-2026-12-27-current.md)。
 
@@ -564,3 +564,5 @@
 - 明确容量模型基于业务应用连接池复用，不等同于 8,000 条直接数据库长连接。
 - 新增 `JM_DATASOURCE_MAX_POOL_SIZE`，默认 64，可配置范围 1 至 4096；生产 MariaDB 当前 `max_connections=151`。
 - 详细记录见 [capacity-8000-online-2026-12-27.md](capacity-8000-online-2026-12-27.md)。
+- 后端连接池上限进一步接入页面运行设置，配置项 `datasource_max_pool_size`，迁移版本 `202612270021_add_datasource_pool_size_setting`，默认 64，范围 1 至 4096。
+- 运行设置页面新增中英文“后端连接池上限”，保存后通过“重启服务进程”生效；环境变量仅保留为兼容覆盖。
