@@ -116,8 +116,12 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 				return migrated, err
 			}
 			if options.DryRun || len(records) == 0 {
-				connection.Close()
 				continue
+			}
+			if err := ensureCiphertextCapacity(ctx, connection, db.Source.Schema, tableName, table, records); err != nil {
+				connection.Close()
+				backup.Close()
+				return migrated, err
 			}
 			beforeTable := migrated
 			reportProgress(options, "encrypting", migrated, beforeTable+len(records))
@@ -220,7 +224,6 @@ func (m *Migrator) Decrypt(ctx context.Context, options Options) (int, error) {
 				return decrypted, err
 			}
 			if options.DryRun || len(records) == 0 {
-				connection.Close()
 				continue
 			}
 			beforeTable := decrypted
@@ -257,6 +260,8 @@ func (m *Migrator) Verify(ctx context.Context, options Options) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	connections := map[string]*sql.DB{}
+	defer closeMigrationConnections(connections)
 	verified := 0
 	for _, record := range records {
 		if options.Database != "" && record.Database != options.Database || options.Table != "" && record.Table != options.Table {
@@ -266,21 +271,15 @@ func (m *Migrator) Verify(ctx context.Context, options Options) (int, error) {
 		if !ok {
 			return verified, fmt.Errorf("database %s missing from snapshot", record.Database)
 		}
-		dsn, err := dataSource(db.Source)
-		if err != nil {
-			return verified, err
-		}
-		connection, err := sql.Open("mysql", dsn)
+		connection, err := migrationConnection(connections, db.Name, db.Source)
 		if err != nil {
 			return verified, err
 		}
 		table := db.Tables[strings.ToLower(record.Table)]
 		if table == nil {
-			connection.Close()
 			return verified, fmt.Errorf("table %s missing from snapshot", record.Table)
 		}
 		values, err := selectCurrent(ctx, connection, db.Source.Schema, record.Table, table, record.Primary, sortedKeys(record.Original))
-		connection.Close()
 		if err != nil {
 			return verified, err
 		}
@@ -317,6 +316,8 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	connections := map[string]*sql.DB{}
+	defer closeMigrationConnections(connections)
 	restored := 0
 	for _, record := range records {
 		if options.Database != "" && record.Database != options.Database || options.Table != "" && record.Table != options.Table {
@@ -326,11 +327,7 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 		if !ok {
 			return restored, fmt.Errorf("database %s missing from snapshot", record.Database)
 		}
-		dsn, err := dataSource(db.Source)
-		if err != nil {
-			return restored, err
-		}
-		connection, err := sql.Open("mysql", dsn)
+		connection, err := migrationConnection(connections, db.Name, db.Source)
 		if err != nil {
 			return restored, err
 		}
@@ -343,7 +340,6 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 					currentExpected = record.Original[column]
 				}
 				if values[column] != currentExpected {
-					connection.Close()
 					return restored, fmt.Errorf("current ciphertext changed for %s.%s primary=%v column=%s; restore refused", record.Database, record.Table, record.Primary, column)
 				}
 			}
@@ -355,7 +351,6 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 			}
 			err = updateRow(ctx, connection, db.Source.Schema, record.Table, table, record.Primary, restoreValues)
 		}
-		connection.Close()
 		if err != nil {
 			return restored, err
 		}
@@ -396,7 +391,7 @@ func buildRecords(ctx context.Context, connection *sql.DB, db *config.Database, 
 		}
 		for offset, name := range columns {
 			value := values[len(table.Primary)+offset]
-			if !value.Valid {
+			if !value.Valid || value.String == "" {
 				continue
 			}
 			rule := table.Columns[strings.ToLower(name)]
@@ -478,6 +473,112 @@ func applyEncrypted(ctx context.Context, connection *sql.DB, schema, tableName s
 		}
 		return nil
 	})
+}
+
+// ensureCiphertextCapacity expands character columns before encrypted values
+// are written. Existing plaintext columns are often sized for the original
+// value and are too short for authenticated/base64 ciphertext.
+func ensureCiphertextCapacity(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
+	required := make(map[string]int)
+	for _, record := range records {
+		for column, cipher := range record.Cipher {
+			if len(cipher) > required[column] {
+				required[column] = len(cipher)
+			}
+		}
+	}
+	columns := make([]string, 0, len(required))
+	for column := range required {
+		columns = append(columns, column)
+	}
+	sort.Strings(columns)
+	for _, columnName := range columns {
+		rule := table.Columns[strings.ToLower(columnName)]
+		if rule == nil || rule.Codec == nil {
+			continue
+		}
+		physical := rule.Physical
+		if physical == "" {
+			physical = columnName
+		}
+		var info struct {
+			DataType      string
+			ColumnType    string
+			CharMaxLength sql.NullInt64
+			IsNullable    string
+			ColumnDefault sql.NullString
+			ColumnComment sql.NullString
+		}
+		err := connection.QueryRowContext(ctx, `SELECT DATA_TYPE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH,IS_NULLABLE,COLUMN_DEFAULT,COLUMN_COMMENT
+			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?`,
+			schema, tableName, physical,
+		).Scan(&info.DataType, &info.ColumnType, &info.CharMaxLength, &info.IsNullable, &info.ColumnDefault, &info.ColumnComment)
+		if err != nil {
+			return fmt.Errorf("read column capacity for %s.%s: %w", tableName, physical, err)
+		}
+		dataType := strings.ToLower(info.DataType)
+		needed := required[columnName]
+		targetType := ""
+		switch dataType {
+		case "varchar", "char":
+			if needed > 12000 {
+				return fmt.Errorf("ciphertext for %s.%s requires %d bytes, exceeds VARCHAR(12000)", tableName, physical, needed)
+			}
+			target := 4000
+			for target < needed {
+				target *= 2
+			}
+			if target > 12000 {
+				target = 12000
+			}
+			if info.CharMaxLength.Valid && info.CharMaxLength.Int64 >= int64(target) {
+				continue
+			}
+			targetType = fmt.Sprintf("VARCHAR(%d)", target)
+		case "tinytext":
+			if needed <= 255 {
+				continue
+			}
+			if needed <= 65535 {
+				targetType = "TEXT"
+			} else if needed <= 16777215 {
+				targetType = "MEDIUMTEXT"
+			} else {
+				return fmt.Errorf("ciphertext for %s.%s exceeds MEDIUMTEXT capacity", tableName, physical)
+			}
+		case "text":
+			if needed <= 65535 {
+				continue
+			}
+			targetType = "MEDIUMTEXT"
+		case "mediumtext", "longtext":
+			continue
+		default:
+			return fmt.Errorf("column %s.%s type %s cannot hold encrypted text", tableName, physical, info.ColumnType)
+		}
+		nullable := "NOT NULL"
+		if strings.EqualFold(info.IsNullable, "YES") {
+			nullable = "NULL"
+		}
+		defaultClause := ""
+		if info.ColumnDefault.Valid {
+			if strings.EqualFold(info.ColumnDefault.String, "NULL") {
+				defaultClause = " DEFAULT NULL"
+			} else {
+				defaultClause = " DEFAULT '" + strings.ReplaceAll(info.ColumnDefault.String, "'", "''") + "'"
+			}
+		}
+		commentClause := ""
+		if info.ColumnComment.Valid && info.ColumnComment.String != "" {
+			commentClause = " COMMENT '" + strings.ReplaceAll(info.ColumnComment.String, "'", "''") + "'"
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s %s%s%s",
+			qualified(schema, tableName), quoteIdentifier(physical), targetType, nullable, defaultClause, commentClause)
+		if _, err := connection.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("expand %s.%s to %s: %w", tableName, physical, targetType, err)
+		}
+	}
+	return nil
 }
 
 func applyPlain(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
@@ -619,6 +720,30 @@ func dataSource(source config.Source) (string, error) {
 		source.TLSVersion,
 	)
 	return dsgorm.EnsureMysqlTLS(dsn)
+}
+
+func migrationConnection(cache map[string]*sql.DB, databaseName string, source config.Source) (*sql.DB, error) {
+	if connection := cache[databaseName]; connection != nil {
+		return connection, nil
+	}
+	dsn, err := dataSource(source)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	connection.SetMaxOpenConns(1)
+	connection.SetMaxIdleConns(1)
+	cache[databaseName] = connection
+	return connection, nil
+}
+
+func closeMigrationConnections(cache map[string]*sql.DB) {
+	for _, connection := range cache {
+		_ = connection.Close()
+	}
 }
 
 func sortedEncryptedColumns(table *config.Table) []string {

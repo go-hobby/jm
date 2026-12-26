@@ -99,4 +99,5 @@
 
 - 工作区没有原始 `ProxyFunctionalRegression`、`SqlRuleMatrix`、`EncryptedSqlRules`、Yii2 与四个 PHP 项目源码，无法宣称原矩阵通过。
 - 不同密钥/算法加密列 JOIN、存储过程内部访问、服务端游标和多语句继续拒绝；同构加密列等值 JOIN 已实现。
-- 真实 `srun4k` 业务库未执行全量加密迁移，必须完成审批、完整备份、克隆验证和回滚值守后再切换。
+- 2026-12-26 已完成真实 `srun4k` 的物理备份、克隆迁移/校验/回滚、生产维护窗口迁移和逐条校验：`users.user_real_name` 与 `users.phone` 各 40,140 条非空记录均为密文，详见 `production-hardening.md`。
+- 主机级高可用仍需要第二台物理主机或独立故障域；当前目标环境只有一台主机。

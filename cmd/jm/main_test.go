@@ -34,6 +34,15 @@ func TestDataSafeReportEndpoint(t *testing.T) {
 	}
 }
 
+func TestDataSafeReportEndpointTLS(t *testing.T) {
+	if got := dataSafeReportEndpointTLS(":8089", true); got != "https://127.0.0.1:8089/admin/report" {
+		t.Fatalf("TLS report endpoint = %q", got)
+	}
+	if got := dataSafeReportEndpointTLS("[::]:18089", true); got != "https://127.0.0.1:18089/admin/report" {
+		t.Fatalf("TLS IPv6 wildcard report endpoint = %q", got)
+	}
+}
+
 func TestApplyDataSafeDSNWithCertificate(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

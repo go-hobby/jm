@@ -21,6 +21,7 @@ import (
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
+	"github.com/go-hobby/jm/internal/httpsecurity"
 	"github.com/go-hobby/jm/internal/migration"
 	mysqldriver "github.com/go-sql-driver/mysql"
 
@@ -40,6 +41,8 @@ type options struct {
 	listen         string
 	health         string
 	dataSafeListen string
+	dataSafeCert   string
+	dataSafeKey    string
 	drain          time.Duration
 	check          bool
 	cert           string
@@ -59,6 +62,8 @@ func main() {
 	flag.StringVar(&opts.listen, "listen", "127.0.0.1:3307", "MySQL proxy address")
 	flag.StringVar(&opts.health, "health", "127.0.0.1:9307", "proxy health and metrics address")
 	flag.StringVar(&opts.dataSafeListen, "datasafe-listen", envDefault("JM_DATASAFE_LISTEN", ":8089"), "DataSafe management address")
+	flag.StringVar(&opts.dataSafeCert, "datasafe-tls-cert", envDefault("JM_DATASAFE_TLS_CERT", ""), "DataSafe management TLS certificate chain")
+	flag.StringVar(&opts.dataSafeKey, "datasafe-tls-key", envDefault("JM_DATASAFE_TLS_KEY", ""), "DataSafe management TLS private key")
 	flag.DurationVar(&opts.drain, "drain", 30*time.Second, "connection drain timeout")
 	flag.BoolVar(&opts.check, "check", false, "validate configuration and exit")
 	flag.StringVar(&opts.cert, "tls-cert", "", "frontend TLS certificate chain")
@@ -120,12 +125,15 @@ func runUnified(opts options) error {
 			variable.ProxyPort = port
 		}
 	}
-	management := startDataSafe(opts.dataSafeListen)
+	management, err := startDataSafe(opts)
+	if err != nil {
+		return err
+	}
 	defer management.Close()
 	endpoint := strings.TrimSpace(os.Getenv("JM_AUDIT_URL"))
 	key := strings.TrimSpace(os.Getenv("JM_AUDIT_SIGN_KEY"))
 	if endpoint == "" {
-		endpoint = dataSafeReportEndpoint(opts.dataSafeListen)
+		endpoint = dataSafeReportEndpointTLS(opts.dataSafeListen, opts.dataSafeCert != "" && opts.dataSafeKey != "")
 		key = dsapi.ReportSignKey
 	}
 	if endpoint != "" {
@@ -162,25 +170,60 @@ func runUnified(opts options) error {
 		<-ctx.Done()
 		runner.Drain()
 	}()
-	log.Printf("DataSafe http://%s, MySQL %s, health %s", opts.dataSafeListen, ln.Addr(), healthListener.Addr())
+	managementScheme := "http"
+	if opts.dataSafeCert != "" && opts.dataSafeKey != "" {
+		managementScheme = "https"
+	}
+	log.Printf("DataSafe %s://%s, MySQL %s, health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
 	err = (mysql.Frontend{Runtime: runner, Drain: opts.drain, TLS: security}).Serve(ctx, ln)
 	stop()
 	<-pollDone
 	return err
 }
 
-func startDataSafe(address string) *http.Server {
+func startDataSafe(opts options) (*http.Server, error) {
 	router := route.InitApiRouterWithPrefix(jmassets.DataSafeSPA, "datasafe-spa")
+	allowed, err := httpsecurity.ParseAllowedSources(os.Getenv("JM_DATASAFE_ALLOWED_CIDRS"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid JM_DATASAFE_ALLOWED_CIDRS: %w", err)
+	}
+	var handler http.Handler = router
+	if len(allowed) != 0 {
+		handler = httpsecurity.RestrictSource(handler, allowed)
+	}
 	dsbackup.StartScheduler()
 	dsmodel.RecoverInterruptedTasks()
 	dscommon.StartLicenseOnlineValidation(dscommon.LicenseOnlineValidationInterval)
-	server := &http.Server{Addr: address, Handler: router, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("DataSafe management server: %v", err)
+	server := &http.Server{
+		Addr:              opts.dataSafeListen,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	tlsEnabled := opts.dataSafeCert != "" || opts.dataSafeKey != ""
+	if tlsEnabled && (opts.dataSafeCert == "" || opts.dataSafeKey == "") {
+		return nil, errors.New("both DataSafe TLS certificate and key are required")
+	}
+	if tlsEnabled {
+		pair, err := tls.LoadX509KeyPair(opts.dataSafeCert, opts.dataSafeKey)
+		if err != nil {
+			return nil, fmt.Errorf("load DataSafe TLS certificate: %w", err)
 		}
-	}()
-	return server
+		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+		go func() {
+			if err := server.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("DataSafe management TLS server: %v", err)
+			}
+		}()
+	} else {
+		go func() {
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("DataSafe management server: %v", err)
+			}
+		}()
+	}
+	return server, nil
 }
 
 func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
@@ -324,6 +367,10 @@ func hostname() string {
 }
 
 func dataSafeReportEndpoint(listen string) string {
+	return dataSafeReportEndpointTLS(listen, false)
+}
+
+func dataSafeReportEndpointTLS(listen string, secure bool) string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(listen))
 	if err != nil || port == "" {
 		return ""
@@ -331,5 +378,9 @@ func dataSafeReportEndpoint(listen string) string {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, port) + "/admin/report"
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
+	return scheme + "://" + net.JoinHostPort(host, port) + "/admin/report"
 }

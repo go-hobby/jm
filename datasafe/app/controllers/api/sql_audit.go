@@ -42,7 +42,10 @@ func (*SQLAudit) List(c *gin.Context) {
 			response.Fail(c, consts.ServerOccurredErrorCode, "读取事务批次失败："+err.Error(), "")
 			return
 		}
-		response.Success(c, consts.CurdStatusOkMsg, map[string]any{"list": rows, "count": len(rows), "transaction_id": transactionID})
+		response.Success(c, consts.CurdStatusOkMsg, map[string]any{
+			"list": rows, "count": len(rows), "transaction_id": transactionID,
+			"sql_content_encrypted": model.SQLAuditEncryptionEnabled(),
+		})
 		return
 	}
 	operation := strings.ToUpper(strings.TrimSpace(params.Operation))
@@ -64,5 +67,8 @@ func (*SQLAudit) List(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "读取 SQL 审计记录失败："+err.Error(), "")
 		return
 	}
-	response.Success(c, consts.CurdStatusOkMsg, map[string]any{"list": rows, "count": total})
+	response.Success(c, consts.CurdStatusOkMsg, map[string]any{
+		"list": rows, "count": total,
+		"sql_content_encrypted": model.SQLAuditEncryptionEnabled(),
+	})
 }

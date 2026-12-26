@@ -80,10 +80,14 @@ type databaseEnvelope struct {
 type DatabaseWriter struct {
 	db            *sql.DB
 	queue         chan databaseEnvelope
+	spoolQueue    chan databaseEnvelope
 	done          chan struct{}
+	spoolDone     chan struct{}
 	Dropped       atomic.Uint64
 	Spooled       atomic.Uint64
 	cipher        *valueCipher
+	encryptSQL    bool
+	backpressure  bool
 	spoolDir      string
 	retention     time.Duration
 	lastCleanup   time.Time
@@ -244,6 +248,11 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db.Close()
 		return nil, err
 	}
+	encryptSQL := sqlAuditEncryptionEnabled()
+	if encryptSQL && valueCrypt == nil {
+		db.Close()
+		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_SQL_ENCRYPTION=1")
+	}
 	spoolDir := strings.TrimSpace(os.Getenv("JM_AUDIT_SPOOL_DIR"))
 	if spoolDir == "" {
 		spoolDir = "/tmp/jm-audit-spool"
@@ -253,12 +262,90 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		return nil, fmt.Errorf("create audit spool: %w", err)
 	}
 	retention := auditRetentionFromEnv()
+	queuePolicy := strings.ToLower(strings.TrimSpace(os.Getenv("JM_AUDIT_QUEUE_POLICY")))
 	writer := &DatabaseWriter{
-		db: db, queue: make(chan databaseEnvelope, 4096), done: make(chan struct{}),
-		cipher: valueCrypt, spoolDir: spoolDir, retention: retention,
+		db: db, queue: make(chan databaseEnvelope, 4096),
+		spoolQueue: make(chan databaseEnvelope, 131072),
+		done:       make(chan struct{}), spoolDone: make(chan struct{}),
+		cipher: valueCrypt, encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
+		spoolDir: spoolDir, retention: retention,
+	}
+	if encryptSQL {
+		if err := writer.encryptExistingSQL(ctx); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("encrypt existing SQL audit records: %w", err)
+		}
 	}
 	go writer.run()
+	go writer.runSpool()
 	return writer, nil
+}
+
+func sqlAuditEncryptionEnabled() bool {
+	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("JM_AUDIT_SQL_ENCRYPTION")))
+	return err == nil && enabled
+}
+
+func (w *DatabaseWriter) encryptSQLText(value string) (string, error) {
+	if value == "" || strings.HasPrefix(value, "enc:v1:") || !w.encryptSQL {
+		return value, nil
+	}
+	return w.cipher.encrypt(value)
+}
+
+func (w *DatabaseWriter) encryptExistingSQL(ctx context.Context) error {
+	for {
+		rows, err := w.db.QueryContext(ctx, `SELECT id,original_sql,executed_sql
+			FROM jm_sql_audit
+			WHERE (original_sql <> '' AND original_sql NOT LIKE 'enc:v1:%')
+			   OR (executed_sql <> '' AND executed_sql NOT LIKE 'enc:v1:%')
+			ORDER BY id LIMIT 500`)
+		if err != nil {
+			return err
+		}
+		type pendingSQL struct {
+			id                 int64
+			original, executed string
+		}
+		pending := make([]pendingSQL, 0, 500)
+		for rows.Next() {
+			var item pendingSQL
+			if err := rows.Scan(&item.id, &item.original, &item.executed); err != nil {
+				rows.Close()
+				return err
+			}
+			pending = append(pending, item)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		tx, err := w.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, item := range pending {
+			original, err := w.encryptSQLText(item.original)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			executed, err := w.encryptSQLText(item.executed)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE jm_sql_audit SET original_sql=?, executed_sql=? WHERE id=?", original, executed, item.id); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
 }
 
 func auditRetentionFromEnv() time.Duration {
@@ -437,11 +524,7 @@ func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
 	select {
 	case w.queue <- databaseEnvelope{SQL: &record}:
 	default:
-		if err := w.writeSpool([]databaseEnvelope{{SQL: &record}}); err != nil {
-			w.Dropped.Add(1)
-		} else {
-			w.Spooled.Add(1)
-		}
+		w.enqueueSpool(databaseEnvelope{SQL: &record})
 	}
 }
 
@@ -455,11 +538,23 @@ func (w *DatabaseWriter) RecordEncryption(record EncryptionRecord) {
 	select {
 	case w.queue <- databaseEnvelope{Encryption: &record}:
 	default:
-		if err := w.writeSpool([]databaseEnvelope{{Encryption: &record}}); err != nil {
-			w.Dropped.Add(1)
-		} else {
-			w.Spooled.Add(1)
-		}
+		w.enqueueSpool(databaseEnvelope{Encryption: &record})
+	}
+}
+
+func (w *DatabaseWriter) enqueueSpool(envelope databaseEnvelope) {
+	if w.spoolQueue == nil {
+		w.Dropped.Add(1)
+		return
+	}
+	if w.backpressure {
+		w.spoolQueue <- envelope
+		return
+	}
+	select {
+	case w.spoolQueue <- envelope:
+	default:
+		w.Dropped.Add(1)
 	}
 }
 
@@ -468,8 +563,48 @@ func (w *DatabaseWriter) Close() {
 		return
 	}
 	close(w.queue)
+	if w.spoolQueue != nil {
+		close(w.spoolQueue)
+		<-w.spoolDone
+	}
 	<-w.done
 	w.db.Close()
+}
+
+// runSpool moves fallback persistence off the client response path. Records
+// are grouped into a single encrypted, fsynced spool file instead of doing
+// one synchronous fsync per query.
+func (w *DatabaseWriter) runSpool() {
+	defer close(w.spoolDone)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	pending := make([]databaseEnvelope, 0, 5000)
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		if err := w.writeSpool(pending); err != nil {
+			w.Dropped.Add(uint64(len(pending)))
+		} else {
+			w.Spooled.Add(uint64(len(pending)))
+		}
+		pending = pending[:0]
+	}
+	for {
+		select {
+		case envelope, ok := <-w.spoolQueue:
+			if !ok {
+				flush()
+				return
+			}
+			pending = append(pending, envelope)
+			if len(pending) >= cap(pending) {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		}
+	}
 }
 
 func (w *DatabaseWriter) run() {
@@ -520,10 +655,31 @@ func (w *DatabaseWriter) run() {
 					encryptionRecords = append(encryptionRecords, *envelope.Encryption)
 				}
 			}
-			if len(sqlRecords) != 0 && w.insertSQL(sqlRecords) != nil {
+			replayed := true
+			for start := 0; start < len(sqlRecords); start += 100 {
+				end := start + 100
+				if end > len(sqlRecords) {
+					end = len(sqlRecords)
+				}
+				if w.insertSQL(sqlRecords[start:end]) != nil {
+					replayed = false
+					break
+				}
+			}
+			if !replayed {
 				continue
 			}
-			if len(encryptionRecords) != 0 && w.insertEncryption(encryptionRecords) != nil {
+			for start := 0; start < len(encryptionRecords); start += 100 {
+				end := start + 100
+				if end > len(encryptionRecords) {
+					end = len(encryptionRecords)
+				}
+				if w.insertEncryption(encryptionRecords[start:end]) != nil {
+					replayed = false
+					break
+				}
+			}
+			if !replayed {
 				continue
 			}
 			_ = os.Remove(path)
@@ -648,10 +804,18 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 			query.WriteByte(',')
 		}
 		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+		originalSQL, err := w.encryptSQLText(truncateSQL(record.OriginalSQL))
+		if err != nil {
+			return err
+		}
+		executedSQL, err := w.encryptSQLText(truncateSQL(record.ExecutedSQL))
+		if err != nil {
+			return err
+		}
 		args = append(args, record.Timestamp, record.Username, record.ClientIP,
 			truncateText(record.TransactionID, 64), record.TransactionSeq, record.DatabaseName,
 			record.Command, truncateText(record.Operation, 16), record.Technical,
-			truncateSQL(record.OriginalSQL), truncateSQL(record.ExecutedSQL),
+			originalSQL, executedSQL,
 			record.Success, truncateText(record.ErrorMessage, 512), record.DurationMicros,
 			record.AffectedRows, record.ResultRows, record.ProcessPID,
 			truncateText(record.ProcessName, 128), truncateText(record.ProcessExe, 512),

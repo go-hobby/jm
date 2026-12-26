@@ -64,6 +64,15 @@ DataSafe 左侧“SQL执行记录”页面直接展示同一张表，支持：
 
 `executed_sql` 可能包含加密后的值、普通字段明文或业务数据。应限制审计表访问权限，并根据合规要求设置保留期限。
 
+生产加固模式可设置：
+
+```sh
+JM_AUDIT_ENCRYPTION_KEY=<32 字节 hex 或 base64>
+JM_AUDIT_SQL_ENCRYPTION=1
+```
+
+启用后，`original_sql` 和 `executed_sql` 以 `enc:v1:` AES-GCM 密文保存，启动时自动加密历史存量。管理 API 在通过认证和权限检查后解密返回，数据库侧不再执行 SQL 子串搜索；页面仍可按用户、IP、进程、事务批次、数据库和操作类型检索。目标机 `192.168.0.34` 已启用该模式，94,551 条存量记录没有明文 SQL 残留。
+
 ## 字段加密审计与恢复
 
 `jm_encrypt_audit` 记录写入时生成的明文/密文对：

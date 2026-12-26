@@ -1,6 +1,10 @@
 package audit
 
 import (
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +23,109 @@ func TestAuditRetentionConfiguration(t *testing.T) {
 			t.Setenv("JM_AUDIT_RETENTION_DAYS", test.value)
 			if got := auditRetentionFromEnv(); got != test.want {
 				t.Fatalf("retention for %q = %s, want %s", test.value, got, test.want)
+			}
+		})
+	}
+}
+
+func TestAuditFallbackSpoolingDoesNotBlockRecordCallers(t *testing.T) {
+	directory := t.TempDir()
+	writer := &DatabaseWriter{
+		queue:      make(chan databaseEnvelope, 1),
+		spoolQueue: make(chan databaseEnvelope, 256),
+		spoolDir:   directory,
+		spoolDone:  make(chan struct{}),
+	}
+	writer.queue <- databaseEnvelope{} // force the database queue full
+	go writer.runSpool()
+	started := time.Now()
+	for index := 0; index < 20; index++ {
+		writer.RecordSQL(SQLRecord{OriginalSQL: "SELECT 1", ExecutedSQL: "SELECT 1"})
+		writer.RecordEncryption(EncryptionRecord{TableName: "users", PrimaryKey: `["1"]`})
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("fallback queue blocked callers for %s", elapsed)
+	}
+	close(writer.spoolQueue)
+	select {
+	case <-writer.spoolDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("spool worker did not flush")
+	}
+	paths, err := filepath.Glob(filepath.Join(directory, "*.spool"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("spool files = %v, err=%v", paths, err)
+	}
+	envelopes, err := writer.readSpool(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(envelopes) != 40 || writer.Spooled.Load() != 40 || writer.Dropped.Load() != 0 {
+		t.Fatalf("spooled=%d dropped=%d envelopes=%d", writer.Spooled.Load(), writer.Dropped.Load(), len(envelopes))
+	}
+	_ = os.Remove(paths[0])
+}
+
+func TestAuditBackpressureBlocksBeforeDropping(t *testing.T) {
+	writer := &DatabaseWriter{
+		queue:        make(chan databaseEnvelope, 1),
+		spoolQueue:   make(chan databaseEnvelope, 1),
+		backpressure: true,
+	}
+	writer.queue <- databaseEnvelope{}
+	writer.RecordSQL(SQLRecord{OriginalSQL: "SELECT 1"}) // fills the spool queue
+	returned := make(chan struct{})
+	go func() {
+		writer.RecordSQL(SQLRecord{OriginalSQL: "SELECT 2"})
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("record call returned while both bounded queues were full")
+	case <-time.After(30 * time.Millisecond):
+	}
+	<-writer.spoolQueue
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("backpressured caller did not resume after queue space became available")
+	}
+	if writer.Dropped.Load() != 0 {
+		t.Fatalf("backpressure dropped %d records", writer.Dropped.Load())
+	}
+}
+
+func TestEncryptSQLAuditText(t *testing.T) {
+	key := "0123456789abcdef0123456789abcdef"
+	cipher, err := newValueCipher(hex.EncodeToString([]byte(key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := DatabaseWriter{cipher: cipher, encryptSQL: true}
+	plain := "UPDATE users SET email='private@example.com' WHERE id=7"
+	encrypted, err := writer.encryptSQLText(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(encrypted, "enc:v1:") || strings.Contains(encrypted, "private@example.com") {
+		t.Fatalf("SQL text was not encrypted: %q", encrypted)
+	}
+	decrypted, err := DecryptAuditValue(hex.EncodeToString([]byte(key)), encrypted)
+	if err != nil || decrypted != plain {
+		t.Fatalf("round trip = %q, %v", decrypted, err)
+	}
+	again, err := writer.encryptSQLText(encrypted)
+	if err != nil || again != encrypted {
+		t.Fatalf("already encrypted value was changed: %q, %v", again, err)
+	}
+}
+
+func TestSQLAuditEncryptionConfiguration(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "0": false, "true": true, "1": true, "invalid": false} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("JM_AUDIT_SQL_ENCRYPTION", value)
+			if got := sqlAuditEncryptionEnabled(); got != want {
+				t.Fatalf("enabled for %q = %v, want %v", value, got, want)
 			}
 		})
 	}

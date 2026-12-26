@@ -388,6 +388,7 @@ func (r *Runtime) HTTP() http.Handler {
 		}
 		if r.DBAudit != nil {
 			fmt.Fprintf(w, "jm_database_audit_dropped_total %d\n", r.DBAudit.Dropped.Load())
+			fmt.Fprintf(w, "jm_database_audit_spooled_total %d\n", r.DBAudit.Spooled.Load())
 		}
 		fmt.Fprintf(w, "# TYPE jm_query_seconds histogram\njm_query_seconds_sum %g\n", float64(r.totalNanos.Load())/1e9)
 		for i, b := range limits {

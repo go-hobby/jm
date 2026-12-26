@@ -59,8 +59,13 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	}
 	if search != "" {
 		pattern := "%" + search + "%"
-		query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR original_sql LIKE ? OR executed_sql LIKE ?)",
-			pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		if SQLAuditEncryptionEnabled() {
+			query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR operation LIKE ?)",
+				pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		} else {
+			query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR original_sql LIKE ? OR executed_sql LIKE ?)",
+				pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		}
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -68,6 +73,9 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	}
 	rows := make([]SQLAuditRecord, 0)
 	if err := query.Order("id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := decryptSQLAuditRows(rows); err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil
@@ -85,5 +93,8 @@ func (SQLAuditRecord) ListTransaction(transactionID string, limit int) ([]SQLAud
 		Order("transaction_seq ASC, id ASC").
 		Limit(limit).
 		Scan(&rows).Error
+	if err == nil {
+		err = decryptSQLAuditRows(rows)
+	}
 	return rows, err
 }

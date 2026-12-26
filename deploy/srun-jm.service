@@ -1,0 +1,17 @@
+[Unit]
+Description=jm unified DataSafe and MySQL encryption proxy
+After=network-online.target srun-mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srun3
+EnvironmentFile=/etc/jm/jm.env
+ExecStart=/srun3/bin/jm -listen 0.0.0.0:3307 -health 127.0.0.1:9307 -datasafe-listen 0.0.0.0:8089 -drain 30s
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+TimeoutStopSec=90s
+
+[Install]
+WantedBy=multi-user.target

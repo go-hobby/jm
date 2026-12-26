@@ -25,11 +25,15 @@ func TestMigrateVerifyRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("DROP TABLE IF EXISTS jm_migration_people"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("CREATE TABLE jm_migration_people(id BIGINT PRIMARY KEY, phone VARCHAR(4000), note TEXT)"); err != nil {
-		t.Fatal(err)
+	for _, statement := range []string{
+		"DROP TABLE IF EXISTS jm_migration_people",
+		"DROP TABLE IF EXISTS jm_empty_table",
+		"CREATE TABLE jm_empty_table(id BIGINT PRIMARY KEY, secret VARCHAR(16))",
+		"CREATE TABLE jm_migration_people(id BIGINT PRIMARY KEY, phone VARCHAR(12), note VARCHAR(8))",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := db.Exec("INSERT INTO jm_migration_people VALUES(1,'13800138000','张三'),(2,'13800138000','李四')"); err != nil {
 		t.Fatal(err)
@@ -42,6 +46,12 @@ func TestMigrateVerifyRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	emptyNote := &config.Table{
+		Columns:  map[string]*config.Column{"note": {Name: "note", Physical: "secret", Codec: note}},
+		Physical: map[string]*config.Column{},
+		Primary:  []string{"id"},
+	}
+	emptyNote.Physical["note"] = emptyNote.Columns["note"]
 	table := &config.Table{
 		Columns: map[string]*config.Column{
 			"phone": {Name: "phone", Physical: "phone", Codec: phone, Like: true},
@@ -60,7 +70,10 @@ func TestMigrateVerifyRestore(t *testing.T) {
 					Username: "jm", Password: "jm_demo", Type: "mysql",
 					Address: backend, Schema: "physical",
 				},
-				Tables: map[string]*config.Table{"jm_migration_people": table},
+				Tables: map[string]*config.Table{
+					"jm_empty_table":      emptyNote,
+					"jm_migration_people": table,
+				},
 			},
 		},
 	}
@@ -70,6 +83,15 @@ func TestMigrateVerifyRestore(t *testing.T) {
 	migrated, err := runner.Migrate(context.Background(), options)
 	if err != nil || migrated != 2 {
 		t.Fatalf("migrate=%d err=%v", migrated, err)
+	}
+	for _, column := range []string{"phone", "note"} {
+		var columnType string
+		if err := db.QueryRow("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='physical' AND TABLE_NAME='jm_migration_people' AND COLUMN_NAME=?", column).Scan(&columnType); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ToLower(columnType) != "varchar(4000)" {
+			t.Fatalf("%s column type = %s, want varchar(4000)", column, columnType)
+		}
 	}
 	info, err := os.Stat(backup)
 	if err != nil || info.Mode().Perm() != 0o600 {

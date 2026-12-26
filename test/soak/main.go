@@ -21,7 +21,7 @@ func main() {
 	dsn := flag.String("dsn", "", "proxy DSN, for example demo:demo_local_only@tcp(127.0.0.1:13307)/demo")
 	duration := flag.Duration("duration", 20*time.Second, "test duration")
 	workers := flag.Int("workers", 16, "concurrent workers")
-	ddl := flag.Bool("ddl", true, "run encrypted-table add/drop column cycles")
+	ddl := flag.Bool("ddl", false, "run maintenance-window encrypted-table add/drop column cycles")
 	flag.Parse()
 	if *dsn == "" || *workers < 1 || *duration < time.Second {
 		flag.Usage()
@@ -40,6 +40,8 @@ func main() {
 		panic(err)
 	}
 	var operations, failures atomic.Uint64
+	var ddlPause atomic.Bool
+	var active atomic.Int64
 	var latenciesMu sync.Mutex
 	var latencies []time.Duration
 	var workerGroup sync.WaitGroup
@@ -48,14 +50,14 @@ func main() {
 		workerGroup.Add(1)
 		go func(id int) {
 			defer workerGroup.Done()
-			runWorker(ctx, db, id, &operations, &failures, &latenciesMu, &latencies)
+			runWorker(ctx, db, id, &operations, &failures, &latenciesMu, &latencies, &ddlPause, &active)
 		}(worker)
 	}
 	if *ddl {
 		workerGroup.Add(1)
 		go func() {
 			defer workerGroup.Done()
-			runDDL(ctx, db, &failures)
+			runDDL(ctx, db, &failures, &ddlPause, &active)
 		}()
 	}
 	workerGroup.Wait()
@@ -80,7 +82,7 @@ func main() {
 	}
 }
 
-func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration) {
+func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration, ddlPause *atomic.Bool, active *atomic.Int64) {
 	id := 900000 + worker
 	phone := fmt.Sprintf("199%08d", worker)
 	statement, err := db.PrepareContext(ctx, "SELECT phone,note FROM jm_people WHERE id=?")
@@ -89,7 +91,10 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures
 		return
 	}
 	defer statement.Close()
-	_, _ = db.ExecContext(context.Background(), "DELETE FROM jm_people WHERE id=?", id)
+	if _, err := db.ExecContext(context.Background(), "DELETE FROM jm_people WHERE id=?", id); err != nil {
+		failures.Add(1)
+		return
+	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO jm_people(id,phone,note,email) VALUES(?,?,?,?)", id, phone, "混合负载", "soak@test"); err != nil {
 		failures.Add(1)
 		return
@@ -97,6 +102,15 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures
 	defer db.Exec("DELETE FROM jm_people WHERE id=?", id)
 	iteration := 0
 	for ctx.Err() == nil {
+		if ddlPause.Load() {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		active.Add(1)
+		if ddlPause.Load() {
+			active.Add(-1)
+			continue
+		}
 		start := time.Now()
 		var err error
 		switch iteration % 5 {
@@ -144,12 +158,24 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures
 			*latencies = append(*latencies, time.Since(start))
 			mu.Unlock()
 		}
+		active.Add(-1)
 		iteration++
 	}
 }
 
-func runDDL(ctx context.Context, db *sql.DB, failures *atomic.Uint64) {
+func runDDL(ctx context.Context, db *sql.DB, failures *atomic.Uint64, ddlPause *atomic.Bool, active *atomic.Int64) {
 	for ctx.Err() == nil {
+		// Production DDL needs a brief exclusive metadata lock. Stop starting
+		// new work, wait for every in-flight operation and transaction to drain,
+		// run ADD/DROP, then resume.
+		ddlPause.Store(true)
+		for active.Load() != 0 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		if ctx.Err() != nil {
+			ddlPause.Store(false)
+			return
+		}
 		if _, err := db.ExecContext(ctx, "ALTER TABLE jm_people ADD COLUMN soak_tmp INT"); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 			if ctx.Err() == nil {
 				failures.Add(1)
@@ -157,15 +183,17 @@ func runDDL(ctx context.Context, db *sql.DB, failures *atomic.Uint64) {
 		}
 		select {
 		case <-ctx.Done():
+			ddlPause.Store(false)
 			_, _ = db.Exec("ALTER TABLE jm_people DROP COLUMN soak_tmp")
 			return
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(100 * time.Millisecond):
 		}
 		if _, err := db.ExecContext(ctx, "ALTER TABLE jm_people DROP COLUMN soak_tmp"); err != nil && !strings.Contains(strings.ToLower(err.Error()), "check that column") {
 			if ctx.Err() == nil {
 				failures.Add(1)
 			}
 		}
+		ddlPause.Store(false)
 		select {
 		case <-ctx.Done():
 			return

@@ -6,7 +6,7 @@
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。
 - 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制。
-- 当前版本 SHA-256：`4928c043f5e81cb36e1c62bb18241bac2e376205153c0d67d858b77dff78d2ee`，新增 SQL 执行动作、应用 IP 白名单/黑名单、调用进程识别、事务批次、技术审计记录默认折叠和操作类型筛选。
+- 当前版本 SHA-256：`d5e8d1f2fa68b7234353703a88f727c0c34f58f73289ac8dee2859da23e757d9`，新增生产 TLS/来源限制、SQL 审计内容加密、迁移列扩容修复、校验连接复用、异步批量审计补偿和背压保护。
 - systemd 服务：`srun-jm.service`，已设为开机启动。
 - 监听：MySQL 代理 `0.0.0.0:3307`，DataSafe `0.0.0.0:8089`，健康与指标 `127.0.0.1:9307`。
 - 原 DataSafe 配置库：`127.0.0.1:3506/ss_config`，由 `/srun3/etc/srun4k-encryption/encrypt.conf` 读取，文件权限 `0600`，不生成 YAML 运行配置。
@@ -39,6 +39,8 @@
 - 事务批次按 `transaction_id` 和 `transaction_seq` 关联；`jm_sql_audit.technical` 已回填历史记录并建立 `(technical, created_at)` 索引。页面默认只展示实际业务 SQL，完整事务控制与 `STMT_PREPARE` 仍可通过开关查看。
 - `(transaction_id, transaction_seq)` 复合索引已建立，事务批次按顺序查询不再扫描整张审计表。目标机最坏路径 `/proc` 文件描述符扫描基准约为 `45.7–46.6 ms/op`，只发生在新 TCP 连接接入时；连接池内后续 SQL 不重复识别进程。
 - `jm_sql_audit.operation` 已回填历史 SQL 并建立 `(operation, created_at)` 索引。页面操作类型筛选已验证：新增 `714` 条、修改 `99` 条、删除 `19` 条、查询 `29945` 条、结构变更 `139` 条、控制 `2105` 条，筛选结果均只包含对应业务操作；非法筛选值返回参数错误。
+- 生产安全加固与 `srun4k` 全量加密迁移过程见 [production-hardening.md](production-hardening.md)。
+- 长时负载、审计补偿和 DDL 锁结论见 [soak-2026-12-26.md](soak-2026-12-26.md)。
 - 升级后 `srun-jm.service`、`srun3d.service` 为 `active`，`/readyz=ready`，业务 Docker 服务均为 `healthy`，`jm_audit_dropped_total=0`、`jm_database_audit_dropped_total=0`、`jm_reload_errors_total=0`。
 
 ## 本次部署修复

@@ -1,0 +1,17 @@
+[Unit]
+Description=MariaDB for srun4k and jm audit databases
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mysql
+Group=mysql
+ExecStart=/srun3/mysql/bin/mariadbd --defaults-file=/srun3/mysql/etc/my.cnf --basedir=/srun3/mysql --datadir=/srun3/mysql/var --plugin-dir=/srun3/mysql/lib/plugin --port=3506 --bind-address=0.0.0.0 --socket=/srun3/mysql/run/mysqld.sock --pid-file=/srun3/mysql/var/localhost.localdomain.pid --log-error=/srun3/mysql/var/localhost.localdomain.err
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+TimeoutStopSec=90s
+
+[Install]
+WantedBy=multi-user.target
