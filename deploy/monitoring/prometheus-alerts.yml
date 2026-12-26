@@ -81,13 +81,22 @@ groups:
           description: "Audit spooling, backups and database writes may fail."
 
       - alert: JmCertificateExpiring
-        expr: (x509_cert_not_after - time()) < 30 * 86400
+        expr: (min by (job, instance) (probe_ssl_earliest_cert_expiry{job="datasafe-https"}) - time()) < 30 * 86400
         for: 1h
         labels:
           severity: warning
         annotations:
           summary: "TLS certificate expires within 30 days"
           description: "Renew the DataSafe, proxy or MariaDB TLS certificate."
+
+      - alert: JmExporterTargetDown
+        expr: up{job=~"jm|jm-readyz|mariadb|redis|node|datasafe-https"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A jm monitoring target is unavailable"
+          description: "Target {{ $labels.instance }} for job {{ $labels.job }} has been unavailable for more than two minutes."
 
       - alert: JmBackupFailed
         expr: jm_backup_last_success_timestamp_seconds < time() - 26 * 3600

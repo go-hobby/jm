@@ -1,0 +1,20 @@
+[Unit]
+Description=Prometheus exporter for jm Redis 16382
+After=network-online.target srun-redis-16382.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prometheus
+Group=prometheus
+EnvironmentFile=/etc/jm/redis-exporter.env
+ExecStart=/usr/local/sbin/redis_exporter --web.listen-address=127.0.0.1:9121 --redis.addr=redis://127.0.0.1:16382
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

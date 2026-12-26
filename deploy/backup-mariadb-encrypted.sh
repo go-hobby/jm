@@ -8,6 +8,7 @@ backup_user="${JM_BACKUP_DB_USER:-jm_backup}"
 backup_password_file="${JM_BACKUP_DB_PASSWORD_FILE:-/etc/jm/db-accounts/jm_backup.password}"
 backup_root="${JM_BACKUP_ROOT:-/srun3/backup/mariadb-encrypted}"
 backup_reader_group="${JM_BACKUP_READER_GROUP:-jmbackup}"
+backup_textfile_dir="${JM_BACKUP_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}"
 retention_days="${JM_BACKUP_RETENTION_DAYS:-7}"
 marker="$backup_root/.running"
 success_marker="$backup_root/.last-success"
@@ -89,4 +90,11 @@ find "$backup_root" -maxdepth 1 -type f \
   \( -name 'mariadb-*.tar.zst.jmenc' -o -name 'mariadb-*.tar.zst.jmenc.sha256' \
      -o -name 'mariadb-*.tar.zst.enc' -o -name 'mariadb-*.tar.zst.enc.sha256' \) \
   -mtime "+$((retention_days - 1))" -delete
-date +%s > "$success_marker"
+success_epoch="$(date +%s)"
+printf '%s\n' "$success_epoch" > "$success_marker"
+if [[ -d "$backup_textfile_dir" ]]; then
+  metric_tmp="$(mktemp "$backup_textfile_dir/.jm-backup-metric.XXXXXX")"
+  printf 'jm_backup_last_success_timestamp_seconds %s\n' "$success_epoch" > "$metric_tmp"
+  chmod 644 "$metric_tmp"
+  mv -- "$metric_tmp" "$backup_textfile_dir/jm_backup.prom"
+fi

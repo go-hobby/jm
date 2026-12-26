@@ -47,9 +47,11 @@ credential() {
 control_password="$(credential jm_control)"
 backup_password="$(credential jm_backup)"
 audit_password="$(credential jm_audit)"
+monitor_password="$(credential jm_monitor)"
 printf '%s\n' "$control_password" > "$credential_dir/jm_control.password"
 printf '%s\n' "$backup_password" > "$credential_dir/jm_backup.password"
 printf '%s\n' "$audit_password" > "$credential_dir/jm_audit.password"
+printf '%s\n' "$monitor_password" > "$credential_dir/jm_monitor.password"
 chmod 600 "$credential_dir"/*.password
 
 sql="$(cat <<SQL
@@ -63,6 +65,10 @@ CREATE USER IF NOT EXISTS 'jm_audit'@'%' IDENTIFIED BY '${audit_password}' REQUI
 ALTER USER 'jm_audit'@'%' IDENTIFIED BY '${audit_password}' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${control_database}\`.\`jm_sql_audit\` TO 'jm_audit'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${control_database}\`.\`jm_encrypt_audit\` TO 'jm_audit'@'%';
+CREATE USER IF NOT EXISTS 'jm_monitor'@'%' IDENTIFIED BY '${monitor_password}' REQUIRE SSL;
+ALTER USER 'jm_monitor'@'%' IDENTIFIED BY '${monitor_password}' REQUIRE SSL;
+GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'jm_monitor'@'%';
+GRANT SELECT ON \`performance_schema\`.* TO 'jm_monitor'@'%';
 SQL
 )"
 if [[ -n "$admin_socket" ]]; then

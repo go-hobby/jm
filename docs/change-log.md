@@ -180,3 +180,19 @@
 - 运行时仍由 `cmd/jm` 唯一入口同时启动代理和 DataSafe，没有增加第二个部署进程。
 - 根模块和 DataSafe 模块测试全部通过，Linux 构建 SHA-256 为 `3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`。
 - 已部署到目标机，回滚目录为 `/srun3/backup/jm-deploy-datasafe-module-20261226-234418/`。HTTPS 首页返回 200 且加载到嵌入 HTML，TLS 代理查询返回 43,790 个用户，MariaDB、Redis 16382、`jm` 和 `srun3d` 均为 active。
+
+### 监控与真实告警闭环
+
+- 通过目标机 EPOL 安装 Prometheus 2.53.3、node_exporter 1.7.0、Alertmanager 0.26.0 和 blackbox_exporter 0.24.0。
+- 通过 `goproxy.cn` 编译 Linux 版 mysqld_exporter 0.17.1 和 redis_exporter 1.67.0；构建文件位于 `build/exporters/`，未放入仓库。
+- 新增数据库监控账号 `jm_monitor`，只授予 `PROCESS`、`REPLICATION CLIENT` 和 `performance_schema.*` 查询权限，使用 TLS 连接。
+- 所有监控监听均为 `127.0.0.1`，端口为 Prometheus 9090、Alertmanager 9093、node 9100、MariaDB 9104、blackbox 9115、Redis 9121。
+- 配置 Prometheus 抓取 7 个目标，并加载 12 条 `jm` 告警规则。原证书到期表达式改为 blackbox 的 `probe_ssl_earliest_cert_expiry`。
+- 新增备份成功文本指标，更新后的备份任务已实际执行，`jm_backup_last_success_timestamp_seconds` 与 `.last-success` 一致。
+- 修复监控配置时的两个权限/连接问题：blackbox 复制 CA 到 `/etc/prometheus/jm-ca.crt`，mysqld_exporter 使用 `/etc/prometheus/mysqld-exporter.cnf` 强制 `tls=true`。
+- 新增 `deploy/jm-monitor-watch.sh` 和受限系统用户 `jmmonitor`。本机专用密钥只允许读取 Alertmanager 活动告警，不允许 shell 操作。
+- 新增 `deploy/notify-jm-alerts.rb` 和 LaunchAgent `com.go-hobby.jm-alert-monitor`，每 60 秒读取告警，按指纹去重，通过 macOS 通知告警、恢复和监控不可达。
+- 首次通知脚本放在 Desktop，LaunchAgent 因 macOS 权限无法读取。已将运行时副本安装到 `~/Library/Application Support/jm-alerts/notify.rb`，重启 LaunchAgent 后退出码为 0。
+- 配置过程中真实触发并恢复一次 `JmProxyNotReady`。随后注入 `JmNotificationTest`，本机日志实际记录 warning 通知和“JmNotificationTest 已恢复”两条事件，Alertmanager 最终活动告警为空。
+- 最新数据库备份为 `mariadb-20261226-235014.tar.zst.jmenc`，大小 78,758,250 字节，已自动拉取到异地目录，SHA-256 `67483710344248baf7d773e29635cd64a99e6f7671b5f27e151c295c43269fab`。
+- 详细部署和验证见 [monitoring.md](monitoring.md)。

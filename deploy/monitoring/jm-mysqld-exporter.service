@@ -1,0 +1,20 @@
+[Unit]
+Description=Prometheus exporter for jm MariaDB
+After=network-online.target srun-mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prometheus
+Group=prometheus
+EnvironmentFile=/etc/jm/mysql-exporter.env
+ExecStart=/usr/local/sbin/mysqld_exporter --web.listen-address=127.0.0.1:9104 --mysqld.address=127.0.0.1:3506 --mysqld.username=jm_monitor --config.my-cnf=/etc/prometheus/mysqld-exporter.cnf
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -81,5 +81,5 @@
 - 审计密钥支持当前密钥写入和 `JM_AUDIT_ENCRYPTION_OLD_KEYS` 多版本只读；`-mode rotate-audit-key` 可重加密两张审计表和补偿文件，`-mode decrypt-audit-value` 可从标准输入恢复单条字段密文。
 - 数据库账号拆分为 `jm_control`、`jm_backup`、`jm_audit` 和既有 `jm_backend`，均启用 TLS。实际连接池已确认只使用对应权限账号；`jm_backup` 无法读取业务表。
 - 物理备份改为每份独立数据密钥的 AES-GCM 信封格式 `.jmenc`。目标机已生成真实归档，并完成 SHA-256、解密、zstd 和 tar 目录校验；备份定时器已启用。
-- 新增连接池上限、审计补偿队列深度指标和 11 条 Prometheus 告警规则。YAML 已解析校验，目标机尚未安装确认的 Prometheus/Alertmanager，因此还未做实际告警演练。
+- 新增连接池上限、审计补偿队列深度指标和 12 条 Prometheus 告警规则。后续已在目标机部署 Prometheus、Alertmanager、node、blackbox、MariaDB 和 Redis exporter，完成真实告警与本机恢复通知演练，见 [monitoring.md](monitoring.md)。
 - 详细操作、验证、回滚和剩余风险见 [change-log.md](change-log.md) 与 [key-rotation-and-backup.md](key-rotation-and-backup.md)。

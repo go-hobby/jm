@@ -1,0 +1,22 @@
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      tls_config:
+        ca_file: /etc/prometheus/jm-ca.crt
+        insecure_skip_verify: false
+
+  https_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      tls_config:
+        ca_file: /etc/prometheus/jm-ca.crt
+        insecure_skip_verify: false

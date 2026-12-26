@@ -6,6 +6,8 @@
 
 最终交付只有一个程序 `bin/jm`。同一进程同时启动 DataSafe 完整管理端、MySQL 加密代理、内存配置加载、审计和集群运行时。DataSafe 作为独立 Go module 位于 `modules/datasafe/`，管理端源码、迁移、路由和编译后 SPA 均归该模块所有，并在编译时嵌入 `jm` 二进制。
 
+生产监控、Alertmanager 规则和本机通知链路见 [docs/monitoring.md](docs/monitoring.md)。
+
 | MySQL 连接项 | 值 |
 | --- | --- |
 | 主机与端口 | `127.0.0.1`、`13307` |
