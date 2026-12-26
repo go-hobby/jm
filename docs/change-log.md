@@ -479,3 +479,10 @@
 - 盘点 17 个姓名类字段、41 个联系方式字段、10 个证件字段、4 个个人地址字段和 34 个凭据/密钥/令牌/密保字段。
 - 给出三批治理顺序和明确不纳入字段加密的字段类型，未修改生产策略或迁移数据。
 - 详细记录见 [sensitive-field-classification-2026-12-27.md](sensitive-field-classification-2026-12-27.md)。
+
+### 单机验收脚本同步修复
+
+- 发现目标机单机验收脚本未同步授权检查，首次重跑为 26 项。
+- 备份旧脚本后重新安装仓库版本，目标机与仓库 SHA-256 均为 `1022c01df08fdf780b80daf16d6d58f435432b3e4a2359ea6bbb3d2632c65a26`。
+- 重新执行结果为 `summary pass=27 fail=0`，包含 `PASS license-valid`。
+- 详细记录见 [single-node-acceptance-2026-12-27.md](single-node-acceptance-2026-12-27.md)。

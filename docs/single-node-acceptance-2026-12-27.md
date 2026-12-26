@@ -4,7 +4,7 @@
 
 部署边界：单台物理主机 `192.168.0.34`
 
-结果：**26 项通过，0 项失败**
+结果：**27 项通过，0 项失败**
 
 ## 执行方式
 
@@ -44,6 +44,7 @@
 
 - 代理 `/readyz=ready`
 - DataSafe HTTPS 返回 200
+- `jm_license_valid=1`
 - MariaDB 客户端连接使用 TLSv1.3
 - SQL 审计原始/实际执行文本明文残留为 0
 - 物理 `icc` 活动连接数为 0
@@ -69,3 +70,10 @@
 - 13 个 Go 微服务只验证运行态与连接，不测试源码。
 - 24 小时隔离稳定性测试仍由 `jm-soak-24h.service` 单独运行，满期后再形成最终报告。
 - 原厂兼容性验收集缺失，仍不能宣称完成原厂认证。
+
+## 2026-12-27 验收脚本同步复核
+
+- 复核发现目标机 `/usr/local/sbin/jm-single-node-acceptance` 仍为旧副本，缺少授权有效检查，因此首次重跑只有 26 项。
+- 原脚本已备份到 `/srun3/backup/jm-single-node-acceptance-20261227-032908/jm-single-node-acceptance`。
+- 安装仓库版本后，目标机脚本 SHA-256 为 `1022c01df08fdf780b80daf16d6d58f435432b3e4a2359ea6bbb3d2632c65a26`，与仓库一致。
+- 重新执行报告时间：`2026-12-26T19:29:10Z`，结果为 `summary pass=27 fail=0`，包含 `PASS license-valid`。
