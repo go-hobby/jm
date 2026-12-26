@@ -213,12 +213,6 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention,
 	}
-	if encryptSQL {
-		if err := writer.encryptExistingSQL(ctx); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("encrypt existing SQL audit records: %w", err)
-		}
-	}
 	go writer.run()
 	go writer.runSpool()
 	return writer, nil
@@ -234,61 +228,6 @@ func (w *DatabaseWriter) encryptSQLText(value string) (string, error) {
 		return value, nil
 	}
 	return w.cipher.encrypt(value)
-}
-
-func (w *DatabaseWriter) encryptExistingSQL(ctx context.Context) error {
-	for {
-		rows, err := w.db.QueryContext(ctx, `SELECT id,original_sql,executed_sql
-			FROM jm_sql_audit
-			WHERE (original_sql <> '' AND original_sql NOT LIKE 'enc:v1:%')
-			   OR (executed_sql <> '' AND executed_sql NOT LIKE 'enc:v1:%')
-			ORDER BY id LIMIT 500`)
-		if err != nil {
-			return err
-		}
-		type pendingSQL struct {
-			id                 int64
-			original, executed string
-		}
-		pending := make([]pendingSQL, 0, 500)
-		for rows.Next() {
-			var item pendingSQL
-			if err := rows.Scan(&item.id, &item.original, &item.executed); err != nil {
-				rows.Close()
-				return err
-			}
-			pending = append(pending, item)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if len(pending) == 0 {
-			return nil
-		}
-		tx, err := w.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		for _, item := range pending {
-			original, err := w.encryptSQLText(item.original)
-			if err != nil {
-				_ = tx.Rollback()
-				return err
-			}
-			executed, err := w.encryptSQLText(item.executed)
-			if err != nil {
-				_ = tx.Rollback()
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE jm_sql_audit SET original_sql=?, executed_sql=? WHERE id=?", original, executed, item.id); err != nil {
-				_ = tx.Rollback()
-				return err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-	}
 }
 
 func auditRetentionFromEnv() time.Duration {

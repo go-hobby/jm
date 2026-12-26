@@ -47,9 +47,9 @@
 
 ## 部署结果
 
-- 生产二进制 SHA-256：`ed439d53eb9dd96a339cb9bd7f2b1f6eb0b97fa529c0b61b67af6df55ebc7569`。
-- 安装包 SHA-256：`2c713ff7a2a4704d204475c24d82b372cd3a972558b5078ead775d2c64046d49`。
-- 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-offline-license-20261227-023837/`。
+- 生产二进制 SHA-256：`00c4641cd012448b3f11ea6f0ef48685af3d9e1754a3f1c734f03b142efb09f9`。
+- 安装包 SHA-256：`b811e3a7a2422b5d4ab18b03d1b196a66664451a02a9e38d61a472d1cd8da57f`。
+- 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-permission-i18n-20261227-030253/`。
 - 启动日志为 `license valid`，`/readyz=ready`，`jm_license_valid=1`。
 - 经代理查询 `srun4k.users` 返回 43,790 行，`jm_license_rejections_total=0`、`jm_errors_total=0`。
 - DataSafe 生产入口更新为 `assets/index.040bc7b2.js`，数据源弹窗不再包含 TrustStore 表单项。

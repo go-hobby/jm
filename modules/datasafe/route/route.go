@@ -36,6 +36,13 @@ func ServerStatic(prefix string, embedFs embed.FS) gin.HandlerFunc {
 			return
 		}
 		defer f.Close()
+		requestPath := ctx.Request.URL.Path
+		if requestPath == "/" || strings.EqualFold(requestPath, "/index.html") {
+			ctx.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+			ctx.Header("Pragma", "no-cache")
+		} else if strings.HasPrefix(requestPath, "/assets/") {
+			ctx.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		http.FileServer(fs2).ServeHTTP(ctx.Writer, ctx.Request)
 		ctx.Abort()
 	}

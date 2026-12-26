@@ -98,6 +98,8 @@ Redis 的 `encrypt:node:<nodeId>` 租约有效 12 秒，内容为配置摘要和
 
 DataSafe 页面、后端和 SPA 已迁入 `jm`，由唯一主程序 `bin/jm` 同时启动管理台、MySQL 代理、内存配置、审计和集群运行时。原生模式默认直接读取原 `ss_config`；兼容模式仍支持从 DataSafe 获取版本化快照，不依赖 Java 进程或共享物理 YAML。
 
+DataSafe 管理端支持中文和英文切换，语言选择保存在浏览器本地。角色权限名称、顺序和分组与左侧导航统一。
+
 1. 在两端的受保护环境中设置同一个随机服务令牌：DataSafe 使用 `DATASAFE_PROXY_TOKEN`，Go 代理使用 `JM_DATASAFE_TOKEN`。令牌只放在环境变量中，不写入配置文件或提交到仓库。
 2. 兼容快照模式在受保护环境中设置随机 `DATASAFE_PROXY_TOKEN` 与 `JM_DATASAFE_TOKEN`；启动目录放一份 [DataSafe 引导配置](example/datasafe/global.yaml)，把 `dataSafeUrl` 改为实际地址。`configSource: datasafe` 可单机使用；再加 Redis 和 `enabled: true` 即组成集群。
 3. 启动统一程序 `bin/jm`。原生模式使用 `SRUN4K_ENCRYPT_CONF` 指向原 DataSafe 配置库；启动时校验规则、连接后端并探测表元数据，全部成功后才开始监听。
@@ -126,6 +128,8 @@ bin/jm -conf example/datasafe-db
 - `jm_encrypt_audit`：数据源、表、主键、逻辑/物理列、算法、加密前明文、加密后密文和摘要；按“数据源+表+主键+列+算法+密文摘要”去重。
 
 审计写入失败不会阻塞查询，计入 `jm_database_audit_dropped_total`。字段表和权限要求见 [审计文档](docs/audit.md)。
+
+开启 `JM_AUDIT_SQL_ENCRYPTION` 后只加密新写入的 SQL 审计文本。启动过程不扫描历史审计表做补加密，历史记录保持不变。
 
 ## 验证
 

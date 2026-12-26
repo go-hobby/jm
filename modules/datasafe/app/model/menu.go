@@ -2,6 +2,7 @@ package model
 
 import (
 	"data-safe/app/global/variable"
+	"sort"
 )
 
 type RabcMenu struct {
@@ -11,7 +12,8 @@ type RabcMenu struct {
 	Path      string      `json:"path" gorm:"path"` // 菜单地址
 	Url       string      `json:"url" gorm:"url"`
 	Method    string      `json:"method" gorm:"method"`
-	Order     int64       `json:"order" gorm:"order"`  // 菜单排序
+	Order     int64       `json:"order" gorm:"order"` // 菜单排序
+	IsMenu    int8        `json:"is_menu" gorm:"is_menu"`
 	CreatedAt int64       `json:"-" gorm:"created_at"` // 创建时间
 	Icon      string      `json:"-" gorm:"icon"`       // 菜单前面的icon代码
 	Exist     bool        `json:"exist" gorm:"-"`
@@ -57,9 +59,19 @@ func (c *RabcMenu) All(sel string, where any) (data []*RabcMenu) {
 }
 
 func (c *RabcMenu) Get(sel string, where any) (data []*RabcMenu) {
-	variable.GormDb.Select(sel).Where(where).Find(&data)
+	variable.GormDb.Select(sel).Where(where).Order("`parent` asc, `order` asc, `id` asc").Find(&data)
+	sortRabcMenus(data)
 	data = buildCategoryTree(data, 0)
 	return
+}
+
+func sortRabcMenus(data []*RabcMenu) {
+	sort.SliceStable(data, func(i, j int) bool {
+		if data[i].Order != data[j].Order {
+			return data[i].Order < data[j].Order
+		}
+		return data[i].ID < data[j].ID
+	})
 }
 
 func (c *RabcMenu) Add(data RabcMenu) (err error) {

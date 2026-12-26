@@ -51,7 +51,7 @@ func (*Role) Details(c *gin.Context) {
 }
 func (*Role) Menu(c *gin.Context) {
 	m := new(model.RabcMenu)
-	data := m.Get("`id`,`name`,`parent`,`path`,`order`,`url`,`method`", nil)
+	data := m.Get("`id`,`name`,`parent`,`path`,`order`,`url`,`method`,`is_menu`", nil)
 	response.Success(c, consts.CurdStatusOkMsg, data)
 	return
 }

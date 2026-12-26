@@ -2,7 +2,6 @@ package model
 
 import (
 	"data-safe/app/global/variable"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -29,7 +28,7 @@ func (*RabcPermission) TableName() string {
 func (c *RabcPermission) All() []Permission {
 	var data []*RabcPermission
 	m := new(RabcMenu)
-	menu := m.All("`id`,`name`,`path`,`order`,`parent`", nil)
+	menu := m.All("`id`,`name`,`parent`,`path`,`order`,`is_menu`", nil)
 	menuMap := make(map[int64]*RabcMenu)
 	for _, rabcMenu := range menu {
 		menuMap[rabcMenu.ID] = rabcMenu
@@ -53,9 +52,7 @@ func (c *RabcPermission) All() []Permission {
 			}
 			permission[i].Menu = append(permission[i].Menu, &ne)
 		}
-		sort.Slice(permission[i].Menu, func(k, j int) bool {
-			return permission[i].Menu[k].Order < permission[i].Menu[j].Order
-		})
+		sortRabcMenus(permission[i].Menu)
 
 		permission[i].Menu = buildCategoryTree(permission[i].Menu, 0)
 	}
@@ -90,7 +87,7 @@ func (c *RabcPermission) Cache() []Permission {
 func (c *RabcPermission) Get(roleId int64, isChildren bool) *Permission {
 	var data *RabcPermission
 	m := new(RabcMenu)
-	sel := "`id`,`name`,`path`,`order`,`parent`"
+	sel := "`id`,`name`,`parent`,`path`,`url`,`order`,`method`,`is_menu`"
 	var where any
 	if !isChildren {
 		where = "`parent` = 0"
@@ -126,9 +123,7 @@ func (c *RabcPermission) Get(roleId int64, isChildren bool) *Permission {
 		}
 		permission.Menu = append(permission.Menu, &ne)
 	}
-	sort.Slice(permission.Menu, func(k, j int) bool {
-		return permission.Menu[k].Order < permission.Menu[j].Order
-	})
+	sortRabcMenus(permission.Menu)
 	if isChildren {
 		permission.Menu = buildCategoryTree(permission.Menu, 0)
 	}

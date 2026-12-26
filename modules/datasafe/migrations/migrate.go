@@ -161,6 +161,29 @@ var registeredMigrations = []migration{
 				UpdateColumn("proxy_port", 3307).Error
 		},
 	},
+	{
+		version:     "202612270017_unify_role_permission_navigation",
+		description: "unify role permission names and sidebar order",
+		up:          unifyRolePermissionNavigation,
+	},
+}
+
+func unifyRolePermissionNavigation(db *gorm.DB) error {
+	for _, menu := range defaultMenus() {
+		updates := map[string]any{
+			"name":    menu.Name,
+			"parent":  menu.Parent,
+			"path":    menu.Path,
+			"url":     menu.URL,
+			"order":   menu.Order,
+			"method":  menu.Method,
+			"is_menu": menu.IsMenu,
+		}
+		if err := db.Model(&rabcMenu{}).Where("id = ?", menu.ID).Updates(updates).Error; err != nil {
+			return fmt.Errorf("unify role permission menu %d: %w", menu.ID, err)
+		}
+	}
+	return nil
 }
 
 func addShardingSphereDataSourceIds(db *gorm.DB) error {

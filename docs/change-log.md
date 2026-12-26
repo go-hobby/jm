@@ -431,3 +431,19 @@
 - 生产二进制 SHA-256 `ed439d53eb9dd96a339cb9bd7f2b1f6eb0b97fa529c0b61b67af6df55ebc7569`，安装包 SHA-256 `2c713ff7a2a4704d204475c24d82b372cd3a972558b5078ead775d2c64046d49`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-offline-license-20261227-023837/`。
 - 部署后 `jm_license_valid=1`、`/readyz=ready`，经代理查询 `users=43,790`，`jm_license_rejections_total=0`、`jm_errors_total=0`。生产连接快照只有本机数据库、管理端和代理客户端连接，没有外部授权网络连接。
 - 详细记录见 [license-enforcement-2026-12-27.md](license-enforcement-2026-12-27.md)。
+
+### 权限菜单统一、中英文支持与审计启动优化
+
+- 新增迁移 `202612270017_unify_role_permission_navigation`，对已有库更新权限名称、顺序、父子关系和菜单标记。
+- `Dashboard` 统一为“安全总览”，“角色权限”统一为“角色管理”，“License授权”统一为“授权管理”，相关子权限同步改为中文商用名称。
+- 权限树和侧栏统一使用“数据安全、审计与运行、系统管理”分组，根菜单顺序与侧栏完全一致。
+- 后端权限树改用 `order ASC, id ASC` 稳定排序；角色配置页每次重新读取菜单，消除浏览器旧缓存影响。
+- 前端增加中英文切换，记住 `jm-locale`，覆盖登录、导航、页面、表格、表单、校验、弹窗、通知和 ECharts。
+- 英文巡检覆盖 15 个页面和 10 类弹窗，除用户录入数据外无残留中文；中文界面保持完整。
+- 登录页移除右下角“jm 统一安全代理 · DataSafe 管理控制台”。
+- 根页面增加禁止缓存头，哈希静态资源使用 immutable 缓存。
+- 按用户要求取消历史 SQL 审计补加密。启动时不再扫描 `jm_sql_audit`，只加密新写入的审计内容。
+- 移除补加密状态表和额外权限，修复 24.7 万条审计记录下启动全表扫描超时的问题。
+- 生产二进制 SHA-256 `00c4641cd012448b3f11ea6f0ef48685af3d9e1754a3f1c734f03b142efb09f9`，安装包 SHA-256 `b811e3a7a2422b5d4ab18b03d1b196a66664451a02a9e38d61a472d1cd8da57f`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-permission-i18n-20261227-030253/`。
+- 目标机单机验收 `pass=27 fail=0`，经代理查询 `users=43,790`，错误、重载错误和审计丢弃均为 0。
+- 详细记录见 [datasafe-permission-and-i18n-2026-12-27.md](datasafe-permission-and-i18n-2026-12-27.md)。

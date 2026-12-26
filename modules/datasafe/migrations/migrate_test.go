@@ -70,6 +70,7 @@ func TestRunWithSQLite(t *testing.T) {
 	assertRowCount(t, db, &rabcPermission{}, 2)
 	assertRowCount(t, db, &ssUser{}, 1)
 	assertRowCount(t, db, &schemaMigrationRecord{}, int64(len(registeredMigrations)))
+	assertUnifiedRoleNavigation(t, db)
 
 	var algorithms []cnfAlgo
 	if err := db.Order("id").Find(&algorithms).Error; err != nil {
@@ -105,6 +106,82 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 	if strings.Contains(","+administratorPermission.MenuIDs+",", ",46,") {
 		t.Fatalf("ordinary administrator unexpectedly has SQL execute permission: %s", administratorPermission.MenuIDs)
+	}
+}
+
+func TestRunUpgradesLegacyRolePermissionNavigation(t *testing.T) {
+	db := openSQLiteTestDB(t)
+	if err := Run(db); err != nil {
+		t.Fatalf("initial Run: %v", err)
+	}
+	legacy := []rabcMenu{
+		{ID: 1, Name: "Dashboard", Parent: 0, Path: "/dashboard", URL: "/admin/dashboard", Order: 1, Method: "GET", IsMenu: 1},
+		{ID: 11, Name: "角色权限", Parent: 0, Path: "/role", URL: "/admin/role", Order: 11, Method: "GET", IsMenu: 0},
+		{ID: 31, Name: "License授权", Parent: 0, Path: "/license", URL: "/admin/license", Order: 8, Method: "GET", IsMenu: 0},
+	}
+	for _, menu := range legacy {
+		if err := db.Model(&rabcMenu{}).Where("id = ?", menu.ID).Updates(map[string]any{
+			"name": menu.Name, "order": menu.Order, "is_menu": menu.IsMenu,
+		}).Error; err != nil {
+			t.Fatalf("restore legacy menu %d: %v", menu.ID, err)
+		}
+	}
+	if err := db.Where("version = ?", "202612270017_unify_role_permission_navigation").
+		Delete(&schemaMigrationRecord{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(db); err != nil {
+		t.Fatalf("upgrade Run: %v", err)
+	}
+	assertUnifiedRoleNavigation(t, db)
+}
+
+func assertUnifiedRoleNavigation(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var roots []rabcMenu
+	if err := db.Where("parent = ?", 0).Order("`order` asc, id asc").Find(&roots).Error; err != nil {
+		t.Fatal(err)
+	}
+	wantRoots := []struct {
+		id    int64
+		name  string
+		order int64
+	}{
+		{1, "安全总览", 1},
+		{2, "数据源管理", 2},
+		{3, "算法字典", 3},
+		{4, "加解密策略", 4},
+		{5, "全量加解密", 5},
+		{38, "数据备份", 6},
+		{45, "SQL执行记录", 7},
+		{43, "运行设置", 8},
+		{6, "应用管理", 9},
+		{7, "用户管理", 10},
+		{11, "角色管理", 11},
+		{31, "授权管理", 12},
+	}
+	if len(roots) != len(wantRoots) {
+		t.Fatalf("root menu count = %d, want %d", len(roots), len(wantRoots))
+	}
+	for index, want := range wantRoots {
+		got := roots[index]
+		if got.ID != want.id || got.Name != want.name || got.Order != want.order || got.IsMenu != 1 {
+			t.Errorf("root menu[%d] = %+v, want id=%d name=%q order=%d is_menu=1", index, got, want.id, want.name, want.order)
+		}
+	}
+	canonicalNames := map[int64]string{
+		9: "新增", 8: "编辑", 10: "删除", 32: "连接测试",
+		13: "编辑", 16: "编辑", 23: "编辑", 26: "编辑",
+		28: "权限列表", 29: "角色详情", 36: "授权确认", 37: "授权二维码",
+	}
+	for id, wantName := range canonicalNames {
+		var menu rabcMenu
+		if err := db.First(&menu, id).Error; err != nil {
+			t.Fatalf("load menu %d: %v", id, err)
+		}
+		if menu.Name != wantName {
+			t.Errorf("menu %d name = %q, want %q", id, menu.Name, wantName)
+		}
 	}
 }
 
