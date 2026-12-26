@@ -566,3 +566,12 @@
 - 详细记录见 [capacity-8000-online-2026-12-27.md](capacity-8000-online-2026-12-27.md)。
 - 后端连接池上限进一步接入页面运行设置，配置项 `datasource_max_pool_size`，迁移版本 `202612270021_add_datasource_pool_size_setting`，默认 64，范围 1 至 4096。
 - 运行设置页面新增中英文“后端连接池上限”，保存后通过“重启服务进程”生效；环境变量仅保留为兼容覆盖。
+
+### 最终 SQL 与并发 Java 对比测试
+
+- 当前生产二进制与 `pack-v1.4.3` Java 代理完成 SQL 4/16 并发对比，9 类 SQL 全部 0 失败。
+- 4 并发 `jm` QPS 为 Java 的 1.76x 至 2.87x，16 并发为 1.82x 至 3.78x。
+- 50/100/200 并发加密点查：`jm` 为 32,201.7、33,580.3、33,939.0 QPS，Java 为 7,669.3、10,263.7、11,599.5 QPS，`jm` 为 Java 的 2.93x 至 4.20x。
+- 30 秒混合加密读写：`jm` 3,492.25 QPS、P99 3.504 ms，Java 2,106.65 QPS、P99 7.365 ms，`jm` QPS 为 Java 的 1.66x，双方 0 失败。
+- `jm` 最大 RSS 约 130 MiB，Java 约 631 MiB；`jm` 累计 CPU 时间更低。
+- 详细报告见 [sql-and-concurrency-compare-2026-12-27-final.md](sql-and-concurrency-compare-2026-12-27-final.md)。
