@@ -218,6 +218,22 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'jm_clickhouse_backup_last_success_timestamp_seconds{job="node",instance="127.0.0.1:9100"}'
+        values: '-100000x40'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: JmClickHouseBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "ClickHouse audit backup is stale or failed"
+              description: "No successful encrypted ClickHouse SQL audit backup was recorded in the last 26 hours."
+
+  - interval: 1m
+    input_series:
       - series: 'up{job="redis",instance="127.0.0.1:9121"}'
         values: '0x5'
     alert_rule_test:

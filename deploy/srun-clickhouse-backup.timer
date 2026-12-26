@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily encrypted ClickHouse SQL audit backup for jm
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

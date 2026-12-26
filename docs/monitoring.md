@@ -126,6 +126,13 @@ curl http://127.0.0.1:9093/api/v2/alerts?active=true
 - 部署并重启 Prometheus 后，规则 API 返回 14 条规则，包含 `JmLicenseInvalid` 和 `JmLicenseRejected`。
 - 等待首轮抓取后，7 个目标全部为 `up`，活动告警为 0，`jm-soak-24h.service` 与生产服务保持 `active`。
 
+## 2026-12-27 ClickHouse 备份告警
+
+- 新增 `JmClickHouseBackupFailed`，超过 26 小时没有成功加密备份时触发 `critical`。
+- 规则总数增加到 15 条，`promtool check rules` 与 `promtool test rules` 通过。
+- 节点文本指标 `jm_clickhouse_backup_last_success_timestamp_seconds` 已被 Prometheus 抓取。
+- 规则已部署，原规则备份在 `/srun3/backup/jm-monitoring-rules-20261227-041645/jm-production.yml`。
+
 ## 当前边界
 
 - Prometheus 和业务服务仍在同一台物理主机，主机断电时本机通知依赖“SSH 不可达”检测。

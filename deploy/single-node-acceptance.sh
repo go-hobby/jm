@@ -35,7 +35,8 @@ check_equal() {
 printf 'jm single-node acceptance %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$temporary"
 
 for unit in srun-mariadb.service srun-jm.service srun3d.service srun-redis-16382.service \
-  srun-mariadb-backup.timer clickhouse-server.service prometheus alertmanager node_exporter blackbox_exporter \
+  srun-mariadb-backup.timer srun-clickhouse-backup.timer clickhouse-server.service \
+  prometheus alertmanager node_exporter blackbox_exporter \
   jm-mysqld-exporter jm-redis-exporter; do
   check_equal "unit:$unit" "active" "$(systemctl is-active "$unit" 2>/dev/null || true)"
 done
@@ -102,6 +103,21 @@ if [[ -n "$latest_backup" && -s "$latest_backup.sha256" ]]; then
   fi
 else
   record FAIL "backup-recent-and-checksum"
+fi
+
+latest_clickhouse_backup="$(
+  find /srun3/backup/clickhouse-encrypted -maxdepth 1 -type f \
+    -name 'clickhouse-sql-audit-*.native.zst.jmenc' -mtime -1 -printf '%T@ %p\n' \
+    2>/dev/null | sort -nr | head -1 | cut -d' ' -f2-
+)"
+if [[ -n "$latest_clickhouse_backup" && -s "$latest_clickhouse_backup.sha256" ]]; then
+  if (cd /srun3/backup/clickhouse-encrypted && sha256sum -c "$(basename "$latest_clickhouse_backup").sha256" >/dev/null 2>&1); then
+    record PASS "clickhouse-backup-recent-and-checksum"
+  else
+    record FAIL "clickhouse-backup-recent-and-checksum"
+  fi
+else
+  record FAIL "clickhouse-backup-recent-and-checksum"
 fi
 
 targets_up="$(

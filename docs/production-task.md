@@ -31,6 +31,7 @@
 - 目标机创建 `jmbackup` 用户和受限 SSH 密钥，强制命令只允许返回最新备份清单或导出最新归档。
 - `deploy/pull-latest-backup.sh` 已完成实测，校验 SHA-256 和文件大小后原子落盘，默认保留 14 天。
 - 本机 LaunchAgent `com.go-hobby.jm-offsite-backup` 已加载，每日 03:15 拉取。
+- ClickHouse SQL 审计增加每日加密备份 `srun-clickhouse-backup.timer`，首次 289,459 行恢复演练一致，详见 [clickhouse-backup-2026-12-27.md](clickhouse-backup-2026-12-27.md)。
 
 ### T2 加密备份完整恢复演练
 

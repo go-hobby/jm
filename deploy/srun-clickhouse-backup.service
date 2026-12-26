@@ -1,0 +1,12 @@
+[Unit]
+Description=Encrypted ClickHouse SQL audit backup for jm
+After=network-online.target clickhouse-server.service
+Requires=clickhouse-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jm-backup-clickhouse-encrypted
+TimeoutStartSec=20min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

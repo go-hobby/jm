@@ -520,3 +520,11 @@
 - 修复 MySQL 模式下 SQL 审计统计预处理计划波动：无搜索统计显式指定覆盖索引，连续 5 次接口请求耗时 31 至 34 毫秒。
 - 最终生产二进制 SHA-256 `f98b24b3773ea651877ed8deeaf8c271781b6004b0e9306fcc4f15606085b627`，回滚目录 `/srun3/backup/jm-deploy-force-index-20261227-041036/`。
 - 详细记录见 [process-restart-2026-12-27.md](process-restart-2026-12-27.md)。
+
+### ClickHouse SQL 审计加密备份
+
+- 新增每日 `srun-clickhouse-backup.timer` 和 `deploy/backup-clickhouse-encrypted.sh`。
+- 使用 ClickHouse Native 导出、zstd 压缩和 `/etc/jm/backup.key` 信封加密，生成 `.native.zst.jmenc` 与 SHA-256，保留 7 天。
+- 首份备份约 59 MiB，完整恢复到临时表后原表与恢复表均为 289,459 行、115,058 条业务记录，最小最大 ID 一致，演练后清理临时表。
+- 新增 `jm_clickhouse_backup_last_success_timestamp_seconds` 文本指标和 `JmClickHouseBackupFailed` 告警，规则总数 15 条，`promtool` 检查与规则测试通过。
+- 详细记录见 [clickhouse-backup-2026-12-27.md](clickhouse-backup-2026-12-27.md)。
