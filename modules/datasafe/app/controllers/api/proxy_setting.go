@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"data-safe/app/common"
 	"data-safe/app/global/consts"
 	"data-safe/app/model"
 	"data-safe/pkg/clickhouse"
@@ -112,6 +113,18 @@ func (*ProxySetting) Save(c *gin.Context) {
 		return
 	}
 	response.Success(c, consts.CurdStatusOkMsg, proxySettingResponse(saved))
+}
+
+func (*ProxySetting) RestartProcess(c *gin.Context) {
+	if err := common.RequestProcessRestart(); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "请求重启进程失败："+err.Error(), "")
+		return
+	}
+	response.Success(c, consts.CurdStatusOkMsg, map[string]any{
+		"status":      "restarting",
+		"drain_time":  "30s",
+		"restart_via": "systemd",
+	})
 }
 
 func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayload {

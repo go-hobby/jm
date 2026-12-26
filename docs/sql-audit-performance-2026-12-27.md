@@ -70,3 +70,25 @@ ok data-safe/app/controllers/api
 ## 后续工作
 
 本修复解决 MariaDB 当前慢查询。为把 SQL 审计从配置库中彻底拆出，后续支持将 `jm_sql_audit` 写入和读取切换到 ClickHouse，MariaDB 只保留配置数据与字段加密审计。
+
+## 2026-12-27 预处理执行计划复测
+
+切换到 MySQL 后，接口仍出现约 6.5 至 8.4 秒的统计耗时。直连同账号执行预处理统计只需约 35 毫秒，开启 general log 的一次接口请求只需约 40 毫秒，确认问题是服务连接上的预处理执行计划波动，而不是索引缺失。
+
+处理方式：
+
+- 无搜索条件时，MySQL 总数统计显式使用 `FORCE INDEX`。
+- 有操作类型筛选时使用 `idx_jm_sql_audit_technical_operation_status`。
+- 仅状态筛选时使用 `idx_jm_sql_audit_technical_status_operation`。
+- SQLite 测试和其它数据库不使用 MySQL 索引提示。
+- 带搜索条件的统计仍由优化器自行选择计划。
+
+最终生产二进制部署后连续 5 次请求实测：
+
+```text
+run=1 http=200 total=0.033151s
+run=2 http=200 total=0.033399s
+run=3 http=200 total=0.031475s
+run=4 http=200 total=0.033650s
+run=5 http=200 total=0.030937s
+```

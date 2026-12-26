@@ -509,3 +509,14 @@
 - 单机验收新增 ClickHouse 服务和 HTTP 检查，结果 `pass=29 fail=0`。
 - 最终生产二进制 SHA-256 `da785d9b3965bc2c7481434ac3f095cead9ca0757c9c40c6fe03b17dd8083ea8`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-clickhouse-final-20261227-040125/`。
 - 详细记录见 [sql-audit-clickhouse.md](sql-audit-clickhouse.md)。
+
+### 运行设置支持重启服务进程
+
+- 新增 `POST /admin/service/restart` 和菜单权限 ID 47，迁移版本 `202612270020_add_service_restart_permission`。
+- 运行设置页面新增“重启服务进程”，存在未保存修改时自动先保存再重启。
+- systemd 单元 `Restart=always`，进程优雅排空 30 秒后退出并由 systemd 拉起，启动时自动读取数据库中的最新策略和配置，不调用策略重载接口。
+- 真实管理端重启验证成功：接口约 6.7 毫秒返回，PID 从 `606851` 切换为 `611027`，约 37 秒恢复 ready。
+- 英文界面补齐“待应用 SQL 审计存储”和进程重启相关文案。
+- 修复 MySQL 模式下 SQL 审计统计预处理计划波动：无搜索统计显式指定覆盖索引，连续 5 次接口请求耗时 31 至 34 毫秒。
+- 最终生产二进制 SHA-256 `f98b24b3773ea651877ed8deeaf8c271781b6004b0e9306fcc4f15606085b627`，回滚目录 `/srun3/backup/jm-deploy-force-index-20261227-041036/`。
+- 详细记录见 [process-restart-2026-12-27.md](process-restart-2026-12-27.md)。

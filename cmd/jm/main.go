@@ -20,6 +20,7 @@ import (
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
 
+	dscommon "data-safe/app/common"
 	dshost "data-safe/host"
 )
 
@@ -167,6 +168,10 @@ func runUnified(opts options) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	dscommon.SetProcessRestart(func() {
+		log.Printf("graceful process restart requested from DataSafe")
+		stop()
+	})
 	localCluster := clusterDefaults(opts.conf)
 	runner := cluster.NewWithCluster(opts.conf, localCluster)
 	if err := runner.Reload(ctx); err != nil {

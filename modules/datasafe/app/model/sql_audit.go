@@ -76,16 +76,27 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	}
 	var total int64
 	include := len(includeTechnical) > 0 && includeTechnical[0]
+	countQuery := func() *gorm.DB {
+		query := filteredQuery()
+		if variable.GormDb.Dialector.Name() == "mysql" && search == "" {
+			index := "idx_jm_sql_audit_technical_operation_status"
+			if strings.TrimSpace(operation) == "" && strings.TrimSpace(status) != "" {
+				index = "idx_jm_sql_audit_technical_status_operation"
+			}
+			query = query.Table("jm_sql_audit FORCE INDEX (" + index + ")")
+		}
+		return query
+	}
 	if include {
 		for _, technical := range []bool{false, true} {
 			var part int64
-			if err := filteredQuery().Where("technical = ?", technical).Count(&part).Error; err != nil {
+			if err := countQuery().Where("technical = ?", technical).Count(&part).Error; err != nil {
 				return nil, 0, err
 			}
 			total += part
 		}
 	} else {
-		if err := filteredQuery().Where("technical = ?", false).Count(&total).Error; err != nil {
+		if err := countQuery().Where("technical = ?", false).Count(&total).Error; err != nil {
 			return nil, 0, err
 		}
 	}

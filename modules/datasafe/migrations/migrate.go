@@ -192,6 +192,11 @@ var registeredMigrations = []migration{
 				}).Error
 		},
 	},
+	{
+		version:     "202612270020_add_service_restart_permission",
+		description: "add permission for restarting the unified service process from runtime settings",
+		up:          seedServiceRestartPermission,
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

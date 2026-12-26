@@ -25,6 +25,31 @@ import (
 // 定义一个jwt加密的密钥
 var jwtKey = []byte("a_secret_crect")
 
+var (
+	processRestartMu sync.Mutex
+	processRestartFn func()
+)
+
+func SetProcessRestart(handler func()) {
+	processRestartMu.Lock()
+	defer processRestartMu.Unlock()
+	processRestartFn = handler
+}
+
+func RequestProcessRestart() error {
+	processRestartMu.Lock()
+	handler := processRestartFn
+	processRestartMu.Unlock()
+	if handler == nil {
+		return errors.New("当前进程不支持管理端重启")
+	}
+	go func() {
+		time.Sleep(800 * time.Millisecond)
+		handler()
+	}()
+	return nil
+}
+
 // 定义token的Claims
 type Claims struct {
 	UserId int64
