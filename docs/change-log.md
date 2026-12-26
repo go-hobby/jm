@@ -543,3 +543,15 @@
 - T1 密钥独立托管与 MariaDB、ClickHouse 异地加密备份均已验证，状态更新为已完成。
 - T9 代码结构优化全部检查项已完成，状态更新为已完成。
 - 剩余任务集中在时间等待、外部验收集、厂商客户端 TLS 支持和已推迟的下一版本项。
+
+### 2.0.0 最终性能、翻译、页面与安装包整理
+
+- 使用当前生产二进制完成隔离 SQL 基准：4/16 并发覆盖 9 类 SQL，全部 0 失败。16 并发点查约 2.1 万至 2.2 万 QPS，事务回滚 3,429 事务/秒。
+- 生产代理开启 TLS 与审计后的只读端到端中位数：聚合查询 95 毫秒，加密字段读取 89 毫秒，均包含建连开销。
+- MySQL 模式 SQL 审计接口连续 5 次请求约 31 至 34 毫秒。
+- Chrome 真实页面巡检中英文各 12 个主要页面，JavaScript 异常、网络失败和 HTTP 错误均为 0。补齐备份页“下次执行”动态翻译，英文页面无中文残留。
+- 页面功能覆盖安全总览、数据源、算法、策略、任务、备份、SQL 审计、运行设置、应用、用户、角色和授权管理。
+- 重写 2.0.0 安装包内容与 README，新增 `deploy/install-jm.sh`、`docs/INSTALL-AND-OPERATIONS.md`，包内包含当前二进制、systemd 单元、验收、MariaDB/ClickHouse 备份与异地拉取脚本。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `d8e91300fd02f03ccaf32175e6ff898981c699fa5736075affc1ab6fdfcff005`，二进制 SHA-256 `9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`，与当前生产二进制一致。
+- 安装包及校验文件已复制到目标机 `/srun3/backup/`，`sha256sum -c` 与包内 `SHA256SUMS` 均通过，`install-jm.sh` 无重启安装演练成功。
+- 详细验证记录见 [verification-2026-12-27-current.md](verification-2026-12-27-current.md)。

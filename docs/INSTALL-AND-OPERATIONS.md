@@ -1,0 +1,211 @@
+# 加密代理 2.0.0 安装与操作说明
+
+发布日期：2026-12-27
+
+适用对象：Linux amd64、systemd、MariaDB/MySQL 数据库环境。
+
+## 一、安装包内容
+
+```text
+jm-v2.0.0-linux-amd64/
+├── bin/jm
+├── deploy/
+│   ├── install-jm.sh
+│   ├── srun-jm.service
+│   ├── single-node-acceptance.sh
+│   ├── backup-mariadb-encrypted.sh
+│   ├── backup-clickhouse-encrypted.sh
+│   ├── jm-offsite-export.sh
+│   ├── pull-latest-backup.sh
+│   └── srun-*.service / srun-*.timer
+├── docs/INSTALL-AND-OPERATIONS.md
+└── README.md
+```
+
+版本核对：
+
+```sh
+./bin/jm -version
+```
+
+应输出 `jm v2.0.0`。安装包内 `SHA256SUMS` 可用于校验二进制和关键脚本。
+
+本次整理产物：
+
+- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，约 22 MiB
+- 二进制 SHA-256：`9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`
+- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-final-20261227-042937/`
+
+## 二、安装前准备
+
+运行环境需要具备：
+
+- root 或可执行 systemd 管理的管理员权限。
+- `/etc/jm/jm.env`，包含控制库 DSN、审计密钥和运行环境配置。该文件不随安装包分发，权限应为 `0600`。
+- `/etc/jm/tls/` 下的 DataSafe、前端代理和 MariaDB 证书。没有 TLS 证书时可先使用内部测试配置，正式环境必须启用 TLS。
+- 独立的数据库备份密钥 `/etc/jm/backup.key`。
+- MariaDB/MySQL、Redis（如启用）和授权码。
+- 建议将当前使用的二进制备份到 `/srun3/backup` 后再安装。
+
+## 三、安装或升级
+
+进入解压后的安装目录执行：
+
+```sh
+sudo ./deploy/install-jm.sh
+```
+
+脚本会执行：
+
+1. 检查二进制和 systemd 单元。
+2. 将旧 `/srun3/bin/jm` 和旧 unit 备份到 `/srun3/backup/jm-install-时间戳/`。
+3. 安装新二进制和 `srun-jm.service`。
+4. 执行 `systemctl daemon-reload`。
+5. 重启 `srun-jm.service`。
+6. 最多等待 90 秒，直到 `http://127.0.0.1:9307/readyz` 返回 `ready`。
+7. 输出版本、二进制 SHA-256 和回滚文件路径。
+
+仅安装文件、不立即重启：
+
+```sh
+sudo JM_INSTALL_NO_START=1 ./deploy/install-jm.sh
+```
+
+## 四、安装后验证
+
+```sh
+systemctl is-active srun-jm.service
+curl -fsS http://127.0.0.1:9307/readyz
+/usr/local/sbin/jm-single-node-acceptance
+```
+
+目标机 `192.168.0.34` 当前验收结果：`summary pass=31 fail=0`。
+
+DataSafe 管理端地址：`https://服务器地址:8089/`。
+
+MySQL 代理默认地址：`服务器地址:3307`。
+
+## 五、首次登录与配置
+
+1. 浏览器打开 DataSafe HTTPS 地址。
+2. 使用管理员账号登录。
+3. 首次登录后立即修改默认管理员密码。
+4. 在“数据源管理”配置物理数据库地址、端口、账号、CA 证书路径和 TLS 版本。
+5. 在“算法字典”确认加密、脱敏算法可用。
+6. 在“加解密策略”为目标表和字段配置策略。
+7. 在“全量加解密”创建并执行批量任务。
+8. 在“应用管理”为业务应用创建代理账号、授权数据源和访问 IP 白/黑名单。
+9. 业务应用改为连接统一代理端口，不再直接连接物理数据库端口。
+
+## 六、运行设置与进程重启
+
+“系统管理 → 运行设置”可配置：
+
+- 代理启动端口，默认 `3307`。
+- MySQL 握手基础版本和版本后缀。
+- SQL 执行记录存储：默认 MySQL，可切换 ClickHouse。
+
+“重载策略”只重新加载内存中的加密、脱敏策略，不重启进程。
+
+端口、握手版本或 SQL 审计存储变化后：
+
+1. 修改并保存配置。
+2. 点击“重启服务进程”或“保存并重启进程”。
+3. 确认弹窗后等待约 30 至 45 秒。
+4. 页面等待服务恢复后自动刷新。
+
+进程会先优雅排空已有连接，再退出，由 systemd `Restart=always` 自动拉起。启动时自动读取数据库里的当前策略和运行配置，不调用“重载策略”。
+
+## 七、ClickHouse SQL 审计（可选）
+
+默认使用 MySQL，不启用 ClickHouse 也能完整运行。
+
+切换步骤：
+
+1. 在 ClickHouse 创建独立数据库和受限账号，例如数据库 `jm_audit`、账号 `jm_audit`。
+2. 将随机密码保存到 `/etc/jm/clickhouse.password`，权限 `0600`。
+3. 在运行设置选择 `ClickHouse`，填写地址、数据库、用户名和密码。
+4. 保存时会执行连通性测试。
+5. 重启服务进程后生效。首次启动自动创建 `jm_audit.jm_sql_audit` 表、日志分区和 7 天 TTL。
+6. 历史 MariaDB 审计通过以下命令回填：
+
+```sh
+/srun3/bin/jm -mode migrate-sql-audit-clickhouse -batch 5000
+```
+
+需要先设置 `JM_SQL_AUDIT_DSN` 和 `JM_SQL_AUDIT_CLICKHOUSE_*` 环境变量。切换回 MySQL 时修改运行设置并重启服务进程，MariaDB 旧审计表保留。
+
+## 八、备份与异地归档
+
+### MariaDB
+
+```sh
+sudo /usr/local/sbin/jm-backup-mariadb-encrypted
+```
+
+定时器：`srun-mariadb-backup.timer`，每日 02:00 后执行。
+
+产物：`/srun3/backup/mariadb-encrypted/mariadb-*.tar.zst.jmenc`。
+
+### ClickHouse SQL 审计
+
+```sh
+sudo /usr/local/sbin/jm-backup-clickhouse-encrypted
+```
+
+定时器：`srun-clickhouse-backup.timer`，每日 02:30 后执行。
+
+产物：`/srun3/backup/clickhouse-encrypted/clickhouse-sql-audit-*.native.zst.jmenc`。
+
+备份使用独立数据密钥加密，再经 `/etc/jm/backup.key` 封装；每份文件附带 `.sha256`。
+
+### 异地拉取
+
+```sh
+./deploy/pull-latest-backup.sh
+```
+
+本机通过受限 `jmbackup` SSH 用户拉取 MariaDB 和 ClickHouse 最新备份，校验 SHA-256 和文件大小后原子落盘到异地目录，默认保留 14 天。
+
+## 九、回滚步骤
+
+安装脚本会输出回滚路径。回滚二进制：
+
+```sh
+cp -a /srun3/backup/jm-install-时间戳/jm /srun3/bin/jm
+systemctl restart srun-jm.service
+curl -fsS http://127.0.0.1:9307/readyz
+```
+
+数据库和密钥变更回滚使用对应 `.jmenc` 备份和密钥环，遵循 `docs/key-rotation-and-backup.md` 和 `docs/batch-encryption.md`。
+
+## 十、常见问题
+
+### 服务离线
+
+```sh
+systemctl status srun-jm.service --no-pager
+journalctl -u srun-jm.service -n 100 --no-pager
+curl -v http://127.0.0.1:9307/readyz
+```
+
+### 页面执行重启后长时间未恢复
+
+正常等待时间为 30 至 45 秒，包括连接排空和 systemd 拉起。超过 90 秒检查 systemd 状态和启动日志。
+
+### 审计配置已保存但未生效
+
+点击“重启服务进程”。已保存和当前生效的 SQL 审计存储会在运行设置页面分别展示。
+
+### 端口无法连接
+
+检查 `ss -ltnp | grep 3307`、`cnf_proxy_setting.proxy_port`、系统防火墙和业务应用连接字符串。
+
+## 十一、当前版本边界
+
+- 单机部署，主机级高可用列入下一版本。
+- Prometheus 监控与告警列入下一版本，现有监控实例可继续运行。
+- 外部 KMS/HSM 列入下一版本。
+- 原生服务客户端 TLS 需要厂商或源码支持。
+- 原厂兼容性验收集缺失，不能以自建测试替代原厂认证。
+- ClickHouse 审计备份已支持本机和异地域加密归档；再次轮换审计密钥时需要同步处理 ClickHouse 历史 SQL 密文。
