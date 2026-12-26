@@ -44,6 +44,8 @@ PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true,
 
 ## Go 微服务
 
+用户已明确本轮不检查、不修改、不测试 13 个 Go 微服务的源码。范围仅保留已部署容器的运行状态、健康检查、3307 连接和监控验证。
+
 13 个 Go 微服务目前仍使用明文连接到 `127.0.0.1:3307`。
 
 对 `account-service` 二进制检查确认：
@@ -52,12 +54,14 @@ PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true,
 - 构造的 DSN 固定为 `user:password@tcp(host:port)/db?charset=utf8mb4&parseTime=true&loc=...`。
 - 没有 `DATABASE__PRIMARY__TLS` 配置，也没有向 DSN 添加 `tls=true` 的代码路径。
 
-因此，仅修改 Compose 环境无法启用 TLS，需要取得对应微服务源码并增加：
+因此，仅修改 Compose 环境无法启用 TLS。源码级 TLS 改造不属于本轮任务；如果未来单独立项，需要增加：
 
 1. CA 路径或 TLS 模式配置。
 2. `go-sql-driver/mysql` 的 `tls` DSN 参数或注册的自定义 TLS 配置。
 3. 启动时 CA 文件存在和主机名校验失败时的明确错误。
 4. 镜像构建、逐服务灰度、健康检查和回滚。
+
+在源码级改造被排除的情况下，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1` 必须保留。该限制不能通过修改 `jm` 或监控配置消除。
 
 ## 原生服务
 
@@ -67,7 +71,9 @@ PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true,
 
 以下条件全部满足前，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT` 必须保持 `1`：
 
-- Go 微服务全部使用 TLS DSN。
+- Go 微服务若未来纳入 TLS 改造，必须全部使用 TLS DSN。
 - PHP 项目完成持续流量观察。
 - `srun3d` 和原生服务具备 TLS 能力并完成迁移。
 - 回滚演练和连接级指标验证通过。
+
+当前轮次明确接受 Go 微服务保持明文连接，因此“全量强制前端 TLS”不在当前验收范围内。

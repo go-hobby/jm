@@ -274,3 +274,9 @@
 - 测试校验每条规则的触发阈值、`for` 持续时间、输出标签和注解。
 - 首次运行发现两处测试期望需要收紧：连接池告警只保留 `database` 标签，证书测试时间戳需落在 30 天窗口内；修正测试后未修改规则语义。
 - 目标机 `/usr/bin/promtool test rules /etc/prometheus/jm-alert-tests.yml` 返回 `SUCCESS`。
+
+### T5 范围调整
+
+- 用户明确 13 个 Go 微服务源码不检查、不修改、不测试。
+- T5 后续只保留 Go 容器的运行态健康、代理连接和监控验证；源码级 TLS 改造从当前任务移出。
+- 因现有 Go 二进制仍使用明文 DSN，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT` 继续保留，当前不宣称全量强制前端 TLS。
