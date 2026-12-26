@@ -4,7 +4,7 @@
 
 验证版本：`jm v2.0.0`
 
-生产二进制 SHA-256：`5fb75a3dc55963df940f1349ad9bff3f849a0c1b5443da7496b6d2b51ed94866`
+生产二进制 SHA-256：`67fc3bc5e414b7c72449c2f52a8ffb4703172c067a0d9ae5159adedee829398a`
 
 ## 一、代理 SQL 性能
 
@@ -138,7 +138,7 @@ dashboard
 
 ## 六、安装包验证
 
-- 本地安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，22 MiB，SHA-256 `110dd35862976564e1368d093bf41b8ca562f84f57a51ca64516185c3e60b6cb`。
+- 本地安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，22 MiB，SHA-256 `4835701f7c0f00d58b780fbcc7839117665d2c2e8c681812cb76f5c5d9abeb77`。
 - 安装包副本和 `.sha256` 已同步到目标机 `/srun3/backup/`，目标机 `sha256sum -c` 通过。
 - 解压后 `./bin/jm -version` 输出 `jm v2.0.0`，包内 `SHA256SUMS` 全部通过。
 - 在目标机执行 `JM_INSTALL_NO_START=1 ./deploy/install-jm.sh` 演练成功，输出安装版本和二进制 SHA-256。

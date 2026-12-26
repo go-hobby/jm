@@ -21,6 +21,7 @@ import (
 
 const maxAuditedSQLBytes = 1 << 20
 const defaultAuditRetentionDays = 7
+const defaultAuditBatchSize = 500
 const auditCleanupBatchSize = 5000
 const auditCleanupMaxBatches = 10
 
@@ -372,6 +373,7 @@ func (w *DatabaseWriter) run() {
 	defer close(w.done)
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
+	batchSize := auditBatchSizeFromEnv()
 	var sqlRecords []SQLRecord
 	var encryptionRecords []EncryptionRecord
 	flush := func() {
@@ -484,7 +486,7 @@ func (w *DatabaseWriter) run() {
 			if event.Encryption != nil {
 				encryptionRecords = append(encryptionRecords, *event.Encryption)
 			}
-			if len(sqlRecords)+len(encryptionRecords) >= 100 {
+			if len(sqlRecords)+len(encryptionRecords) >= batchSize {
 				flush()
 			}
 		case <-ticker.C:
@@ -493,6 +495,18 @@ func (w *DatabaseWriter) run() {
 			cleanup()
 		}
 	}
+}
+
+func auditBatchSizeFromEnv() int {
+	value := strings.TrimSpace(os.Getenv("JM_AUDIT_BATCH_SIZE"))
+	if value == "" {
+		return defaultAuditBatchSize
+	}
+	size, err := strconv.Atoi(value)
+	if err != nil || size < 1 || size > 5000 {
+		return defaultAuditBatchSize
+	}
+	return size
 }
 
 func (w *DatabaseWriter) spoolRecords(sqlRecords []SQLRecord, encryptionRecords []EncryptionRecord) error {

@@ -282,9 +282,11 @@ func openSqlDriver(dsn string) (*gorm.DB, error) {
 	newLogger := gormLog.New(
 		log.New(os.Stdout, "\r\n", log.LstdFlags),
 		gormLog.Config{
-			SlowThreshold: time.Second,
-			LogLevel:      gormLog.Info,
-			Colorful:      true,
+			SlowThreshold:             time.Second,
+			LogLevel:                  dataSafeGormLogLevel(),
+			Colorful:                  false,
+			ParameterizedQueries:      true,
+			IgnoreRecordNotFoundError: true,
 		},
 	)
 	gormDb, err := gorm.Open(gormMysql.Open(dsn), &gorm.Config{
@@ -316,6 +318,22 @@ func openSqlDriver(dsn string) (*gorm.DB, error) {
 		rawDb.SetMaxOpenConns(128)
 		rawDb.SetConnMaxLifetime(5 * time.Minute)
 		return gormDb, nil
+	}
+}
+
+func dataSafeGormLogLevel() gormLog.LogLevel {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("JM_DATASAFE_GORM_LOG_LEVEL")))
+	switch value {
+	case "silent":
+		return gormLog.Silent
+	case "error":
+		return gormLog.Error
+	case "info":
+		return gormLog.Info
+	case "debug":
+		return gormLog.Info
+	default:
+		return gormLog.Warn
 	}
 }
 

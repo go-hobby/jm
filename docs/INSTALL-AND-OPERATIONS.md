@@ -33,8 +33,8 @@ jm-v2.0.0-linux-amd64/
 本次整理产物：
 
 - 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，约 22 MiB
-- 二进制 SHA-256：`5fb75a3dc55963df940f1349ad9bff3f849a0c1b5443da7496b6d2b51ed94866`
-- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-capacity-20261227-043924/`
+- 二进制 SHA-256：`67fc3bc5e414b7c72449c2f52a8ffb4703172c067a0d9ae5159adedee829398a`
+- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-p0-20261227-050230/`
 
 ## 二、安装前准备
 
@@ -210,3 +210,16 @@ curl -v http://127.0.0.1:9307/readyz
 - 原生服务客户端 TLS 需要厂商或源码支持。
 - 原厂兼容性验收集缺失，不能以自建测试替代原厂认证。
 - ClickHouse 审计备份已支持本机和异地域加密归档；再次轮换审计密钥时需要同步处理 ClickHouse 历史 SQL 密文。
+
+## 十二、高级运行参数
+
+以下环境变量用于容量调优和故障排查：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `JM_DATASOURCE_MAX_POOL_SIZE` | 页面配置，初始 64 | 覆盖每个数据源的后端连接池上限 |
+| `JM_AUDIT_BATCH_SIZE` | 500 | 无损审计批量写入条数，范围 1 至 5000 |
+| `JM_DATASAFE_GORM_LOG_LEVEL` | warn | GORM SQL 日志级别，可设 silent、error、warn、info、debug |
+| `JM_AUDIT_RETENTION_DAYS` | 7 | SQL 与字段审计保留天数 |
+
+生产默认只记录慢 SQL 和错误。临时开启 `JM_DATASAFE_GORM_LOG_LEVEL=debug` 可排查 SQL 问题，排查完成后应恢复默认值。

@@ -552,7 +552,7 @@
 - Chrome 真实页面巡检中英文各 12 个主要页面，JavaScript 异常、网络失败和 HTTP 错误均为 0。补齐备份页“下次执行”动态翻译，英文页面无中文残留。
 - 页面功能覆盖安全总览、数据源、算法、策略、任务、备份、SQL 审计、运行设置、应用、用户、角色和授权管理。
 - 重写 2.0.0 安装包内容与 README，新增 `deploy/install-jm.sh`、`docs/INSTALL-AND-OPERATIONS.md`，包内包含当前二进制、systemd 单元、验收、MariaDB/ClickHouse 备份与异地拉取脚本。
-- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `110dd35862976564e1368d093bf41b8ca562f84f57a51ca64516185c3e60b6cb`，二进制 SHA-256 `5fb75a3dc55963df940f1349ad9bff3f849a0c1b5443da7496b6d2b51ed94866`，与当前生产二进制一致。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `4835701f7c0f00d58b780fbcc7839117665d2c2e8c681812cb76f5c5d9abeb77`，二进制 SHA-256 `67fc3bc5e414b7c72449c2f52a8ffb4703172c067a0d9ae5159adedee829398a`，与当前生产二进制一致。
 - 安装包及校验文件已复制到目标机 `/srun3/backup/`，`sha256sum -c` 与包内 `SHA256SUMS` 均通过，`install-jm.sh` 无重启安装演练成功。
 - 详细验证记录见 [verification-2026-12-27-current.md](verification-2026-12-27-current.md)。
 
@@ -575,3 +575,12 @@
 - 30 秒混合加密读写：`jm` 3,492.25 QPS、P99 3.504 ms，Java 2,106.65 QPS、P99 7.365 ms，`jm` QPS 为 Java 的 1.66x，双方 0 失败。
 - `jm` 最大 RSS 约 130 MiB，Java 约 631 MiB；`jm` 累计 CPU 时间更低。
 - 详细报告见 [sql-and-concurrency-compare-2026-12-27-final.md](sql-and-concurrency-compare-2026-12-27-final.md)。
+
+### P0 日志与无损审计优化
+
+- DataSafe GORM 生产日志默认从 Info 调整为 Warn，开启参数化查询日志、忽略正常空记录错误；支持 `JM_DATASAFE_GORM_LOG_LEVEL` 临时切回调试。
+- 部署后新进程普通 GORM SQL 日志数量为 0，慢 SQL 为 0。
+- 无损审计默认批量由 100 提升至 500，新增 `JM_AUDIT_BATCH_SIZE`，范围 1 至 5000。
+- 前端 TLS + 无损审计 64 并发极限测试，业务失败和审计丢弃均为 0，SQL 语句处理约 9,000 条/秒。
+- 极限持续混合负载下出现审计补偿积压，记录为后续写入并发和 ClickHouse 审计优化的主要目标。
+- 详细记录见 [p0-audit-capacity-2026-12-27.md](p0-audit-capacity-2026-12-27.md)。

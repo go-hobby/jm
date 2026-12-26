@@ -2,9 +2,25 @@ package gorm
 
 import (
 	goMysql "github.com/go-sql-driver/mysql"
+	gormLog "gorm.io/gorm/logger"
 	"strings"
 	"testing"
 )
+
+func TestDataSafeGormLogLevel(t *testing.T) {
+	t.Setenv("JM_DATASAFE_GORM_LOG_LEVEL", "")
+	if level := dataSafeGormLogLevel(); level != gormLog.Warn {
+		t.Fatalf("default log level = %v, want Warn", level)
+	}
+	t.Setenv("JM_DATASAFE_GORM_LOG_LEVEL", "debug")
+	if level := dataSafeGormLogLevel(); level != gormLog.Info {
+		t.Fatalf("debug log level = %v, want Info", level)
+	}
+	t.Setenv("JM_DATASAFE_GORM_LOG_LEVEL", "silent")
+	if level := dataSafeGormLogLevel(); level != gormLog.Silent {
+		t.Fatalf("silent log level = %v, want Silent", level)
+	}
+}
 
 func TestDriverName(t *testing.T) {
 	tests := map[string]string{
