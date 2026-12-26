@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,7 +171,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			Source: Source{
 				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL),
 				Username: source.Username, Password: source.Password, Type: "mysql",
-				Max: 64, Timeout: 5000,
+				Max: dataSourceMaxPoolSize(), Timeout: 5000,
 				Address: fmt.Sprintf("%s:%d", source.IP, source.Port), Schema: source.DBName,
 				TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
 				TLSVersion: strings.TrimSpace(source.TLSVersion),
@@ -323,6 +324,18 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	hash := sha256.Sum256(encoded)
 	snapshot.Version = hex.EncodeToString(hash[:])
 	return snapshot, nil
+}
+
+func dataSourceMaxPoolSize() int {
+	raw := strings.TrimSpace(os.Getenv("JM_DATASOURCE_MAX_POOL_SIZE"))
+	if raw == "" {
+		return 64
+	}
+	size, err := strconv.Atoi(raw)
+	if err != nil || size < 1 || size > 4096 {
+		return 64
+	}
+	return size
 }
 
 func addDataSafeEncryptor(target map[string]algorithm, source dataSafeAlgorithm) (string, error) {

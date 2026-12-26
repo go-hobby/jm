@@ -4,7 +4,7 @@
 
 验证版本：`jm v2.0.0`
 
-生产二进制 SHA-256：`9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`
+生产二进制 SHA-256：`8136d5728a12675db71848c13cbf42a6c0e70b6c974cd26c795032172f6262f8`
 
 ## 一、代理 SQL 性能
 
@@ -39,6 +39,15 @@
 | 事务更新查询回滚 `tx_rollback` | 3,429.0 | 4,477 µs | 6,002 µs | 7,836 µs | 0 |
 
 全部 9 类 SQL 在 4 并发和 16 并发下均为 0 失败，加密值、脱敏值和事务回滚结果校验通过。
+
+### 64 并发容量验证
+
+| 工作负载 | 语句数 | QPS | P99 | 失败 |
+| --- | ---: | ---: | ---: | ---: |
+| 加密点查 | 160,000 | 29,009.2 | 5,904 µs | 0 |
+| 加密等值查询 | 160,000 | 27,258.7 | 5,894 µs | 0 |
+
+生产用户表当前 43,790 行，超过 3 万用户目标。按 8,000 在线用户每人每秒 1 次查询计算，29,009 QPS 约为需求的 3.6 倍。完整容量模型和直接连接边界见 [capacity-8000-online-2026-12-27.md](capacity-8000-online-2026-12-27.md)。
 
 ### 生产代理只读抽样
 
@@ -129,8 +138,8 @@ dashboard
 
 ## 六、安装包验证
 
-- 本地安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，22 MiB，SHA-256 `d8e91300fd02f03ccaf32175e6ff898981c699fa5736075affc1ab6fdfcff005`。
+- 本地安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，22 MiB，SHA-256 `247b3de83155f0559826724093df463ab22b7b432a20bbd2bb9b33175d3101e7`。
 - 安装包副本和 `.sha256` 已同步到目标机 `/srun3/backup/`，目标机 `sha256sum -c` 通过。
 - 解压后 `./bin/jm -version` 输出 `jm v2.0.0`，包内 `SHA256SUMS` 全部通过。
-- 在目标机执行 `JM_INSTALL_NO_START=1 ./deploy/install-jm.sh` 演练成功，输出安装版本和二进制 SHA-256，生成回滚目录 `/srun3/backup/jm-install-20261227-043405/`。
-- 安装后 `/srun3/bin/jm` SHA-256 仍为 `9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`，服务保持 `active`、`ready`。
+- 在目标机执行 `JM_INSTALL_NO_START=1 ./deploy/install-jm.sh` 演练成功，输出安装版本和二进制 SHA-256。
+- 安装后 `/srun3/bin/jm` 与当前生产二进制一致，服务保持 `active`、`ready`。

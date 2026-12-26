@@ -552,6 +552,15 @@
 - Chrome 真实页面巡检中英文各 12 个主要页面，JavaScript 异常、网络失败和 HTTP 错误均为 0。补齐备份页“下次执行”动态翻译，英文页面无中文残留。
 - 页面功能覆盖安全总览、数据源、算法、策略、任务、备份、SQL 审计、运行设置、应用、用户、角色和授权管理。
 - 重写 2.0.0 安装包内容与 README，新增 `deploy/install-jm.sh`、`docs/INSTALL-AND-OPERATIONS.md`，包内包含当前二进制、systemd 单元、验收、MariaDB/ClickHouse 备份与异地拉取脚本。
-- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `d8e91300fd02f03ccaf32175e6ff898981c699fa5736075affc1ab6fdfcff005`，二进制 SHA-256 `9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`，与当前生产二进制一致。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `247b3de83155f0559826724093df463ab22b7b432a20bbd2bb9b33175d3101e7`，二进制 SHA-256 `8136d5728a12675db71848c13cbf42a6c0e70b6c974cd26c795032172f6262f8`，与当前生产二进制一致。
 - 安装包及校验文件已复制到目标机 `/srun3/backup/`，`sha256sum -c` 与包内 `SHA256SUMS` 均通过，`install-jm.sh` 无重启安装演练成功。
 - 详细验证记录见 [verification-2026-12-27-current.md](verification-2026-12-27-current.md)。
+
+### 8,000 在线容量验证与后端连接池可配置
+
+- 核对生产 `srun4k.users` 当前 43,790 行，满足 3 万用户规模。
+- 64 并发加密点查达到 29,009.2 QPS、P99 5,904 µs、0 失败；加密等值查询 27,258.7 QPS、P99 5,894 µs、0 失败。
+- 按 8,000 在线用户每人每秒 1 次查询计算，容量约 3.6 倍；每人每秒 2 次计算约 1.8 倍。
+- 明确容量模型基于业务应用连接池复用，不等同于 8,000 条直接数据库长连接。
+- 新增 `JM_DATASOURCE_MAX_POOL_SIZE`，默认 64，可配置范围 1 至 4096；生产 MariaDB 当前 `max_connections=151`。
+- 详细记录见 [capacity-8000-online-2026-12-27.md](capacity-8000-online-2026-12-27.md)。

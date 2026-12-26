@@ -33,8 +33,8 @@ jm-v2.0.0-linux-amd64/
 本次整理产物：
 
 - 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，约 22 MiB
-- 二进制 SHA-256：`9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`
-- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-final-20261227-042937/`
+- 二进制 SHA-256：`8136d5728a12675db71848c13cbf42a6c0e70b6c974cd26c795032172f6262f8`
+- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-capacity-20261227-043924/`
 
 ## 二、安装前准备
 

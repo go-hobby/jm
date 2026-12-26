@@ -201,7 +201,7 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`9952b0cdd3e5f84301a91121b83585322ea7ea39ac820ae9c2dde43cf47cd88c`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-final-20261227-042937/`
+- 当前部署最终版本 SHA-256：`8136d5728a12675db71848c13cbf42a6c0e70b6c974cd26c795032172f6262f8`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-capacity-20261227-043924/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
