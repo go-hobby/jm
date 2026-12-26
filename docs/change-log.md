@@ -166,3 +166,17 @@
 - 结构说明新增至 [code-structure.md](code-structure.md)。
 - 重构版本已部署到 `/srun3/bin/jm`，回滚副本位于 `/srun3/backup/jm-deploy-structure-refactor-20261226-234000/`。
 - 生产冒烟结果：明文和 TLS 客户端均查询到 43,790 个用户，仅新密钥可解密最新 SQL 审计，DataSafe HTTPS 返回 200，14 个容器健康、0 个异常，MariaDB、Redis 16382、`jm` 和 `srun3d` 均为 active。
+
+### DataSafe 独立模块目录调整
+
+- 用户指出根目录直接放置 `datasafe`、`datasafe-spa` 和 `embed.go` 不够清晰，要求参考独立 DataSafe 的形式继续优化。
+- 将 `datasafe/` 移动到 `modules/datasafe/`，保留独立 `go.mod` 和原有 `data-safe` import 路径，降低迁移风险。
+- 将 `datasafe-spa/` 移动为 `modules/datasafe/web/dist/`。
+- 将根目录 `embed.go` 移入 `modules/datasafe/web/embed.go`，由 DataSafe module 自己嵌入 SPA。
+- 根 `go.mod` 的本地 module 路径改为 `./modules/datasafe`。
+- `cmd/jm/runtime_support.go` 改用 `data-safe/web.Assets`，HTTP 静态前缀保持兼容。
+- 新增 `modules/datasafe/web/embed_test.go`，验证编译资源中能够读到 HTML 首页。
+- 更新根 Makefile、`.gitignore`、README、DataSafe 默认配置路径和 [code-structure.md](code-structure.md)。
+- 运行时仍由 `cmd/jm` 唯一入口同时启动代理和 DataSafe，没有增加第二个部署进程。
+- 根模块和 DataSafe 模块测试全部通过，Linux 构建 SHA-256 为 `3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`。
+- 已部署到目标机，回滚目录为 `/srun3/backup/jm-deploy-datasafe-module-20261226-234418/`。HTTPS 首页返回 200 且加载到嵌入 HTML，TLS 代理查询返回 43,790 个用户，MariaDB、Redis 16382、`jm` 和 `srun3d` 均为 active。

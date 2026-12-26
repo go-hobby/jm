@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	jmassets "github.com/go-hobby/jm"
 	"github.com/go-hobby/jm/internal/audit"
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
@@ -25,10 +24,11 @@ import (
 	dsmodel "data-safe/app/model"
 	"data-safe/route"
 	dsgorm "data-safe/utils/gorm"
+	"data-safe/web"
 )
 
 func startDataSafe(opts options) (*http.Server, error) {
-	router := route.InitApiRouterWithPrefix(jmassets.DataSafeSPA, "datasafe-spa")
+	router := route.InitApiRouterWithPrefix(web.Assets, "dist")
 	allowed, err := httpsecurity.ParseAllowedSources(os.Getenv("JM_DATASAFE_ALLOWED_CIDRS"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid JM_DATASAFE_ALLOWED_CIDRS: %w", err)

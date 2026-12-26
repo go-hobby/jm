@@ -139,7 +139,7 @@
 
 ### T9 代码结构优化
 
-状态：第一阶段已完成
+状态：前两阶段已完成
 
 - [x] 先保存当前生产化版本并固定全量测试基线
 - [x] 拆分 `cmd/jm` 中启动、迁移、备份和密钥维护模式，保持命令行参数和环境变量兼容
@@ -147,6 +147,8 @@
 - [x] 为代理会话、认证、查询改写和审计记录建立更清晰的内部边界
 - [x] 每完成一个纯结构调整步骤运行全量测试、竞态检测和构建校验
 - [x] 不改变现有数据库结构、配置格式、HTTP 路径、CLI 模式和错误语义
+- [x] 将 DataSafe 后端、迁移、路由和 SPA 统一归入 `modules/datasafe` 独立 module
+- [x] 移除根目录 DataSafe SPA 和 `embed.go`，整个仓库划分出清晰模块边界
 
 详细职责和后续约束见 [code-structure.md](code-structure.md)。
 
@@ -160,7 +162,7 @@
 
 ## 当前证据
 
-- 当前部署重构版本 SHA-256：`06260b6c758416b4a7fe0ec571aabb47ca602f44cafa1f0476e001467fb8d169`，回滚目录 `/srun3/backup/jm-deploy-structure-refactor-20261226-234000/`
+- 当前部署模块化版本 SHA-256：`3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`，回滚目录 `/srun3/backup/jm-deploy-datasafe-module-20261226-234418/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

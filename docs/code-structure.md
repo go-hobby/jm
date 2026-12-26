@@ -15,6 +15,24 @@
 | `migration_backup.go` | 迁移 JSONL 的 `.jmenc` 封装、材料化和安全清理 |
 | `batch_task.go` | DataSafe 全量加解密任务执行和迁移备份封装 |
 
+## DataSafe 模块 `modules/datasafe`
+
+DataSafe 使用独立 `go.mod`，后端、数据库迁移、路由和编译后的管理端 SPA 都归该模块所有。根模块通过 `replace data-safe => ./modules/datasafe` 引入，最终仍编译进单个 `jm` 可执行文件。
+
+| 路径 | 职责 |
+| --- | --- |
+| `app/controllers` | 管理端 API |
+| `app/model` | 配置、审计、策略、任务和报告模型 |
+| `app/backup` | DataSafe 逻辑备份与恢复 |
+| `app/taskrunner` | 批量任务调度接口 |
+| `bootstrap` | DataSafe 初始化和运行配置 |
+| `migrations` | 控制库结构迁移 |
+| `route` | Gin 路由和 API 注册 |
+| `web/dist` | 编译后的 SPA 静态资源 |
+| `web/embed.go` | SPA 的 `embed.FS` 入口 |
+
+根模块只通过 `data-safe/...` 依赖该模块，不能把 DataSafe 源码重新放回根目录。管理端 API、迁移和 SPA 的修改在 `modules/datasafe` 内完成。
+
 ## 审计模块 `internal/audit`
 
 | 文件 | 职责 |
@@ -49,3 +67,38 @@
 - `internal/audit/database.go` 从 946 行缩减到 679 行，密钥处理拆到 `crypto.go`，表结构迁移拆到 `schema.go`。
 - `internal/frontend/mysql/server.go` 从 572 行缩减到 443 行，认证、授权、刷新和后端连接拆到 `session_connection.go`。
 - 所有 Go 全量测试、竞态检测和 `go vet` 通过。
+
+## 2026-12-26 第二阶段结果
+
+```text
+jm/
+├── cmd/jm/
+├── internal/
+│   ├── audit/
+│   ├── backend/
+│   ├── frontend/mysql/
+│   └── ...
+├── modules/
+│   └── datasafe/
+│       ├── go.mod
+│       ├── app/
+│       ├── bootstrap/
+│       ├── migrations/
+│       ├── route/
+│       └── web/
+│           ├── embed.go
+│           └── dist/
+├── deploy/
+├── docs/
+├── test/
+├── tools/
+├── go.mod
+└── Makefile
+```
+
+- 原顶层 `datasafe/` 移动到 `modules/datasafe/`，保持独立 Go module。
+- 原顶层 `datasafe-spa/` 移动到 `modules/datasafe/web/dist/`。
+- 原根目录 `embed.go` 移动到 DataSafe 模块，资源嵌入由 DataSafe 自己负责。
+- 根模块不再持有 DataSafe 静态资源，只引用 `data-safe/web.Assets`。
+- 运行时仍只有一个 `cmd/jm` 入口和一个部署程序。
+- 目标机部署验证：DataSafe HTTPS 首页返回 200，嵌入 HTML 873 字节，TLS 代理查询仍返回 43,790 个用户；当前程序 SHA-256 `3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`。

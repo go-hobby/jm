@@ -9,6 +9,6 @@
 .idea/
 .coverage/
 *.test
-datasafe/cli/cli
-datasafe/srun4kEncryptionCli
-datasafe/encrypt.conf
+modules/datasafe/cli/cli
+modules/datasafe/srun4kEncryptionCli
+modules/datasafe/encrypt.conf

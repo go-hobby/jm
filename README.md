@@ -4,7 +4,7 @@
 
 ## 本机连接
 
-最终交付只有一个程序 `bin/jm`。同一进程同时启动 DataSafe 完整管理端、MySQL 加密代理、内存配置加载、审计和集群运行时。DataSafe 源码已经迁入本仓库 `datasafe/`，SPA 资源嵌入到 `jm` 二进制。
+最终交付只有一个程序 `bin/jm`。同一进程同时启动 DataSafe 完整管理端、MySQL 加密代理、内存配置加载、审计和集群运行时。DataSafe 作为独立 Go module 位于 `modules/datasafe/`，管理端源码、迁移、路由和编译后 SPA 均归该模块所有，并在编译时嵌入 `jm` 二进制。
 
 | MySQL 连接项 | 值 |
 | --- | --- |

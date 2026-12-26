@@ -167,7 +167,7 @@ func resolveEncryptConfPath() string {
 	if _, err := os.Stat("encrypt.conf"); err == nil {
 		return "encrypt.conf"
 	}
-	return "datasafe/encrypt.conf"
+	return "modules/datasafe/encrypt.conf"
 }
 
 func ZapLogHandler(entry zapcore.Entry) error {
