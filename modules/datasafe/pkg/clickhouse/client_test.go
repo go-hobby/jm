@@ -1,0 +1,89 @@
+package clickhouse
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestClientQueryAndInsert(t *testing.T) {
+	var requests []string
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		requests = append(requests, request.URL.Query().Get("query")+"|user="+request.Header.Get("X-ClickHouse-User")+"|key="+request.Header.Get("X-ClickHouse-Key"))
+		bodies = append(bodies, string(body))
+		if strings.HasPrefix(request.URL.Query().Get("query"), "SELECT 1") {
+			_, _ = writer.Write([]byte("1\n"))
+			return
+		}
+		_, _ = writer.Write([]byte("ok\n"))
+	}))
+	defer server.Close()
+
+	client, err := New(Config{
+		URL: server.URL, Database: "jm_audit", Username: "writer", Password: "secret", Timeout: 2_000_000_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.InsertJSONEachRow(context.Background(), "jm_sql_audit", nil, []byte("{\"id\":1}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("requests = %#v", requests)
+	}
+	if requests[0] != "SELECT 1 FORMAT TabSeparated|user=writer|key=secret" {
+		t.Fatalf("unexpected ping request %q", requests[0])
+	}
+	if !strings.Contains(requests[1], "INSERT INTO `jm_audit`.`jm_sql_audit` FORMAT JSONEachRow") {
+		t.Fatalf("unexpected insert request %q", requests[1])
+	}
+	if bodies[1] != "{\"id\":1}\n" {
+		t.Fatalf("insert body = %q", bodies[1])
+	}
+}
+
+func TestClientReportsHTTPFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Error(writer, "Code: 999. authentication failed", http.StatusForbidden)
+	}))
+	defer server.Close()
+	client, err := New(Config{URL: server.URL, Database: "jm_audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Ping(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestActiveConfigUsesRuntimeSetting(t *testing.T) {
+	t.Cleanup(ResetRuntimeConfigForTest)
+	t.Setenv(EnvURL, "http://env:8123")
+	SetRuntimeConfig(Config{Database: "jm_audit"})
+	if ActiveConfig().Enabled() {
+		t.Fatal("runtime MySQL setting must override ClickHouse environment")
+	}
+	SetRuntimeConfig(Config{URL: "http://runtime:8123", Database: "audit"})
+	if ActiveConfig().URL != "http://runtime:8123" {
+		t.Fatalf("active config = %+v", ActiveConfig())
+	}
+}
+
+func TestConfigRejectsInvalidURLAndDatabase(t *testing.T) {
+	for _, config := range []Config{
+		{URL: "clickhouse:9000", Database: "jm_audit"},
+		{URL: "http://127.0.0.1:8123", Database: "bad-name"},
+	} {
+		if err := config.Validate(); err == nil {
+			t.Fatalf("config %+v should fail", config)
+		}
+	}
+}

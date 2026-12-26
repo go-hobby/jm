@@ -35,12 +35,15 @@ check_equal() {
 printf 'jm single-node acceptance %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$temporary"
 
 for unit in srun-mariadb.service srun-jm.service srun3d.service srun-redis-16382.service \
-  srun-mariadb-backup.timer prometheus alertmanager node_exporter blackbox_exporter \
+  srun-mariadb-backup.timer clickhouse-server.service prometheus alertmanager node_exporter blackbox_exporter \
   jm-mysqld-exporter jm-redis-exporter; do
   check_equal "unit:$unit" "active" "$(systemctl is-active "$unit" 2>/dev/null || true)"
 done
 
 check_equal "jm-readyz" "ready" "$(curl -fsS --max-time 5 http://127.0.0.1:9307/readyz 2>/dev/null || true)"
+check_equal "clickhouse-http" "200" "$(
+  curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8123/ping 2>/dev/null || true
+)"
 check_equal "datasafe-https" "200" "$(
   curl --cacert /etc/jm/tls/ca.crt -fsS --max-time 5 -o /dev/null \
     -w '%{http_code}' https://192.168.0.34:8089/ 2>/dev/null || true

@@ -173,6 +173,11 @@ type cnfProxySetting struct {
 	CommandExecutorSize      int    `gorm:"column:command_executor_size;not null;default:0"`
 	ProxyServerVersion       string `gorm:"column:proxy_server_version;size:128;not null;default:''"`
 	ProxyServerVersionSuffix string `gorm:"column:proxy_server_version_suffix;size:255;not null;default:''"`
+	SQLAuditStorage          string `gorm:"column:sql_audit_storage;size:16;not null;default:'mysql'"`
+	ClickHouseURL            string `gorm:"column:clickhouse_url;size:512;not null;default:''"`
+	ClickHouseDatabase       string `gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
+	ClickHouseUsername       string `gorm:"column:clickhouse_username;size:128;not null;default:''"`
+	ClickHousePassword       string `gorm:"column:clickhouse_password;size:255;not null;default:''"`
 	CreatedUnix              int64  `gorm:"column:created_at;not null"`
 	UpdatedUnix              int64  `gorm:"column:updated_at;not null"`
 }

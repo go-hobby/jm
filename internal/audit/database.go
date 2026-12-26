@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"data-safe/pkg/clickhouse"
+
 	_ "github.com/go-sql-driver/mysql"
 )
 
@@ -75,22 +77,24 @@ type databaseEnvelope struct {
 // the client query path. If the audit database is unavailable, records are
 // counted as dropped and the proxy continues serving queries.
 type DatabaseWriter struct {
-	db             *sql.DB
-	queue          chan databaseEnvelope
-	spoolQueue     chan databaseEnvelope
-	done           chan struct{}
-	spoolDone      chan struct{}
-	Dropped        atomic.Uint64
-	Spooled        atomic.Uint64
-	cipher         *valueCipher
-	decryptCiphers []*valueCipher
-	encryptSQL     bool
-	backpressure   bool
-	spoolDir       string
-	retention      time.Duration
-	lastCleanup    time.Time
-	spoolSequence  atomic.Uint64
-	spoolMu        sync.Mutex
+	db               *sql.DB
+	queue            chan databaseEnvelope
+	spoolQueue       chan databaseEnvelope
+	done             chan struct{}
+	spoolDone        chan struct{}
+	Dropped          atomic.Uint64
+	Spooled          atomic.Uint64
+	cipher           *valueCipher
+	decryptCiphers   []*valueCipher
+	encryptSQL       bool
+	backpressure     bool
+	spoolDir         string
+	retention        time.Duration
+	lastCleanup      time.Time
+	spoolSequence    atomic.Uint64
+	spoolMu          sync.Mutex
+	clickHouse       *clickhouse.Client
+	clickHouseLastID atomic.Uint64
 }
 
 func (w *DatabaseWriter) SpoolQueueDepth() int {
@@ -205,6 +209,17 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 	}
 	retention := auditRetentionFromEnv()
 	queuePolicy := strings.ToLower(strings.TrimSpace(os.Getenv("JM_AUDIT_QUEUE_POLICY")))
+	clickHouseClient, err := clickhouse.New(clickhouse.ActiveConfig())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if clickHouseClient != nil {
+		if err := clickHouseClient.Ping(ctx); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("connect ClickHouse SQL audit database: %w", err)
+		}
+	}
 	writer := &DatabaseWriter{
 		db: db, queue: make(chan databaseEnvelope, 4096),
 		spoolQueue: make(chan databaseEnvelope, 131072),
@@ -212,6 +227,13 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		cipher: valueCrypt, decryptCiphers: valueCrypts,
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention,
+	}
+	if clickHouseClient != nil {
+		writer.clickHouse = clickHouseClient
+		if err := ensureClickHouseSQLAuditTable(ctx, clickHouseClient, auditRetentionDaysFromEnv()); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	go writer.run()
 	go writer.runSpool()
@@ -231,18 +253,26 @@ func (w *DatabaseWriter) encryptSQLText(value string) (string, error) {
 }
 
 func auditRetentionFromEnv() time.Duration {
-	value := strings.TrimSpace(os.Getenv("JM_AUDIT_RETENTION_DAYS"))
-	if value == "" {
-		return defaultAuditRetentionDays * 24 * time.Hour
-	}
-	days, err := strconv.Atoi(value)
-	if err != nil {
-		return defaultAuditRetentionDays * 24 * time.Hour
-	}
+	days := auditRetentionDaysFromEnv()
 	if days <= 0 {
 		return 0
 	}
 	return time.Duration(days) * 24 * time.Hour
+}
+
+func auditRetentionDaysFromEnv() int {
+	value := strings.TrimSpace(os.Getenv("JM_AUDIT_RETENTION_DAYS"))
+	if value == "" {
+		return defaultAuditRetentionDays
+	}
+	days, err := strconv.Atoi(value)
+	if err != nil {
+		return defaultAuditRetentionDays
+	}
+	if days <= 0 {
+		return 0
+	}
+	return days
 }
 
 func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
@@ -422,7 +452,11 @@ func (w *DatabaseWriter) run() {
 		}
 		w.lastCleanup = time.Now()
 		cutoff := time.Now().UTC().Add(-w.retention)
-		for _, table := range []string{"jm_sql_audit", "jm_encrypt_audit"} {
+		tables := []string{"jm_sql_audit", "jm_encrypt_audit"}
+		if w.clickHouse != nil {
+			tables = []string{"jm_encrypt_audit"}
+		}
+		for _, table := range tables {
 			for batch := 0; batch < auditCleanupMaxBatches; batch++ {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				result, err := w.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE created_at < ? ORDER BY id LIMIT ?", cutoff, auditCleanupBatchSize)
@@ -542,6 +576,9 @@ func (w *DatabaseWriter) readSpool(path string) ([]databaseEnvelope, error) {
 }
 
 func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
+	if w.clickHouse != nil {
+		return w.insertSQLClickHouse(records)
+	}
 	var query strings.Builder
 	query.WriteString("INSERT INTO jm_sql_audit(created_at,username,client_ip,transaction_id,transaction_seq,database_name,command,operation,technical,original_sql,executed_sql,success,error_message,duration_us,affected_rows,result_rows,process_pid,process_name,process_exe,process_command) VALUES ")
 	args := make([]any, 0, len(records)*20)

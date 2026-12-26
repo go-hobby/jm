@@ -494,3 +494,18 @@
 - 索引统计在默认、操作类型和失败状态筛选下分别降至约 31 毫秒、119 毫秒和 0.4 毫秒。
 - 启动迁移自动补齐索引，“显示事务控制/准备记录”总数改为两段索引统计。
 - 详细记录见 [sql-audit-performance-2026-12-27.md](sql-audit-performance-2026-12-27.md)。
+
+### SQL 执行记录支持 ClickHouse 运行设置
+
+- `cnf_proxy_setting` 新增 `sql_audit_storage`、ClickHouse 地址、数据库、用户名和密码字段，迁移版本 `202612270019_add_sql_audit_storage_settings`，默认保持 `mysql`。
+- 运行设置页面新增 SQL 审计存储类型与 ClickHouse 连接配置，支持中文、英文、密码不回显、保存时连通性测试和当前生效存储展示。
+- 新增无第三方驱动的 ClickHouse HTTP 客户端，SQL 审计写入、分页、总数、操作/状态/搜索筛选、事务批次和 7 天 TTL 均支持 ClickHouse。
+- 新增 `-mode migrate-sql-audit-clickhouse` 历史回填命令，按 MariaDB 自增 ID 水位幂等续传。
+- 目标机启用 ClickHouse 25.7.1 并创建 `jm_audit` 数据库和受限账号，密码只保存在 `/etc/jm/clickhouse.password`。
+- 切换前回填 284,501 条并补齐 566 条，MariaDB 与 ClickHouse 切换前均为 285,067 条。
+- 切换后 ClickHouse 持续接收新 SQL 审计，MariaDB 旧表冻结；代理错误、审计丢弃和补偿积压均为 0。
+- 真实读取验证默认分页加总数约 33 毫秒，带状态和操作筛选约 38 毫秒，SQL 密文解密成功。
+- 英文运行设置页补充“当前 SQL 审计存储”动态翻译规则，避免出现中文前缀残留。
+- 单机验收新增 ClickHouse 服务和 HTTP 检查，结果 `pass=29 fail=0`。
+- 最终生产二进制 SHA-256 `da785d9b3965bc2c7481434ac3f095cead9ca0757c9c40c6fe03b17dd8083ea8`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-clickhouse-final-20261227-040125/`。
+- 详细记录见 [sql-audit-clickhouse.md](sql-audit-clickhouse.md)。

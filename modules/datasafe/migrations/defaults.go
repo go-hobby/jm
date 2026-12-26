@@ -151,18 +151,17 @@ func seedProxyRuntimeSetting(db *gorm.DB) error {
 		return nil
 	}
 	now := time.Now().Unix()
-	setting := cnfProxySetting{
-		ID:                  1,
-		ProxyPort:           3307,
-		ProxyServerVersion:  "8.0.33",
-		ProxyServerVersionSuffix: "DataSafe 2.0.0",
-		SQLShow:             0,
-		SystemLogLevel:      "ERROR",
-		CommandExecutorSize: 0,
-		CreatedUnix:         now,
-		UpdatedUnix:         now,
+	setting := map[string]any{
+		"id":                          1,
+		"sql_show":                    0,
+		"system_log_level":            "ERROR",
+		"command_executor_size":       0,
+		"proxy_server_version":        "8.0.33",
+		"proxy_server_version_suffix": "DataSafe 2.0.0",
+		"created_at":                  now,
+		"updated_at":                  now,
 	}
-	if err := db.Create(&setting).Error; err != nil {
+	if err := db.Table("cnf_proxy_setting").Create(setting).Error; err != nil {
 		return fmt.Errorf("create default proxy runtime settings: %w", err)
 	}
 	return nil

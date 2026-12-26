@@ -5,6 +5,7 @@ import (
 	"data-safe/app/global/variable"
 	"data-safe/app/model"
 	"data-safe/migrations"
+	"data-safe/pkg/clickhouse"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,61 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func TestProxySettingClickHouseStorage(t *testing.T) {
+	t.Cleanup(clickhouse.ResetRuntimeConfigForTest)
+	clickhouse.ResetRuntimeConfigForTest()
+	clickhouseServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Query().Get("query") == "SELECT 1 FORMAT TabSeparated" {
+			_, _ = writer.Write([]byte("1\n"))
+			return
+		}
+		http.Error(writer, "unexpected query", http.StatusBadRequest)
+	}))
+	defer clickhouseServer.Close()
+	tempDir := t.TempDir()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(tempDir, "config.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Run(db); err != nil {
+		t.Fatal(err)
+	}
+	previousDB := variable.GormDb
+	variable.GormDb = db
+	t.Cleanup(func() {
+		variable.GormDb = previousDB
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	defaultSetting, err := model.LoadProxySetting()
+	if err != nil || defaultSetting.SQLAuditStorage != model.SQLAuditStorageMySQL {
+		t.Fatalf("default audit storage = %+v err=%v", defaultSetting, err)
+	}
+	payload := `{"proxy_port":3307,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"DataSafe 2.0.0","sql_audit_storage":"clickhouse","clickhouse_url":"` + clickhouseServer.URL + `","clickhouse_database":"jm_audit","clickhouse_username":"writer","clickhouse_password":"ch-secret-value"}`
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings", bytes.NewBufferString(payload))
+	context.Request.Header.Set("Content-Type", "application/json")
+	(&ProxySetting{}).Save(context)
+	if recorder.Code != http.StatusOK || !bytes.Contains(recorder.Body.Bytes(), []byte(`"code":200`)) {
+		t.Fatalf("save response = %d %s", recorder.Code, recorder.Body.String())
+	}
+	setting, err := model.LoadProxySetting()
+	if err != nil || setting.SQLAuditStorage != model.SQLAuditStorageClickHouse || setting.ClickHouseURL != clickhouseServer.URL || setting.ClickHousePassword != "ch-secret-value" {
+		t.Fatalf("saved setting = %+v err=%v", setting, err)
+	}
+	getRecorder := httptest.NewRecorder()
+	getContext, _ := gin.CreateTestContext(getRecorder)
+	getContext.Request = httptest.NewRequest(http.MethodGet, "/admin/proxy-settings", nil)
+	(&ProxySetting{}).Get(getContext)
+	if !bytes.Contains(getRecorder.Body.Bytes(), []byte(`"clickhouse_password_set":true`)) ||
+		bytes.Contains(getRecorder.Body.Bytes(), []byte("ch-secret-value")) {
+		t.Fatalf("get response leaked or missed password state: %s", getRecorder.Body.String())
+	}
+}
 
 func TestProxySettingSaveAndGet(t *testing.T) {
 	tempDir := t.TempDir()

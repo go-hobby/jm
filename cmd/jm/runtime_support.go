@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"data-safe/pkg/clickhouse"
 	"github.com/go-hobby/jm/internal/audit"
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
@@ -70,6 +71,18 @@ func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
 	if dsn == "" {
 		return nil
 	}
+	storage, err := dshost.LoadSQLAuditStorageSettings()
+	if err != nil {
+		return errors.New("load SQL audit storage settings: " + err.Error())
+	}
+	clickHouseConfig := clickhouse.Config{
+		Database: storage.Database, Username: storage.Username, Password: storage.Password,
+		Timeout: 10 * time.Second,
+	}
+	if storage.Backend == "clickhouse" {
+		clickHouseConfig.URL = storage.URL
+	}
+	clickhouse.SetRuntimeConfig(clickHouseConfig)
 	writer, err := audit.NewDatabaseWriter(ctx, dsn)
 	if err != nil {
 		return errors.New("initialize SQL audit writer: " + err.Error())

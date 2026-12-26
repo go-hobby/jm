@@ -2,6 +2,8 @@
 
 ## 启用
 
+SQL 执行记录可以存储在 MariaDB 或 ClickHouse。默认仍是 MariaDB，可在 DataSafe“运行设置”中切换，详见 [sql-audit-clickhouse.md](sql-audit-clickhouse.md)。字段加密审计始终保存在 MariaDB。
+
 当 `configSource: datasafe-db` 时，代理复用 `JM_DATASAFE_DSN` 写审计表。本地文件模式可单独设置 `JM_SQL_AUDIT_DSN`：
 
 ```sh

@@ -45,6 +45,11 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	if size > 100 {
 		size = 100
 	}
+	if client, enabled, err := clickHouseAuditClient(); err != nil {
+		return nil, 0, err
+	} else if enabled {
+		return SQLAuditRecord{}.listClickHouse(client, page, size, status, search, operation, len(includeTechnical) > 0 && includeTechnical[0])
+	}
 	filteredQuery := func() *gorm.DB {
 		query := variable.GormDb.Table("jm_sql_audit")
 		switch strings.ToUpper(strings.TrimSpace(operation)) {
@@ -103,6 +108,11 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 func (SQLAuditRecord) ListTransaction(transactionID string, limit int) ([]SQLAuditRecord, error) {
 	if limit < 1 || limit > 500 {
 		limit = 500
+	}
+	if client, enabled, err := clickHouseAuditClient(); err != nil {
+		return nil, err
+	} else if enabled {
+		return SQLAuditRecord{}.listTransactionClickHouse(client, transactionID, limit)
 	}
 	rows := make([]SQLAuditRecord, 0)
 	err := variable.GormDb.Table("jm_sql_audit").

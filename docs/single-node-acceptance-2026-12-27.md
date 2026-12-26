@@ -4,7 +4,7 @@
 
 部署边界：单台物理主机 `192.168.0.34`
 
-结果：**27 项通过，0 项失败**
+结果：**29 项通过，0 项失败**
 
 ## 执行方式
 
@@ -45,6 +45,8 @@
 - 代理 `/readyz=ready`
 - DataSafe HTTPS 返回 200
 - `jm_license_valid=1`
+- `clickhouse-server.service` 为 `active`
+- ClickHouse HTTP `/ping` 返回 200
 - MariaDB 客户端连接使用 TLSv1.3
 - SQL 审计原始/实际执行文本明文残留为 0
 - 物理 `icc` 活动连接数为 0
@@ -77,3 +79,10 @@
 - 原脚本已备份到 `/srun3/backup/jm-single-node-acceptance-20261227-032908/jm-single-node-acceptance`。
 - 安装仓库版本后，目标机脚本 SHA-256 为 `1022c01df08fdf780b80daf16d6d58f435432b3e4a2359ea6bbb3d2632c65a26`，与仓库一致。
 - 重新执行报告时间：`2026-12-26T19:29:10Z`，结果为 `summary pass=27 fail=0`，包含 `PASS license-valid`。
+
+## 2026-12-27 ClickHouse 验收更新
+
+- 新增 `clickhouse-server.service` 和 `clickhouse-http` 两项检查。
+- 旧脚本备份到 `/srun3/backup/jm-single-node-acceptance-20261227-040205/jm-single-node-acceptance`。
+- 安装后的脚本 SHA-256 为 `19e96a637035ca7b00db2abbc4b8efe36264ab6c7ae09f7d0270149a077e9c44`。
+- 最终执行结果：`summary pass=29 fail=0`。

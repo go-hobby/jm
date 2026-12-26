@@ -148,6 +148,31 @@ func ResetStrategyDataCount(ids []int64) error {
 	return variable.GormDb.Model(new(dsmodel.CnfStrategyModel)).Where("id IN ?", ids).Update("data_count", 0).Error
 }
 
+type SQLAuditStorageSettings struct {
+	Backend  string
+	URL      string
+	Database string
+	Username string
+	Password string
+}
+
+func LoadSQLAuditStorageSettings() (SQLAuditStorageSettings, error) {
+	if variable.GormDb == nil {
+		return SQLAuditStorageSettings{
+			Backend: dsmodel.SQLAuditStorageMySQL, Database: dsmodel.DefaultClickHouseDatabase,
+		}, nil
+	}
+	setting, err := dsmodel.LoadProxySetting()
+	if err != nil {
+		return SQLAuditStorageSettings{}, err
+	}
+	return SQLAuditStorageSettings{
+		Backend: setting.SQLAuditStorage, URL: setting.ClickHouseURL,
+		Database: setting.ClickHouseDatabase, Username: setting.ClickHouseUsername,
+		Password: setting.ClickHousePassword,
+	}, nil
+}
+
 type BatchReport struct {
 	Table       string
 	LogicColumn string

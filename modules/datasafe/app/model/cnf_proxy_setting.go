@@ -19,6 +19,10 @@ const (
 	MaxProxyServerVersionLength       = 64
 	MaxProxyServerVersionSuffixLength = 128
 	DefaultProxyPort                  = 3307
+
+	SQLAuditStorageMySQL      = "mysql"
+	SQLAuditStorageClickHouse = "clickhouse"
+	DefaultClickHouseDatabase = "jm_audit"
 )
 
 // CnfProxySettingModel stores runtime settings generated into global.yaml.
@@ -30,6 +34,11 @@ type CnfProxySettingModel struct {
 	CommandExecutorSize      int    `json:"command_executor_size" gorm:"column:command_executor_size;not null;default:0"`
 	ProxyServerVersion       string `json:"proxy_server_version" gorm:"column:proxy_server_version;size:128;not null;default:''"`
 	ProxyServerVersionSuffix string `json:"proxy_server_version_suffix" gorm:"column:proxy_server_version_suffix;size:255;not null;default:''"`
+	SQLAuditStorage          string `json:"sql_audit_storage" gorm:"column:sql_audit_storage;size:16;not null;default:'mysql'"`
+	ClickHouseURL            string `json:"clickhouse_url" gorm:"column:clickhouse_url;size:512;not null;default:''"`
+	ClickHouseDatabase       string `json:"clickhouse_database" gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
+	ClickHouseUsername       string `json:"clickhouse_username" gorm:"column:clickhouse_username;size:128;not null;default:''"`
+	ClickHousePassword       string `json:"-" gorm:"column:clickhouse_password;size:255;not null;default:''"`
 	CreatedAt                int64  `json:"created_at" gorm:"column:created_at;not null"`
 	UpdatedAt                int64  `json:"updated_at" gorm:"column:updated_at;not null"`
 }
@@ -47,6 +56,8 @@ func DefaultProxySetting() CnfProxySettingModel {
 		SQLShow:             0,
 		SystemLogLevel:      ProxyLogLevelError,
 		CommandExecutorSize: 0,
+		SQLAuditStorage:     SQLAuditStorageMySQL,
+		ClickHouseDatabase:  DefaultClickHouseDatabase,
 	}
 }
 
@@ -73,6 +84,10 @@ func LoadProxySetting() (CnfProxySettingModel, error) {
 	stored.ProxyPort = NormalizeProxyPort(stored.ProxyPort)
 	stored.ProxyServerVersion = NormalizeProxyServerVersion(stored.ProxyServerVersion)
 	stored.ProxyServerVersionSuffix = NormalizeProxyServerVersionSuffix(stored.ProxyServerVersionSuffix)
+	stored.SQLAuditStorage = NormalizeSQLAuditStorage(stored.SQLAuditStorage)
+	stored.ClickHouseURL = strings.TrimSpace(stored.ClickHouseURL)
+	stored.ClickHouseDatabase = NormalizeClickHouseDatabase(stored.ClickHouseDatabase)
+	stored.ClickHouseUsername = strings.TrimSpace(stored.ClickHouseUsername)
 	return stored, nil
 }
 
@@ -82,6 +97,10 @@ func SaveProxySetting(setting CnfProxySettingModel) error {
 	setting.SystemLogLevel = NormalizeProxyLogLevel(setting.SystemLogLevel)
 	setting.ProxyServerVersion = NormalizeProxyServerVersion(setting.ProxyServerVersion)
 	setting.ProxyServerVersionSuffix = NormalizeProxyServerVersionSuffix(setting.ProxyServerVersionSuffix)
+	setting.SQLAuditStorage = NormalizeSQLAuditStorage(setting.SQLAuditStorage)
+	setting.ClickHouseURL = strings.TrimSpace(setting.ClickHouseURL)
+	setting.ClickHouseDatabase = NormalizeClickHouseDatabase(setting.ClickHouseDatabase)
+	setting.ClickHouseUsername = strings.TrimSpace(setting.ClickHouseUsername)
 	now := time.Now().Unix()
 	var stored CnfProxySettingModel
 	err := variable.GormDb.Where("id = ?", 1).First(&stored).Error
@@ -132,4 +151,23 @@ func NormalizeProxyLogLevel(value string) string {
 	default:
 		return ProxyLogLevelError
 	}
+}
+
+func NormalizeSQLAuditStorage(value string) string {
+	if strings.EqualFold(strings.TrimSpace(value), SQLAuditStorageClickHouse) {
+		return SQLAuditStorageClickHouse
+	}
+	return SQLAuditStorageMySQL
+}
+
+func NormalizeClickHouseDatabase(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return DefaultClickHouseDatabase
+	}
+	runes := []rune(value)
+	if len(runes) > 64 {
+		return string(runes[:64])
+	}
+	return value
 }

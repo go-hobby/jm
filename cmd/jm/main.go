@@ -51,7 +51,7 @@ type options struct {
 
 func main() {
 	var opts options
-	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, decrypt-audit-value, backup-encrypt, or backup-decrypt")
+	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, decrypt-audit-value, migrate-sql-audit-clickhouse, backup-encrypt, or backup-decrypt")
 	flag.StringVar(&opts.conf, "conf", "", "optional proxy bootstrap directory")
 	flag.StringVar(&opts.listen, "listen", "", "optional MySQL proxy address; overrides the configured proxy port")
 	flag.StringVar(&opts.listenHost, "listen-host", envDefault("JM_PROXY_LISTEN_HOST", "127.0.0.1"), "MySQL proxy listen host when -listen is not set")
@@ -97,6 +97,12 @@ func main() {
 		err = runBackupDecrypt(opts)
 	case "rotate-audit-key":
 		err = runAuditKeyRotation()
+	case "migrate-sql-audit-clickhouse":
+		if licenseErr := dshost.ValidateLicense(); licenseErr != nil {
+			err = fmt.Errorf("license validation failed: %w", licenseErr)
+		} else {
+			err = runClickHouseAuditBackfill(opts)
+		}
 	case "decrypt-audit-value":
 		err = runDecryptAuditValue()
 	default:

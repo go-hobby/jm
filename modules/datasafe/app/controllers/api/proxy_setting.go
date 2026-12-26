@@ -1,10 +1,13 @@
 package api
 
 import (
+	"context"
 	"data-safe/app/global/consts"
 	"data-safe/app/model"
+	"data-safe/pkg/clickhouse"
 	"data-safe/utils/response"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +19,13 @@ type proxySettingPayload struct {
 	ProxyPort                int    `json:"proxy_port"`
 	ProxyServerVersion       string `json:"proxy_server_version"`
 	ProxyServerVersionSuffix string `json:"proxy_server_version_suffix"`
+	SQLAuditStorage          string `json:"sql_audit_storage"`
+	EffectiveSQLAuditStorage string `json:"effective_sql_audit_storage,omitempty"`
+	ClickHouseURL            string `json:"clickhouse_url"`
+	ClickHouseDatabase       string `json:"clickhouse_database"`
+	ClickHouseUsername       string `json:"clickhouse_username"`
+	ClickHousePassword       string `json:"clickhouse_password,omitempty"`
+	ClickHousePasswordSet    bool   `json:"clickhouse_password_set"`
 }
 
 func (*ProxySetting) Get(c *gin.Context) {
@@ -49,6 +59,14 @@ func (*ProxySetting) Save(c *gin.Context) {
 		return
 	}
 	params.ProxyServerVersionSuffix = model.NormalizeProxyServerVersionSuffix(params.ProxyServerVersionSuffix)
+	params.SQLAuditStorage = model.NormalizeSQLAuditStorage(params.SQLAuditStorage)
+	params.ClickHouseURL = strings.TrimSpace(params.ClickHouseURL)
+	params.ClickHouseDatabase = model.NormalizeClickHouseDatabase(params.ClickHouseDatabase)
+	params.ClickHouseUsername = strings.TrimSpace(params.ClickHouseUsername)
+	if len(params.ClickHouseURL) > 512 || len(params.ClickHouseUsername) > 128 || len(params.ClickHousePassword) > 255 {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, "ClickHouse 连接参数长度超出限制", "")
+		return
+	}
 	setting, err := model.LoadProxySetting()
 	if err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "读取运行设置失败", "")
@@ -59,6 +77,31 @@ func (*ProxySetting) Save(c *gin.Context) {
 	}
 	setting.ProxyServerVersion = params.ProxyServerVersion
 	setting.ProxyServerVersionSuffix = params.ProxyServerVersionSuffix
+	setting.SQLAuditStorage = params.SQLAuditStorage
+	setting.ClickHouseURL = params.ClickHouseURL
+	setting.ClickHouseDatabase = params.ClickHouseDatabase
+	setting.ClickHouseUsername = params.ClickHouseUsername
+	if params.ClickHousePassword != "" {
+		setting.ClickHousePassword = params.ClickHousePassword
+	}
+	if setting.SQLAuditStorage == model.SQLAuditStorageClickHouse {
+		client, err := clickhouse.New(clickhouse.Config{
+			URL: setting.ClickHouseURL, Database: setting.ClickHouseDatabase,
+			Username: setting.ClickHouseUsername, Password: setting.ClickHousePassword,
+			Timeout: 5 * time.Second,
+		})
+		if err != nil {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, "ClickHouse 配置格式错误："+err.Error(), "")
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		err = client.Ping(ctx)
+		cancel()
+		if err != nil {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, "ClickHouse 连接测试失败："+err.Error(), "")
+			return
+		}
+	}
 	if err := model.SaveProxySetting(setting); err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "保存运行设置失败", "")
 		return
@@ -76,7 +119,20 @@ func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayloa
 		ProxyPort:                setting.ProxyPort,
 		ProxyServerVersion:       setting.ProxyServerVersion,
 		ProxyServerVersionSuffix: setting.ProxyServerVersionSuffix,
+		SQLAuditStorage:          setting.SQLAuditStorage,
+		EffectiveSQLAuditStorage: effectiveSQLAuditStorage(),
+		ClickHouseURL:            setting.ClickHouseURL,
+		ClickHouseDatabase:       setting.ClickHouseDatabase,
+		ClickHouseUsername:       setting.ClickHouseUsername,
+		ClickHousePasswordSet:    setting.ClickHousePassword != "",
 	}
+}
+
+func effectiveSQLAuditStorage() string {
+	if clickhouse.ActiveConfig().Enabled() {
+		return model.SQLAuditStorageClickHouse
+	}
+	return model.SQLAuditStorageMySQL
 }
 
 func isValidProxyServerVersion(value string) bool {

@@ -175,6 +175,23 @@ var registeredMigrations = []migration{
 				UpdateColumn("proxy_server_version_suffix", "DataSafe 2.0.0").Error
 		},
 	},
+	{
+		version:     "202612270019_add_sql_audit_storage_settings",
+		description: "add selectable SQL audit storage settings with MySQL default",
+		up: func(db *gorm.DB) error {
+			for _, field := range []string{"SQLAuditStorage", "ClickHouseURL", "ClickHouseDatabase", "ClickHouseUsername", "ClickHousePassword"} {
+				if err := addColumnIfMissing(db, &cnfProxySetting{}, field); err != nil {
+					return err
+				}
+			}
+			return db.Model(&cnfProxySetting{}).
+				Where("id = ? AND (sql_audit_storage IS NULL OR sql_audit_storage = '')", 1).
+				Updates(map[string]any{
+					"sql_audit_storage":   "mysql",
+					"clickhouse_database": "jm_audit",
+				}).Error
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {
