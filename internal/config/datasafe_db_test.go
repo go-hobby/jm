@@ -17,7 +17,7 @@ func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
 			{ID: 11, DataSourceID: 1, Table: "users", Columns: "email", AlgoID: 2, Status: 1, AlgoType: 2, ReplaceChar: "salt"},
 		},
 		Apps:     []dataSafeApp{{ID: 1, Username: "root1", Password: "root", Name: "app", DataSourceID: 1, DataSourceIDsJSON: sql.NullString{String: "[1]", Valid: true}}},
-		Settings: dataSafeSettings{Version: "8.0.33", Suffix: "jm", LogLevel: "ERROR"},
+		Settings: dataSafeSettings{Version: "8.0.33", Suffix: "jm 2.0.0"},
 	}
 	cluster := Cluster{NodeID: "node-1", ConfigSource: "datasafe-db"}
 	snapshot, err := buildDataSafeSnapshot(rows, &cluster)
@@ -26,6 +26,10 @@ func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
 	}
 	if snapshot.DB["test"] == nil || snapshot.Global.Cluster.ConfigSource != "datasafe-db" {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	if snapshot.Global.Props["proxy-server-version"] != "8.0.33" ||
+		snapshot.Global.Props["proxy-server-version-suffix"] != "jm 2.0.0" {
+		t.Fatalf("proxy version settings were not preserved: %+v", snapshot.Global.Props)
 	}
 	if !snapshot.DB["test"].Source.TLS || snapshot.DB["test"].Source.CAPath != "/etc/ssl/mysql-ca.pem" || snapshot.DB["test"].Source.TLSVersion != "TLSv1.2" {
 		t.Fatalf("data source TLS settings were not preserved: %+v", snapshot.DB["test"].Source)

@@ -13,9 +13,6 @@ import (
 type ProxySetting struct{}
 
 type proxySettingPayload struct {
-	SQLShow                  bool   `json:"sql_show"`
-	SystemLogLevel           string `json:"system_log_level"`
-	CommandExecutorSize      int    `json:"command_executor_size"`
 	ProxyServerVersion       string `json:"proxy_server_version"`
 	ProxyServerVersionSuffix string `json:"proxy_server_version_suffix"`
 }
@@ -35,15 +32,6 @@ func (*ProxySetting) Save(c *gin.Context) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "参数格式错误", "")
 		return
 	}
-	params.SystemLogLevel = strings.ToUpper(strings.TrimSpace(params.SystemLogLevel))
-	if !isValidProxyLogLevel(params.SystemLogLevel) {
-		response.Fail(c, consts.ValidatorParamsCheckFailCode, "系统日志级别仅支持 ERROR、WARN、INFO、DEBUG", "")
-		return
-	}
-	if params.CommandExecutorSize < 0 || params.CommandExecutorSize > model.MaxProxyCommandExecutorSize {
-		response.Fail(c, consts.ValidatorParamsCheckFailCode, "命令线程数必须在 0 到 2048 之间", "")
-		return
-	}
 	params.ProxyServerVersion = strings.TrimSpace(params.ProxyServerVersion)
 	if !isValidProxyServerVersion(params.ProxyServerVersion) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "服务器版本文案仅支持不超过64个可见 ASCII 字符", "")
@@ -56,13 +44,13 @@ func (*ProxySetting) Save(c *gin.Context) {
 		return
 	}
 	params.ProxyServerVersionSuffix = model.NormalizeProxyServerVersionSuffix(params.ProxyServerVersionSuffix)
-	setting := model.CnfProxySettingModel{
-		SQLShow:                  boolToInt8(params.SQLShow),
-		SystemLogLevel:           params.SystemLogLevel,
-		CommandExecutorSize:      params.CommandExecutorSize,
-		ProxyServerVersion:       params.ProxyServerVersion,
-		ProxyServerVersionSuffix: params.ProxyServerVersionSuffix,
+	setting, err := model.LoadProxySetting()
+	if err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "读取运行设置失败", "")
+		return
 	}
+	setting.ProxyServerVersion = params.ProxyServerVersion
+	setting.ProxyServerVersionSuffix = params.ProxyServerVersionSuffix
 	if err := model.SaveProxySetting(setting); err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "保存运行设置失败", "")
 		return
@@ -77,9 +65,6 @@ func (*ProxySetting) Save(c *gin.Context) {
 
 func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayload {
 	return proxySettingPayload{
-		SQLShow:                  setting.SQLShow == 1,
-		SystemLogLevel:           setting.SystemLogLevel,
-		CommandExecutorSize:      setting.CommandExecutorSize,
 		ProxyServerVersion:       setting.ProxyServerVersion,
 		ProxyServerVersionSuffix: setting.ProxyServerVersionSuffix,
 	}
@@ -107,20 +92,4 @@ func isValidProxyServerVersionSuffix(value string) bool {
 		}
 	}
 	return true
-}
-
-func isValidProxyLogLevel(value string) bool {
-	switch value {
-	case model.ProxyLogLevelError, model.ProxyLogLevelWarn, model.ProxyLogLevelInfo, model.ProxyLogLevelDebug:
-		return true
-	default:
-		return false
-	}
-}
-
-func boolToInt8(value bool) int8 {
-	if value {
-		return 1
-	}
-	return 0
 }

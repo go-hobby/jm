@@ -332,9 +332,6 @@ func (r *Restart) publish(c *gin.Context, options proxyPublishOptions) {
 			Users: make([]User, 0),
 		},
 		Props: map[string]any{
-			"sql-show":                     proxySetting.SQLShow == 1,
-			"system-log-level":             proxySetting.SystemLogLevel,
-			"proxy-command-executor-size":  proxySetting.CommandExecutorSize,
 			"proxy-frontend-executor-size": proxyTuning.FrontendExecutorSize,
 			"proxy-server-version":         proxySetting.ProxyServerVersion,
 			"proxy-server-version-suffix":  proxySetting.ProxyServerVersionSuffix,

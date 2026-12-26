@@ -76,14 +76,16 @@ func TestReloadProxyOnStartupGeneratesConfigAndRestartsLocalProxy(t *testing.T) 
 		t.Fatalf("read global.yaml: %v", err)
 	}
 	for _, expected := range []string{
-		"sql-show: true",
-		"system-log-level: INFO",
-		"proxy-command-executor-size: 300",
 		"proxy-server-version: 5.7.22-SrunDataSecurity 1.4.3",
 		"proxy-server-version-suffix: ShardingSphere-Proxy {proxyVersion}",
 	} {
 		if !strings.Contains(string(content), expected) {
 			t.Fatalf("global.yaml does not contain %q:\n%s", expected, content)
+		}
+	}
+	for _, retired := range []string{"sql-show:", "system-log-level:", "proxy-command-executor-size:"} {
+		if strings.Contains(string(content), retired) {
+			t.Fatalf("global.yaml still contains retired setting %q:\n%s", retired, content)
 		}
 	}
 }

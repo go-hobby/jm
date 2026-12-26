@@ -372,3 +372,15 @@
 - 早期 24 小时任务运行 1 小时 37 分 53 秒且无错误，结果归档到 `/var/lib/jm-soak-pre-final-20261227-013959/`。
 - 最终生产二进制 24 小时任务已于 2026-12-27 01:40:40 CST 重新启动，预计 2026-12-28 01:40:40 CST 结束。
 - 详细演练记录见 [audit-fault-drill-2026-12-27.md](audit-fault-drill-2026-12-27.md)。
+
+### DataSafe 运行设置清理与页面优化
+
+- 核对后确认 SQL 日志、系统日志级别、命令线程数在统一 Go 代理中没有对应实现，从运行设置页面和管理 API 返回中移除。
+- 运行设置页面只保留实际生效的 Proxy 基础版本号和后缀，默认值修正为 `8.0.33` 和 `jm 2.0.0`，并增加当前最终握手版本预览。
+- 统一 Go 配置加载只读取 `proxy_server_version` 和 `proxy_server_version_suffix`，不再把无效日志和线程字段写入运行时属性。
+- 生成的兼容 global.yaml 不再包含 `sql-show`、`system-log-level`、`proxy-command-executor-size`。
+- 数据库中的旧列暂时保留为兼容字段，不再暴露给页面，也不再参与运行时配置摘要。
+- 页面导航将 `Dashboard` 改为“安全总览”，`License授权` 改为“授权管理”；重载提示改为当前统一代理的真实行为。
+- 前端仓库新建并推送分支 `feature/runtime-settings-cleanup`，提交 `7804fbd`、`1f38614`，未提交自动生成的 `package-lock.json`。
+- 重新构建嵌入 SPA，新增 API、配置、模型和页面编译测试均通过。
+- 新生产二进制 SHA-256 `5838b991d26c924640aaa65981260b8291e591a4df7b90ea32ba96889e07c7b7`，安装包 SHA-256 `14c2c972f7258c257ffec5d1442eac88da03111829e7b5e12ef401059d875e91`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui2-20261227-015022/`。

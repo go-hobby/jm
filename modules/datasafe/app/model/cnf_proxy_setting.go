@@ -36,8 +36,8 @@ func (*CnfProxySettingModel) TableName() string {
 	return "cnf_proxy_setting"
 }
 
-// DefaultProxySetting returns safe defaults: SQL logging disabled, component
-// logging limited to errors, and automatic command executor sizing.
+// DefaultProxySetting keeps legacy Java-column defaults while the unified
+// proxy only consumes the two version display fields.
 func DefaultProxySetting() CnfProxySettingModel {
 	return CnfProxySettingModel{
 		ID:                  1,

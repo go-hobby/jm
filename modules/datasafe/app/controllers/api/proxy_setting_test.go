@@ -42,7 +42,7 @@ func TestProxySettingSaveAndGet(t *testing.T) {
 	saveRecorder := httptest.NewRecorder()
 	saveContext, _ := gin.CreateTestContext(saveRecorder)
 	saveContext.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings",
-		bytes.NewBufferString(`{"sql_show":true,"system_log_level":"INFO","command_executor_size":260,"proxy_server_version":"5.7.22-SrunDataSecurity 1.4.3","proxy_server_version_suffix":"-ShardingSphere-Proxy {proxyVersion}"}`))
+		bytes.NewBufferString(`{"sql_show":true,"system_log_level":"INFO","command_executor_size":260,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"-jm 2.0.0"}`))
 	saveContext.Request.Header.Set("Content-Type", "application/json")
 	(&ProxySetting{}).Save(saveContext)
 	if saveRecorder.Code != http.StatusOK {
@@ -56,24 +56,29 @@ func TestProxySettingSaveAndGet(t *testing.T) {
 	if getRecorder.Code != http.StatusOK {
 		t.Fatalf("get status code = %d, body = %s", getRecorder.Code, getRecorder.Body.String())
 	}
+	for _, retired := range []string{"sql_show", "system_log_level", "command_executor_size"} {
+		if bytes.Contains(getRecorder.Body.Bytes(), []byte(retired)) {
+			t.Fatalf("retired setting %q returned by API: %s", retired, getRecorder.Body.String())
+		}
+	}
 
 	setting, err := model.LoadProxySetting()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setting.SQLShow != 1 || setting.SystemLogLevel != model.ProxyLogLevelInfo || setting.CommandExecutorSize != 260 ||
-		setting.ProxyServerVersion != "5.7.22-SrunDataSecurity 1.4.3" ||
-		setting.ProxyServerVersionSuffix != "ShardingSphere-Proxy {proxyVersion}" {
+	if setting.SQLShow != 0 || setting.SystemLogLevel != model.ProxyLogLevelError || setting.CommandExecutorSize != 0 ||
+		setting.ProxyServerVersion != "8.0.33" ||
+		setting.ProxyServerVersionSuffix != "jm 2.0.0" {
 		t.Fatalf("unexpected saved proxy setting: %#v", setting)
 	}
 }
 
-func TestProxySettingRejectsInvalidLogLevel(t *testing.T) {
+func TestProxySettingRejectsInvalidVersion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
 	context.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings",
-		bytes.NewBufferString(`{"sql_show":false,"system_log_level":"INVALID","command_executor_size":0}`))
+		bytes.NewBufferString(`{"proxy_server_version":"8.0.33-非法字符"}`))
 	context.Request.Header.Set("Content-Type", "application/json")
 	(&ProxySetting{}).Save(context)
 

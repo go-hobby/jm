@@ -42,9 +42,7 @@ type dataSafeApp struct {
 	WhiteList, BlackList     sql.NullString
 }
 type dataSafeSettings struct {
-	Version, Suffix, LogLevel string
-	SQLShow                   bool
-	CommandExecutors          int
+	Version, Suffix string
 }
 type dataSafeRows struct {
 	Sources    []dataSafeSource
@@ -131,17 +129,15 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe applications: %w", err)
 	}
-	settingRows, err := db.QueryContext(ctx, "SELECT sql_show,system_log_level,proxy_server_version,proxy_server_version_suffix,command_executor_size FROM cnf_proxy_setting WHERE id=1")
+	settingRows, err := db.QueryContext(ctx, "SELECT proxy_server_version,proxy_server_version_suffix FROM cnf_proxy_setting WHERE id=1")
 	if err != nil {
 		return result, fmt.Errorf("read DataSafe proxy settings: %w", err)
 	}
 	defer settingRows.Close()
 	if settingRows.Next() {
-		var show int
-		if err := settingRows.Scan(&show, &result.Settings.LogLevel, &result.Settings.Version, &result.Settings.Suffix, &result.Settings.CommandExecutors); err != nil {
+		if err := settingRows.Scan(&result.Settings.Version, &result.Settings.Suffix); err != nil {
 			return result, err
 		}
-		result.Settings.SQLShow = show != 0
 	}
 	if err := settingRows.Err(); err != nil {
 		return result, err
@@ -267,12 +263,8 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	}
 	snapshot := &Snapshot{DB: databases}
 	settings := input.Settings
-	if settings.LogLevel == "" {
-		settings.LogLevel = "ERROR"
-	}
 	snapshot.Global.Props = map[string]string{
 		"proxy-server-version": settings.Version, "proxy-server-version-suffix": settings.Suffix,
-		"system-log-level": settings.LogLevel,
 	}
 	if localCluster != nil {
 		snapshot.Global.Cluster = *localCluster
