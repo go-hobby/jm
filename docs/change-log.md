@@ -441,9 +441,13 @@
 - 前端增加中英文切换，记住 `jm-locale`，覆盖登录、导航、页面、表格、表单、校验、弹窗、通知和 ECharts。
 - 英文巡检覆盖 15 个页面和 10 类弹窗，除用户录入数据外无残留中文；中文界面保持完整。
 - 登录页移除右下角“jm 统一安全代理 · DataSafe 管理控制台”。
+- 页面产品文案移除项目代号 `jm`，统一使用“加密代理”“代理服务”等名称。
+- 新增迁移 `202612270018_normalize_proxy_version_suffix`，新安装默认握手后缀为 `DataSafe 2.0.0`。
+- 自动扫描全部中文界面文案并通过英文翻译函数校验，除货币大写转换工具外缺失数为 0。重新验证策略配置弹窗，`Encrypted fields` 等英文显示正确。
+- 英文 15 个页面检查 `jm` 和中文残留均为 0。
 - 根页面增加禁止缓存头，哈希静态资源使用 immutable 缓存。
 - 按用户要求取消历史 SQL 审计补加密。启动时不再扫描 `jm_sql_audit`，只加密新写入的审计内容。
 - 移除补加密状态表和额外权限，修复 24.7 万条审计记录下启动全表扫描超时的问题。
-- 生产二进制 SHA-256 `00c4641cd012448b3f11ea6f0ef48685af3d9e1754a3f1c734f03b142efb09f9`，安装包 SHA-256 `b811e3a7a2422b5d4ab18b03d1b196a66664451a02a9e38d61a472d1cd8da57f`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-permission-i18n-20261227-030253/`。
+- 最终生产二进制 SHA-256 `d96ed4f709b77902c88dad0e9cdc3221a4b9daebfb70853aa0b511c57350d259`，安装包 SHA-256 `13289e3b95f86af16e0e4a6ca94f46d2fbfb8f380b2ad1409f3a91bd26e7c6cf`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-brand-fix-20261227-031608/`。
 - 目标机单机验收 `pass=27 fail=0`，经代理查询 `users=43,790`，错误、重载错误和审计丢弃均为 0。
 - 详细记录见 [datasafe-permission-and-i18n-2026-12-27.md](datasafe-permission-and-i18n-2026-12-27.md)。

@@ -71,6 +71,13 @@ func TestRunWithSQLite(t *testing.T) {
 	assertRowCount(t, db, &ssUser{}, 1)
 	assertRowCount(t, db, &schemaMigrationRecord{}, int64(len(registeredMigrations)))
 	assertUnifiedRoleNavigation(t, db)
+	var proxySetting cnfProxySetting
+	if err := db.First(&proxySetting, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if proxySetting.ProxyServerVersion != "8.0.33" || proxySetting.ProxyServerVersionSuffix != "DataSafe 2.0.0" {
+		t.Fatalf("default proxy version = %q suffix=%q", proxySetting.ProxyServerVersion, proxySetting.ProxyServerVersionSuffix)
+	}
 
 	var algorithms []cnfAlgo
 	if err := db.Order("id").Find(&algorithms).Error; err != nil {
@@ -106,6 +113,31 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 	if strings.Contains(","+administratorPermission.MenuIDs+",", ",46,") {
 		t.Fatalf("ordinary administrator unexpectedly has SQL execute permission: %s", administratorPermission.MenuIDs)
+	}
+}
+
+func TestRunNormalizesLegacyProxyVersionSuffix(t *testing.T) {
+	db := openSQLiteTestDB(t)
+	if err := Run(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&cnfProxySetting{}).Where("id = ?", 1).
+		Update("proxy_server_version_suffix", "jm 2.0.0").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("version = ?", "202612270018_normalize_proxy_version_suffix").
+		Delete(&schemaMigrationRecord{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(db); err != nil {
+		t.Fatal(err)
+	}
+	var setting cnfProxySetting
+	if err := db.First(&setting, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if setting.ProxyServerVersionSuffix != "DataSafe 2.0.0" {
+		t.Fatalf("normalized suffix = %q", setting.ProxyServerVersionSuffix)
 	}
 }
 

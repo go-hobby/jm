@@ -9,6 +9,7 @@
 ### 数据迁移
 
 - 新增迁移 `202612270017_unify_role_permission_navigation`。
+- 新增迁移 `202612270018_normalize_proxy_version_suffix`，新安装默认握手后缀为 `DataSafe 2.0.0`，已有 `jm 2.0.0` 后缀自动规范化。
 - 迁移会更新现有数据库中的 `rabc_menu`，不是只修改新安装默认值。
 - `Dashboard` 更新为“安全总览”。
 - `角色权限` 更新为“角色管理”，并修正为导航菜单。
@@ -59,6 +60,7 @@
 ## 登录页调整
 
 - 移除登录页右侧底部的 `jm 统一安全代理 · DataSafe 管理控制台`。
+- 页面产品文案不再显示项目代号 `jm`，统一使用“加密代理”“代理服务”等产品名称。
 - 保留企业级数据库安全代理标题、说明和三项真实能力介绍。
 - 登录页右上角增加语言切换。
 - 中文版权文案为“版权 © 2026 深澜软件”，英文为 `Copyright © 2026 Srun Software`。
@@ -91,10 +93,10 @@
 
 ## 部署
 
-- 生产二进制 SHA-256：`00c4641cd012448b3f11ea6f0ef48685af3d9e1754a3f1c734f03b142efb09f9`。
-- 安装包 SHA-256：`b811e3a7a2422b5d4ab18b03d1b196a66664451a02a9e38d61a472d1cd8da57f`。
-- 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-permission-i18n-20261227-030253/`。
-- 生产入口资源：`assets/index.d36e5f20.js`。
+- 生产二进制 SHA-256：`d96ed4f709b77902c88dad0e9cdc3221a4b9daebfb70853aa0b511c57350d259`。
+- 安装包 SHA-256：`13289e3b95f86af16e0e4a6ca94f46d2fbfb8f380b2ad1409f3a91bd26e7c6cf`。
+- 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-brand-fix-20261227-031608/`。
+- 生产入口资源：`assets/index.cd6179e7.js`。
 - 根页面响应包含 `no-store, no-cache, must-revalidate`。
 - `srun-jm.service` 为 `active`，`/readyz=ready`。
 - 经代理查询 `srun4k.users` 返回 43,790 行。

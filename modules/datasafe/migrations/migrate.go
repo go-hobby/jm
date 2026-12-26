@@ -166,6 +166,15 @@ var registeredMigrations = []migration{
 		description: "unify role permission names and sidebar order",
 		up:          unifyRolePermissionNavigation,
 	},
+	{
+		version:     "202612270018_normalize_proxy_version_suffix",
+		description: "replace internal product code in advertised MySQL version suffix",
+		up: func(db *gorm.DB) error {
+			return db.Model(&cnfProxySetting{}).
+				Where("id = ? AND proxy_server_version_suffix IN ?", 1, []string{"jm 2.0.0", "jm v2.0.0"}).
+				UpdateColumn("proxy_server_version_suffix", "DataSafe 2.0.0").Error
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {
