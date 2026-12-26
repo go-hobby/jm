@@ -194,7 +194,7 @@ printf 'phase=load date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_file"
   while true; do
     printf 'timestamp=%s ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     curl -fsS http://127.0.0.1:19307/metrics |
-      awk '/^(jm_query_total|jm_errors_total|jm_reload_errors_total|jm_database_audit_dropped_total|jm_database_audit_spooled_total|jm_database_audit_spool_queue_depth)/{printf "%s=%s ",$1,$2}'
+      awk '/^(jm_queries_total|jm_errors_total|jm_reload_errors_total|jm_database_audit_dropped_total|jm_database_audit_spooled_total|jm_database_audit_spool_queue_depth)/{printf "%s=%s ",$1,$2}'
     free -m | awk '/^Mem:/{printf "mem_used_mb=%s mem_avail_mb=%s ",$3,$7}'
     printf 'tmpfs_used_kb=%s\n' "$(df -Pk "$root" | awk 'NR==2{print $3}')"
     sleep 60
