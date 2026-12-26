@@ -151,7 +151,7 @@
 - [ ] 获取 Yii2 和四个原 PHP 项目验收集
 - [ ] 执行 24 小时混合读写与审计稳定性测试
 - [x] 模拟审计库完全不可用、加密补偿落盘、进程强杀和重启回放
-- [ ] 真实文件系统写满演练（`ENOSPC` 自动化注入测试已通过）
+- [x] 真实文件系统写满演练（`ENOSPC` 自动化注入测试已通过）
 - [ ] 完成生产加密字段敏感分类评估
 
 长时测试进展：
@@ -167,6 +167,8 @@
 - 新增 `TestEncryptedSpoolSurvivesWriterRestart`，模拟写进程中断后由新实例读取旧补偿文件，恢复 SQL 审计和字段审计并删除文件。
 - 单元测试通过普通和竞态检测。最终二进制已完成操作系统级 `SIGKILL`、审计库断联和重启回放演练，结果见 [audit-fault-drill-2026-12-27.md](audit-fault-drill-2026-12-27.md)。
 - 新增 `TestSpoolDiskFullCountsDroppedWithoutPartialFile`，在补偿文件创建边界注入 `ENOSPC`，确认 `Dropped` 增一、`Spooled` 不增加且不留下半文件。
+- `deploy/soak/jm-audit-fault-drill.sh` 增加真实 8 MiB tmpfs 写满阶段。预留 7 MiB 后断开审计库，2 个 worker 执行 23,772 次业务操作，0 失败，生成 22 个完整 `enc:v1:` 补偿文件，成功补偿 1,010 条、空间不足丢弃 76,267 条，空文件和非法文件均为 0，隔离代理保持 ready。
+- 详细记录见 [enospc-real-filesystem-drill-2026-12-27.md](enospc-real-filesystem-drill-2026-12-27.md)。
 
 ### T9 代码结构优化
 

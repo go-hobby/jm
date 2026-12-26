@@ -5,6 +5,9 @@ set -euo pipefail
 umask 077
 
 root="${JM_FAULT_ROOT:-/dev/shm/jm-audit-fault}"
+spool_dir="$root/spool"
+spool_full_dir="$root/spool-full"
+spool_full_mb="${JM_FAULT_ENOSPC_SIZE_MB:-8}"
 result_dir="${JM_FAULT_RESULT_DIR:-/var/lib/jm-audit-fault-drill}"
 jm_bin="${JM_BIN:-/srun3/bin/jm}"
 soak_bin="${JM_SOAK_BENCH_BIN:-/usr/local/bin/jm-soak-bench-linux-amd64}"
@@ -31,6 +34,9 @@ cleanup() {
   if [[ -n "$mysql_pid" ]]; then
     kill -TERM "$mysql_pid" 2>/dev/null || true
     wait "$mysql_pid" 2>/dev/null || true
+  fi
+  if mountpoint -q "$spool_full_dir" 2>/dev/null; then
+    umount "$spool_full_dir" 2>/dev/null || true
   fi
   if [[ -d "$root" && "${JM_FAULT_KEEP:-0}" != 1 ]]; then
     find "$root" -depth -delete 2>/dev/null || true
@@ -247,7 +253,7 @@ start_jm() {
     JM_AUDIT_SQL_ENCRYPTION=1 \
     JM_AUDIT_REQUIRE_ENCRYPTION=1 \
     JM_AUDIT_RETENTION_DAYS=1 \
-    JM_AUDIT_SPOOL_DIR="$root/spool" \
+    JM_AUDIT_SPOOL_DIR="$spool_dir" \
     JM_AUDIT_QUEUE_POLICY=block \
     JM_SEAL_MIGRATION_BACKUPS=0 \
     "$jm_bin" \
@@ -267,6 +273,14 @@ start_jm() {
     sleep 0.5
   done
   return 1
+}
+
+stop_jm() {
+  if [[ -n "$jm_pid" ]]; then
+    kill -TERM "$jm_pid" 2>/dev/null || true
+    wait "$jm_pid" 2>/dev/null || true
+    jm_pid=""
+  fi
 }
 
 run_load() {
@@ -305,8 +319,8 @@ printf 'phase=outage date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_fil
 run_load 2s 2 >> "$result_file"
 sleep 2
 
-spool_files="$(find "$root/spool" -maxdepth 1 -name '*.spool' | wc -l)"
-spool_bytes="$(find "$root/spool" -maxdepth 1 -name '*.spool' -printf '%s\n' | awk '{sum+=$1} END{print sum+0}')"
+spool_files="$(find "$spool_dir" -maxdepth 1 -name '*.spool' | wc -l)"
+spool_bytes="$(find "$spool_dir" -maxdepth 1 -name '*.spool' -printf '%s\n' | awk '{sum+=$1} END{print sum+0}')"
 spooled_total="$(metric jm_database_audit_spooled_total)"
 dropped_before_kill="$(metric jm_database_audit_dropped_total)"
 test "$spool_files" -gt 0
@@ -321,19 +335,19 @@ kill -KILL "$jm_pid"
 wait "$jm_pid" 2>/dev/null || true
 jm_pid=""
 sleep 1
-test "$(find "$root/spool" -maxdepth 1 -name '*.spool' | wc -l)" -gt 0
+test "$(find "$spool_dir" -maxdepth 1 -name '*.spool' | wc -l)" -gt 0
 
 start_audit_proxy
 start_jm
 for _ in $(seq 1 120); do
-  if [[ "$(find "$root/spool" -maxdepth 1 -name '*.spool' | wc -l)" = 0 ]]; then
+  if [[ "$(find "$spool_dir" -maxdepth 1 -name '*.spool' | wc -l)" = 0 ]]; then
     break
   fi
   sleep 0.5
 done
 sleep 1
 
-remaining_spool="$(find "$root/spool" -maxdepth 1 -name '*.spool' | wc -l)"
+remaining_spool="$(find "$spool_dir" -maxdepth 1 -name '*.spool' | wc -l)"
 sql_after="$(audit_count jm_sql_audit)"
 field_after="$(audit_count jm_encrypt_audit)"
 dropped_after="$(metric jm_database_audit_dropped_total)"
@@ -345,4 +359,43 @@ test "$dropped_after" = 0
 printf 'phase=recovered date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_file"
 printf 'sql_online=%s sql_after=%s field_online=%s field_after=%s remaining_spool=%s dropped_after=%s\n' \
   "$sql_online" "$sql_after" "$field_online" "$field_after" "$remaining_spool" "$dropped_after" >> "$result_file"
+
+printf 'phase=real_enospc date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_file"
+stop_jm
+install -d -m 700 "$spool_full_dir"
+mount -t tmpfs -o "size=${spool_full_mb}m" tmpfs "$spool_full_dir"
+spool_dir="$spool_full_dir"
+start_jm
+dd if=/dev/zero of="$spool_full_dir/reserve.bin" bs=1M count="$((spool_full_mb - 1))" status=none
+df -h "$spool_full_dir" | tail -1 >> "$result_file"
+spooled_before="$(metric jm_database_audit_spooled_total)"
+dropped_before="$(metric jm_database_audit_dropped_total)"
+stop_audit_proxy
+diskfull_load="$(run_load 12s 2)"
+printf '%s\n' "$diskfull_load" >> "$result_file"
+test "$(sed -n 's/.*failures=\([0-9][0-9]*\).*/\1/p' <<<"$diskfull_load")" = 0
+sleep 1
+spooled_after_diskfull="$(metric jm_database_audit_spooled_total)"
+dropped_after_diskfull="$(metric jm_database_audit_dropped_total)"
+diskfull_files="$(find "$spool_full_dir" -maxdepth 1 -name '*.spool' | wc -l)"
+diskfull_partial="$(find "$spool_full_dir" -maxdepth 1 -name '*.spool' -size 0 | wc -l)"
+diskfull_invalid=0
+while IFS= read -r spool_file; do
+  if [[ "$(head -c 7 "$spool_file" 2>/dev/null)" != "enc:v1:" ]]; then
+    diskfull_invalid=$((diskfull_invalid + 1))
+  fi
+done < <(find "$spool_full_dir" -maxdepth 1 -name '*.spool')
+test "$spooled_after_diskfull" -gt "$spooled_before"
+test "$dropped_after_diskfull" -gt "$dropped_before"
+test "$diskfull_files" -gt 0
+test "$diskfull_partial" = 0
+test "$diskfull_invalid" = 0
+test "$(metric jm_database_audit_spool_queue_depth)" -ge 0
+kill -0 "$jm_pid"
+curl -fsS "http://127.0.0.1:${health_port}/readyz" | grep -q ready
+printf 'spool_full_files=%s partial_files=%s invalid_files=%s spooled_before=%s spooled_after=%s dropped_before=%s dropped_after=%s proxy_ready=1\n' \
+  "$diskfull_files" "$diskfull_partial" "$diskfull_invalid" "$spooled_before" "$spooled_after_diskfull" "$dropped_before" "$dropped_after_diskfull" >> "$result_file"
+stop_jm
+umount "$spool_full_dir"
+spool_dir="$root/spool"
 printf 'phase=complete date=%s rc=0\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_file"

@@ -451,3 +451,13 @@
 - 最终生产二进制 SHA-256 `d96ed4f709b77902c88dad0e9cdc3221a4b9daebfb70853aa0b511c57350d259`，安装包 SHA-256 `13289e3b95f86af16e0e4a6ca94f46d2fbfb8f380b2ad1409f3a91bd26e7c6cf`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-brand-fix-20261227-031608/`。
 - 目标机单机验收 `pass=27 fail=0`，经代理查询 `users=43,790`，错误、重载错误和审计丢弃均为 0。
 - 详细记录见 [datasafe-permission-and-i18n-2026-12-27.md](datasafe-permission-and-i18n-2026-12-27.md)。
+
+### 真实文件系统写满演练
+
+- 扩展 `deploy/soak/jm-audit-fault-drill.sh`，在正常断联、加密补偿、强杀和回放流程后增加真实 ENOSPC 阶段。
+- 在隔离目录挂载 8 MiB tmpfs，预留 7 MiB，只保留约 1 MiB 空间，再断开隔离审计库。
+- 2 个 worker 运行约 12 秒，共完成 23,772 次业务操作，0 失败，吞吐 1,981.3 QPS，P99 3,568 µs。
+- 生成 22 个补偿文件，空文件 0 个，非法文件头 0 个，成功补偿 1,010 条，磁盘写满丢弃 76,267 条。
+- 演练期间隔离代理保持 ready，结束后 tmpfs 自动卸载，生产 `srun-jm.service` 保持 active。
+- 生产化任务 T8 的“真实文件系统写满演练”已勾选。
+- 详细记录见 [enospc-real-filesystem-drill-2026-12-27.md](enospc-real-filesystem-drill-2026-12-27.md)。
