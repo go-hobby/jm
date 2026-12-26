@@ -267,3 +267,10 @@
 - 根模块全量测试、关键包竞态检测、`go vet` 和 DataSafe 核心模块测试通过。
 - 新版本 Linux amd64 构建 SHA-256 为 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`。
 - 已部署到目标机，回滚目录为 `/srun3/backup/jm-deploy-datasafe-task-host-20261227-000922/`。DataSafe HTTPS 返回 200，TLS 代理查询返回 43,790 个用户，24 小时隔离任务保持 active 且隔离代理 ready。
+
+### Prometheus 告警规则单元测试
+
+- 新增 `deploy/monitoring/prometheus-alert-tests.yml`，覆盖全部 12 条生产告警。
+- 测试校验每条规则的触发阈值、`for` 持续时间、输出标签和注解。
+- 首次运行发现两处测试期望需要收紧：连接池告警只保留 `database` 标签，证书测试时间戳需落在 30 天窗口内；修正测试后未修改规则语义。
+- 目标机 `/usr/bin/promtool test rules /etc/prometheus/jm-alert-tests.yml` 返回 `SUCCESS`。

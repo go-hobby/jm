@@ -1,0 +1,201 @@
+rule_files:
+  - /etc/prometheus/jm-production.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="jm-readyz",instance="127.0.0.1:9115"}'
+        values: '0x4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmProxyNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: jm-readyz
+              instance: 127.0.0.1:9115
+            exp_annotations:
+              summary: "jm proxy readiness check failed"
+              description: "The jm /readyz endpoint has failed for more than one minute."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_errors_total{job="jm",instance="127.0.0.1:9307"}'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmErrorsObserved
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm proxy returned client-visible errors"
+              description: "Inspect jm service logs and SQL audit failed records."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_reload_errors_total{job="jm",instance="127.0.0.1:9307"}'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmReloadRejected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm rejected a configuration reload"
+              description: "The last valid configuration remains active. Inspect DataSafe and jm logs."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_database_audit_dropped_total{job="jm",instance="127.0.0.1:9307"}'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmAuditDropDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm database audit lost records"
+              description: "Audit persistence or the compensation disk is failing."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_database_audit_spool_queue_depth{job="jm",instance="127.0.0.1:9307"}'
+        values: '1001x12'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: JmAuditSpoolGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm audit compensation backlog is growing"
+              description: "Check audit database latency, disk capacity and spool directory."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_pool_used{job="jm",instance="127.0.0.1:9307",database="srun4k"}'
+        values: '90x7'
+      - series: 'jm_pool_max{job="jm",instance="127.0.0.1:9307",database="srun4k"}'
+        values: '100x7'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: JmConnectionPoolHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              database: srun4k
+            exp_annotations:
+              summary: "jm backend pool is near capacity"
+              description: "Backend connection pool utilization exceeds 85%."
+
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{job="mariadb",instance="127.0.0.1:9104"}'
+        values: '0x4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmMariaDBDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: mariadb
+              instance: 127.0.0.1:9104
+            exp_annotations:
+              summary: "MariaDB is unavailable"
+              description: "The production MariaDB exporter reports the server is down."
+
+  - interval: 1m
+    input_series:
+      - series: 'redis_up{job="redis",instance="127.0.0.1:9121"}'
+        values: '0x4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmRedisDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: redis
+              instance: 127.0.0.1:9121
+            exp_annotations:
+              summary: "Redis is unavailable"
+              description: "Cluster registration and configuration invalidation are degraded."
+
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node",instance="127.0.0.1:9100",mountpoint="/srun3"}'
+        values: '100x12'
+      - series: 'node_filesystem_size_bytes{job="node",instance="127.0.0.1:9100",mountpoint="/srun3"}'
+        values: '1000x12'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: JmDiskSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: 127.0.0.1:9100
+              mountpoint: /srun3
+            exp_annotations:
+              summary: "Disk space below 15%"
+              description: "Audit spooling, backups and database writes may fail."
+
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="datasafe-https",instance="https://127.0.0.1:8089/"}'
+        values: '1000000x70'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: JmCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: datasafe-https
+              instance: https://127.0.0.1:8089/
+            exp_annotations:
+              summary: "TLS certificate expires within 30 days"
+              description: "Renew the DataSafe, proxy or MariaDB TLS certificate."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_backup_last_success_timestamp_seconds{job="node",instance="127.0.0.1:9100"}'
+        values: '-100000x40'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: JmBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "Database backup is stale or failed"
+              description: "No successful scheduled backup was recorded in the last 26 hours."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="redis",instance="127.0.0.1:9121"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: JmExporterTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: redis
+              instance: 127.0.0.1:9121
+            exp_annotations:
+              summary: "A jm monitoring target is unavailable"
+              description: "Target 127.0.0.1:9121 for job redis has been unavailable for more than two minutes."

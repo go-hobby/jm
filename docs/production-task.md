@@ -122,6 +122,8 @@
 
 详细配置、端口和验证见 [monitoring.md](monitoring.md)。
 
+规则回归：`deploy/monitoring/prometheus-alert-tests.yml` 已对全部 12 条规则执行 `promtool test rules`，结果为 SUCCESS。
+
 ### T7 双节点高可用
 
 状态：阻塞，等待第二台独立主机

@@ -114,6 +114,7 @@ curl http://127.0.0.1:9093/api/v2/alerts?active=true
 - 备份文本指标与 `.last-success` 时间戳一致。
 - 配置期间真实产生过 `JmProxyNotReady` 告警，blackbox 修复后自动恢复。
 - 注入 `JmNotificationTest` 后，本机通知日志记录告警和恢复两条事件，Alertmanager 状态恢复为空。
+- 新增 `prometheus-alert-tests.yml`，对 12 条告警逐一执行 promtool 合成时序测试，阈值、持续时间、标签和注解全部通过。
 
 ## 当前边界
 
