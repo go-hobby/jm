@@ -218,3 +218,15 @@
 - DataSafe 的 `test/` 目录包含需要真实登录数据库的手工测试，直接运行 `go test ./...` 会在原有 `TestF` 中因 `variable.GormDb` 未初始化而失败；正式 Makefile 和回归命令继续排除该手工目录，这不是本次接口调整引入的回归。
 - 构建 SHA-256 为 `55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d`，已部署，回滚目录 `/srun3/backup/jm-deploy-datasafe-host-20261226-235551/`。
 - 部署后 DataSafe HTTPS 首页返回 200，TLS 代理查询仍返回 43,790 个用户，`jm`、Prometheus、Alertmanager 和两个 exporter 均为 active。
+
+### 24 小时隔离稳定性测试
+
+- `test/soak` 新增 `-pause` 参数，可在保持混合加密读写、事务和审计路径的同时限制长时测试速率。
+- 新增 `deploy/soak/jm-soak-24h.sh` 和 `jm-soak-24h.service`。
+- 编排脚本使用最新 `.jmenc` 恢复到 `/dev/shm`，启动隔离 MariaDB `3516`、隔离代理 `13307`、健康检查 `19307` 和 DataSafe `18089`。
+- 隔离测试使用独立随机数据库账号和审计密钥，不写生产业务表或生产审计表。
+- 第一次冒烟因 tmpfs 根目录不允许 mysql 用户穿越失败，已改为根目录 `0711`、配置目录 `0700`。
+- 第二次冒烟发现测试配置把物理列名写成 `phone_cipher`，而测试表实际列为 `phone`，已改为同一物理列后重跑。
+- 第三次 30 秒冒烟通过：60 次操作、0 失败、2.0 QPS、P50 1.029 ms、P95 2.569 ms、P99 6.419 ms，审计丢弃 0、补偿队列 0，退出后 tmpfs 已清理。
+- 24 小时任务已于 2026-12-27 00:02:05 CST 启动，2 个 worker、每次间隔 500ms，预计 2026-12-28 00:02 CST 结束。
+- 测试详情见 [soak-24h-2026-12-27.md](soak-24h-2026-12-27.md)。

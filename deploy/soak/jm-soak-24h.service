@@ -1,0 +1,13 @@
+[Unit]
+Description=jm 24-hour isolated encrypted mixed-load stability test
+After=network-online.target srun-jm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/jm-soak-24h
+Restart=no
+TimeoutStopSec=120s
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

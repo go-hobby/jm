@@ -21,6 +21,7 @@ func main() {
 	dsn := flag.String("dsn", "", "proxy DSN, for example demo:demo_local_only@tcp(127.0.0.1:13307)/demo")
 	duration := flag.Duration("duration", 20*time.Second, "test duration")
 	workers := flag.Int("workers", 16, "concurrent workers")
+	pause := flag.Duration("pause", 0, "delay after each completed operation")
 	ddl := flag.Bool("ddl", false, "run maintenance-window encrypted-table add/drop column cycles")
 	flag.Parse()
 	if *dsn == "" || *workers < 1 || *duration < time.Second {
@@ -50,7 +51,7 @@ func main() {
 		workerGroup.Add(1)
 		go func(id int) {
 			defer workerGroup.Done()
-			runWorker(ctx, db, id, &operations, &failures, &latenciesMu, &latencies, &ddlPause, &active)
+			runWorker(ctx, db, id, *pause, &operations, &failures, &latenciesMu, &latencies, &ddlPause, &active)
 		}(worker)
 	}
 	if *ddl {
@@ -82,21 +83,24 @@ func main() {
 	}
 }
 
-func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration, ddlPause *atomic.Bool, active *atomic.Int64) {
+func runWorker(ctx context.Context, db *sql.DB, worker int, pause time.Duration, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration, ddlPause *atomic.Bool, active *atomic.Int64) {
 	id := 900000 + worker
 	phone := fmt.Sprintf("199%08d", worker)
 	statement, err := db.PrepareContext(ctx, "SELECT phone,note FROM jm_people WHERE id=?")
 	if err != nil {
 		failures.Add(1)
+		fmt.Fprintf(os.Stderr, "worker %d prepare failed: %v\n", worker, err)
 		return
 	}
 	defer statement.Close()
 	if _, err := db.ExecContext(context.Background(), "DELETE FROM jm_people WHERE id=?", id); err != nil {
 		failures.Add(1)
+		fmt.Fprintf(os.Stderr, "worker %d delete setup failed: %v\n", worker, err)
 		return
 	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO jm_people(id,phone,note,email) VALUES(?,?,?,?)", id, phone, "混合负载", "soak@test"); err != nil {
 		failures.Add(1)
+		fmt.Fprintf(os.Stderr, "worker %d insert setup failed: %v\n", worker, err)
 		return
 	}
 	defer db.Exec("DELETE FROM jm_people WHERE id=?", id)
@@ -160,6 +164,13 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, operations, failures
 		}
 		active.Add(-1)
 		iteration++
+		if pause > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pause):
+			}
+		}
 	}
 }
 
