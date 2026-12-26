@@ -350,7 +350,7 @@ func (s *session) handle(data []byte) error {
 		if needPairs {
 			s.auditPairs = append(s.auditPairs, p.Pairs...)
 		}
-		return s.forward(append([]byte{cmd}, p.SQL...), p, needPairs)
+		return s.forward(append([]byte{cmd}, p.SQL...), p, needPairs, nil)
 	case m.COM_STMT_CLOSE, m.COM_STMT_RESET, m.COM_STMT_SEND_LONG_DATA, m.COM_STMT_EXECUTE:
 		if len(data) < 5 {
 			return malformed
@@ -397,6 +397,9 @@ func (s *session) handle(data []byte) error {
 			st.stmt.Close()
 			st.stmt = replacement
 			st.epoch = epoch
+			st.fieldsCached = false
+			st.fields = nil
+			st.fieldPackets = nil
 		} else {
 			s.rt.Hits.Add(1)
 		}
@@ -416,7 +419,7 @@ func (s *session) handle(data []byte) error {
 		if needPairs {
 			s.auditPairs = append(s.auditPairs, pairs...)
 		}
-		return s.forward(body, st.plan, needPairs)
+		return s.forward(body, st.plan, needPairs, st)
 	default:
 		return m.NewError(m.ER_UNKNOWN_COM_ERROR, "unsupported command")
 	}
@@ -448,15 +451,29 @@ func (s *session) prepare(p *engine.Plan) error {
 	s.next++
 	out := &server.Stmt{PreparedStmt: st.PreparedStmt}
 	out.ID = s.next
-	for i, data := range out.RawColumnFields {
-		f := new(m.Field)
-		if err := f.Parse(data); err != nil {
-			st.Close()
-			return err
+	pstate := &prepared{stmt: st, plan: p, epoch: epoch}
+	if len(out.RawColumnFields) != 0 {
+		fields := make([]field, len(out.RawColumnFields))
+		packets := make([][]byte, len(out.RawColumnFields))
+		changed := false
+		for i, data := range out.RawColumnFields {
+			f := new(m.Field)
+			if err := f.Parse(data); err != nil {
+				st.Close()
+				return err
+			}
+			var edit bool
+			fields[i], edit = describe(s.db, p, f, i)
+			changed = changed || edit
+			packets[i] = f.Dump()
+			out.RawColumnFields[i] = packets[i]
 		}
-		describe(s.db, p, f, i)
-		out.RawColumnFields[i] = f.Dump()
+		pstate.fields = fields
+		pstate.fieldPackets = packets
+		pstate.fieldChanged = changed
+		pstate.fieldEpoch = epoch
+		pstate.fieldsCached = true
 	}
-	s.stmts[s.next] = &prepared{stmt: st, plan: p, epoch: epoch}
+	s.stmts[s.next] = pstate
 	return s.front.WriteValue(out)
 }

@@ -112,8 +112,12 @@ func (w *DatabaseWriter) insertSQLClickHouse(records []SQLRecord) error {
 		if err != nil {
 			return err
 		}
+		id := record.ClickHouseID
+		if id == 0 {
+			id = w.nextClickHouseID(record.Timestamp)
+		}
 		row := clickHouseSQLRecord{
-			ID:             w.nextClickHouseID(record.Timestamp),
+			ID:             id,
 			CreatedAt:      record.Timestamp.In(time.Local).Format("2006-01-02 15:04:05.000000"),
 			Username:       truncateText(record.Username, 128),
 			ClientIP:       truncateText(record.ClientIP, 64),
@@ -139,7 +143,7 @@ func (w *DatabaseWriter) insertSQLClickHouse(records []SQLRecord) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
 	return w.clickHouse.InsertJSONEachRow(ctx, "jm_sql_audit", nil, body.Bytes())
 }

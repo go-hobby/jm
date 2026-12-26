@@ -191,6 +191,23 @@
 
 详细职责和后续约束见 [code-structure.md](code-structure.md)。
 
+### T10 P0 审计链路与性能优化
+
+状态：已完成
+
+- [x] 审计写入器支持并发批量提交（`JM_AUDIT_WRITERS`，默认 4，范围 1 至 16），批量默认 1000、4 MiB 字节上限
+- [x] 补偿重放拆为独立协程，负载回落后自动 drain；补偿文件 `.tmp` 写入并 `fsync` 后原子重命名为 `.spool`
+- [x] ClickHouse SQL 审计启用异步写入（`async_insert=1`、`wait_for_async_insert=1`、20 ms 合并超时）和独立 HTTP 连接池
+- [x] 精简 `jm_sql_audit` 4 个冗余索引和 `jm_encrypt_audit` 1 个未使用索引，启动时在线删除并保留回滚 SQL
+- [x] 取消启动时全表 `operation` 回填；保留期清理拆到后台协程、按 `created_at` 索引小批次删除，不阻塞审计分发
+- [x] 审计写入超时默认 30 秒（`JM_AUDIT_WRITE_TIMEOUT_SECONDS`），自动放宽审计 DSN 中过短的读写超时
+- [x] 200 并发 Profile 定位并修复机器码逐条读取、授权锁、预处理列定义重复序列化、逐连接 `/proc` 扫描和内部统计上报 map 分配
+- [x] 完成 200 并发前后 Profile 对比：分配空间 -85.1%、对象数 -75.1%、互斥锁采样延迟 -98.5%、P99 -12.3%
+- [x] 完成 ClickHouse 64 并发 30 秒 9,267.9 ops/s 与生产比例 10 分钟 8,000 QPS（实测 7,974.4 ops/s）零丢弃零重复验证
+- [x] 完成生产部署、单机验收（`pass=31 fail=0`）和安装包校验
+
+详细记录见 [p0-audit-profile-2026-12-27.md](p0-audit-profile-2026-12-27.md)。
+
 ## 执行约束
 
 - 每次修改更新 [change-log.md](change-log.md)。
@@ -201,8 +218,8 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`67fc3bc5e414b7c72449c2f52a8ffb4703172c067a0d9ae5159adedee829398a`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-p0-20261227-050230/`
-- 上一已提交生产化基线：`df2a04e`
+- 当前部署最终版本 SHA-256：`55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`，回滚目录 `/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`
+- 上一已提交生产化基线：`b080ecb`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
 - 逐项生产验收审计：[production-acceptance-2026-12-27.md](production-acceptance-2026-12-27.md)

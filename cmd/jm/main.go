@@ -177,8 +177,10 @@ func runUnified(opts options) error {
 	if err := runner.Reload(ctx); err != nil {
 		return err
 	}
-	runner.SetLicenseCheck(dshost.ValidateLicense)
-	if err := dshost.ValidateLicense(); err != nil {
+	licenseGuard := newCachedLicenseCheck(dshost.ValidateLicense, 5*time.Second)
+	runner.SetLicenseCheck(licenseGuard.Check)
+	go licenseGuard.Run(ctx)
+	if err := licenseGuard.Refresh(); err != nil {
 		log.Printf("license invalid: %v; MySQL proxy will reject connections until a valid license is configured", err)
 	} else {
 		log.Printf("license valid")
@@ -248,7 +250,7 @@ func runUnified(opts options) error {
 	log.Printf("DataSafe %s://%s, MySQL %s, health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
 	err = (mysql.Frontend{
 		Runtime: runner, Drain: opts.drain, TLS: security,
-		AllowPlaintext: opts.tlsAllowPlain, LicenseCheck: dshost.ValidateLicense,
+		AllowPlaintext: opts.tlsAllowPlain, LicenseCheck: licenseGuard.Check,
 	}).Serve(ctx, ln)
 	stop()
 	<-pollDone

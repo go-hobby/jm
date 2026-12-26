@@ -16,14 +16,17 @@ import (
 
 	"data-safe/pkg/clickhouse"
 
-	_ "github.com/go-sql-driver/mysql"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 )
 
 const maxAuditedSQLBytes = 1 << 20
 const defaultAuditRetentionDays = 7
-const defaultAuditBatchSize = 500
-const auditCleanupBatchSize = 5000
-const auditCleanupMaxBatches = 10
+const defaultAuditBatchSize = 1000
+const maxAuditBatchBytes = 4 << 20
+const auditCleanupBatchSize = 1000
+const auditCleanupMaxBatches = 20
+const defaultAuditWriteTimeout = 30 * time.Second
+const maxAuditWriteTimeout = 5 * time.Minute
 
 var openSpoolFile = os.OpenFile
 
@@ -48,6 +51,7 @@ type SQLRecord struct {
 	ProcessName    string
 	ProcessExe     string
 	ProcessCommand string
+	ClickHouseID   uint64
 }
 
 type EncryptionRecord struct {
@@ -74,6 +78,11 @@ type databaseEnvelope struct {
 	Encryption *EncryptionRecord
 }
 
+type auditBatch struct {
+	sqlRecords        []SQLRecord
+	encryptionRecords []EncryptionRecord
+}
+
 // DatabaseWriter persists SQL and field operation records without blocking
 // the client query path. If the audit database is unavailable, records are
 // counted as dropped and the proxy continues serving queries.
@@ -91,11 +100,12 @@ type DatabaseWriter struct {
 	backpressure     bool
 	spoolDir         string
 	retention        time.Duration
-	lastCleanup      time.Time
 	spoolSequence    atomic.Uint64
 	spoolMu          sync.Mutex
 	clickHouse       *clickhouse.Client
 	clickHouseLastID atomic.Uint64
+	writers          int
+	writeTimeout     time.Duration
 }
 
 func (w *DatabaseWriter) SpoolQueueDepth() int {
@@ -105,16 +115,27 @@ func (w *DatabaseWriter) SpoolQueueDepth() int {
 	return len(w.spoolQueue)
 }
 
+func (w *DatabaseWriter) QueueDepth() int {
+	if w == nil {
+		return 0
+	}
+	return len(w.queue)
+}
+
 func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("empty audit database DSN")
 	}
+	writeTimeout := auditWriteTimeoutFromEnv()
+	dsn = normalizeAuditDSN(dsn, writeTimeout)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(1)
+	clickHouseConfig := clickhouse.ActiveConfig()
+	writers := auditWriterCountFromEnv(clickHouseConfig.Enabled())
+	db.SetMaxOpenConns(writers + 1)
+	db.SetMaxIdleConns(min(writers+1, 4))
 	db.SetConnMaxLifetime(30 * time.Minute)
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
@@ -157,11 +178,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 			process_exe VARCHAR(512) NOT NULL DEFAULT '',
 			process_command VARCHAR(1024) NOT NULL DEFAULT '',
 			KEY idx_jm_sql_audit_time (created_at),
-			KEY idx_jm_sql_audit_user (username, created_at),
-			KEY idx_jm_sql_audit_database (database_name, created_at),
-			KEY idx_jm_sql_audit_operation_time (operation, created_at),
-			KEY idx_jm_sql_audit_transaction (transaction_id, transaction_seq),
-			KEY idx_jm_sql_audit_technical_time (technical, created_at)
+			KEY idx_jm_sql_audit_transaction (transaction_id, transaction_seq)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS jm_encrypt_audit (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -182,8 +199,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 			cipher_value LONGTEXT NOT NULL,
 			value_hash CHAR(64) NOT NULL,
 			UNIQUE KEY uniq_jm_encrypt_audit_value (database_name(64), table_name(64), primary_key(128), logical_column(64), algorithm_id(32), value_hash),
-			KEY idx_jm_encrypt_audit_time (created_at),
-			KEY idx_jm_encrypt_audit_column (database_name, table_name, logical_column, created_at)
+			KEY idx_jm_encrypt_audit_time (created_at)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
@@ -210,7 +226,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 	}
 	retention := auditRetentionFromEnv()
 	queuePolicy := strings.ToLower(strings.TrimSpace(os.Getenv("JM_AUDIT_QUEUE_POLICY")))
-	clickHouseClient, err := clickhouse.New(clickhouse.ActiveConfig())
+	clickHouseClient, err := clickhouse.New(clickHouseConfig)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -222,12 +238,12 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		}
 	}
 	writer := &DatabaseWriter{
-		db: db, queue: make(chan databaseEnvelope, 4096),
+		db: db, queue: make(chan databaseEnvelope, 8192),
 		spoolQueue: make(chan databaseEnvelope, 131072),
 		done:       make(chan struct{}), spoolDone: make(chan struct{}),
 		cipher: valueCrypt, decryptCiphers: valueCrypts,
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
-		spoolDir: spoolDir, retention: retention,
+		spoolDir: spoolDir, retention: retention, writers: writers, writeTimeout: writeTimeout,
 	}
 	if clickHouseClient != nil {
 		writer.clickHouse = clickHouseClient
@@ -282,6 +298,9 @@ func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
 	}
 	if record.Timestamp.IsZero() {
 		record.Timestamp = time.Now().UTC()
+	}
+	if w.clickHouse != nil && record.ClickHouseID == 0 {
+		record.ClickHouseID = w.nextClickHouseID(record.Timestamp)
 	}
 	select {
 	case w.queue <- databaseEnvelope{SQL: &record}:
@@ -338,7 +357,7 @@ func (w *DatabaseWriter) Close() {
 // one synchronous fsync per query.
 func (w *DatabaseWriter) runSpool() {
 	defer close(w.spoolDone)
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	pending := make([]databaseEnvelope, 0, 5000)
 	flush := func() {
@@ -371,128 +390,280 @@ func (w *DatabaseWriter) runSpool() {
 
 func (w *DatabaseWriter) run() {
 	defer close(w.done)
+	replayStop := make(chan struct{})
+	replayDone := make(chan struct{})
+	go func() {
+		defer close(replayDone)
+		w.runReplay(replayStop)
+	}()
+	cleanupStop := make(chan struct{})
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		w.runCleanup(cleanupStop)
+	}()
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 	batchSize := auditBatchSizeFromEnv()
+	workers := w.writers
+	if workers < 1 {
+		workers = 1
+	}
+	batches := make(chan auditBatch, workers*2)
+	var workerWG sync.WaitGroup
+	for index := 0; index < workers; index++ {
+		workerWG.Add(1)
+		go func() {
+			defer workerWG.Done()
+			for batch := range batches {
+				w.flushAuditBatch(batch)
+			}
+		}()
+	}
 	var sqlRecords []SQLRecord
 	var encryptionRecords []EncryptionRecord
+	batchBytes := 0
 	flush := func() {
-		if len(sqlRecords) != 0 {
-			if err := w.insertSQL(sqlRecords); err != nil {
-				if spoolErr := w.spoolRecords(sqlRecords, nil); spoolErr != nil {
-					w.Dropped.Add(uint64(len(sqlRecords)))
-				} else {
-					w.Spooled.Add(uint64(len(sqlRecords)))
-				}
-			}
-			sqlRecords = sqlRecords[:0]
-		}
-		if len(encryptionRecords) != 0 {
-			if err := w.insertEncryption(encryptionRecords); err != nil {
-				if spoolErr := w.spoolRecords(nil, encryptionRecords); spoolErr != nil {
-					w.Dropped.Add(uint64(len(encryptionRecords)))
-				} else {
-					w.Spooled.Add(uint64(len(encryptionRecords)))
-				}
-			}
-			encryptionRecords = encryptionRecords[:0]
-		}
-	}
-	replay := func() {
-		w.spoolMu.Lock()
-		defer w.spoolMu.Unlock()
-		paths, _ := filepath.Glob(filepath.Join(w.spoolDir, "*.spool"))
-		sort.Strings(paths)
-		for _, path := range paths {
-			envelopes, err := w.readSpool(path)
-			if err != nil {
-				continue
-			}
-			var sqlRecords []SQLRecord
-			var encryptionRecords []EncryptionRecord
-			for _, envelope := range envelopes {
-				if envelope.SQL != nil {
-					sqlRecords = append(sqlRecords, *envelope.SQL)
-				}
-				if envelope.Encryption != nil {
-					encryptionRecords = append(encryptionRecords, *envelope.Encryption)
-				}
-			}
-			replayed := true
-			for start := 0; start < len(sqlRecords); start += 100 {
-				end := start + 100
-				if end > len(sqlRecords) {
-					end = len(sqlRecords)
-				}
-				if w.insertSQL(sqlRecords[start:end]) != nil {
-					replayed = false
-					break
-				}
-			}
-			if !replayed {
-				continue
-			}
-			for start := 0; start < len(encryptionRecords); start += 100 {
-				end := start + 100
-				if end > len(encryptionRecords) {
-					end = len(encryptionRecords)
-				}
-				if w.insertEncryption(encryptionRecords[start:end]) != nil {
-					replayed = false
-					break
-				}
-			}
-			if !replayed {
-				continue
-			}
-			_ = os.Remove(path)
-		}
-	}
-	cleanup := func() {
-		if w.retention <= 0 || time.Since(w.lastCleanup) < time.Minute {
+		if len(sqlRecords) == 0 && len(encryptionRecords) == 0 {
 			return
 		}
-		w.lastCleanup = time.Now()
-		cutoff := time.Now().UTC().Add(-w.retention)
-		tables := []string{"jm_sql_audit", "jm_encrypt_audit"}
-		if w.clickHouse != nil {
-			tables = []string{"jm_encrypt_audit"}
+		batch := auditBatch{
+			sqlRecords:        append([]SQLRecord(nil), sqlRecords...),
+			encryptionRecords: append([]EncryptionRecord(nil), encryptionRecords...),
 		}
-		for _, table := range tables {
-			for batch := 0; batch < auditCleanupMaxBatches; batch++ {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				result, err := w.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE created_at < ? ORDER BY id LIMIT ?", cutoff, auditCleanupBatchSize)
-				cancel()
-				if err != nil {
-					break
-				}
-				deleted, _ := result.RowsAffected()
-				if deleted < auditCleanupBatchSize {
-					break
-				}
-			}
-		}
+		batches <- batch
+		sqlRecords = sqlRecords[:0]
+		encryptionRecords = encryptionRecords[:0]
+		batchBytes = 0
 	}
 	for {
 		select {
 		case event, ok := <-w.queue:
 			if !ok {
 				flush()
+				close(batches)
+				workerWG.Wait()
+				close(replayStop)
+				<-replayDone
+				close(cleanupStop)
+				<-cleanupDone
 				return
 			}
 			if event.SQL != nil {
 				sqlRecords = append(sqlRecords, *event.SQL)
+				batchBytes += sqlRecordBytes(event.SQL)
 			}
 			if event.Encryption != nil {
 				encryptionRecords = append(encryptionRecords, *event.Encryption)
+				batchBytes += encryptionRecordBytes(event.Encryption)
 			}
-			if len(sqlRecords)+len(encryptionRecords) >= batchSize {
+			if len(sqlRecords)+len(encryptionRecords) >= batchSize || batchBytes >= maxAuditBatchBytes {
 				flush()
 			}
 		case <-ticker.C:
-			replay()
 			flush()
-			cleanup()
+		}
+	}
+}
+
+// runCleanup deletes expired audit rows independently from batch assembly.
+// A slow DELETE must never stall the live audit queue; smaller batches and no
+// short context deadline also avoid aborting a large DELETE into a long
+// InnoDB rollback on a busy disk.
+func (w *DatabaseWriter) runCleanup(stop <-chan struct{}) {
+	if w.retention <= 0 || w.db == nil {
+		return
+	}
+	w.cleanupExpired()
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			w.cleanupExpired()
+		}
+	}
+}
+
+func (w *DatabaseWriter) cleanupExpired() {
+	cutoff := time.Now().UTC().Add(-w.retention)
+	tables := map[string]string{
+		"jm_sql_audit":     "idx_jm_sql_audit_time",
+		"jm_encrypt_audit": "idx_jm_encrypt_audit_time",
+	}
+	if w.clickHouse != nil {
+		delete(tables, "jm_sql_audit")
+	}
+	for table, indexName := range tables {
+		statement := "DELETE t FROM " + table + " t JOIN (SELECT id FROM " + table +
+			" FORCE INDEX (" + indexName + ") WHERE created_at < ? LIMIT ?) e ON e.id=t.id"
+		for batch := 0; batch < auditCleanupMaxBatches; batch++ {
+			result, err := w.db.ExecContext(context.Background(), statement, cutoff, auditCleanupBatchSize)
+			if err != nil {
+				break
+			}
+			deleted, _ := result.RowsAffected()
+			if deleted < auditCleanupBatchSize {
+				break
+			}
+		}
+	}
+}
+
+// runReplay drains encrypted compensation files independently from the live
+// batch dispatcher. Replay stays out of the way while the in-memory queue is
+// congested so live traffic keeps priority, then catches up once load recedes.
+func (w *DatabaseWriter) runReplay(stop <-chan struct{}) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	w.replaySpool(stop, 16)
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			w.replaySpool(stop, 16)
+		}
+	}
+}
+
+func (w *DatabaseWriter) replaySpool(stop <-chan struct{}, maxFiles int) {
+	if w.spoolDir == "" || cap(w.queue) == 0 {
+		return
+	}
+	if len(w.queue) > cap(w.queue)/4 || len(w.spoolQueue) > 0 {
+		return
+	}
+	paths, _ := filepath.Glob(filepath.Join(w.spoolDir, "*.spool"))
+	if len(paths) == 0 {
+		return
+	}
+	sort.Strings(paths)
+	batchSize := auditBatchSizeFromEnv()
+	if batchSize > 1000 {
+		batchSize = 1000
+	}
+	for index, path := range paths {
+		if index >= maxFiles {
+			return
+		}
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if len(w.queue) > cap(w.queue)/4 || len(w.spoolQueue) > 0 {
+			return
+		}
+		envelopes, err := w.readSpool(path)
+		if err != nil {
+			continue
+		}
+		var sqlRecords []SQLRecord
+		var encryptionRecords []EncryptionRecord
+		for _, envelope := range envelopes {
+			if envelope.SQL != nil {
+				sqlRecords = append(sqlRecords, *envelope.SQL)
+			}
+			if envelope.Encryption != nil {
+				encryptionRecords = append(encryptionRecords, *envelope.Encryption)
+			}
+		}
+		replayed := w.replaySQLRecords(sqlRecords, batchSize) && w.replayEncryptionRecords(encryptionRecords, batchSize)
+		if !replayed {
+			return
+		}
+		donePath := path + ".done"
+		if err := os.Rename(path, donePath); err == nil {
+			_ = os.Remove(donePath)
+		} else {
+			_ = os.Remove(path)
+		}
+	}
+}
+
+func (w *DatabaseWriter) replaySQLRecords(records []SQLRecord, batchSize int) bool {
+	var batch []SQLRecord
+	bytes := 0
+	flush := func() bool {
+		if len(batch) == 0 {
+			return true
+		}
+		err := w.insertSQL(batch)
+		batch = batch[:0]
+		bytes = 0
+		return err == nil
+	}
+	for index := range records {
+		batch = append(batch, records[index])
+		bytes += sqlRecordBytes(&records[index])
+		if len(batch) >= batchSize || bytes >= maxAuditBatchBytes {
+			if !flush() {
+				return false
+			}
+		}
+	}
+	return flush()
+}
+
+func (w *DatabaseWriter) replayEncryptionRecords(records []EncryptionRecord, batchSize int) bool {
+	var batch []EncryptionRecord
+	bytes := 0
+	flush := func() bool {
+		if len(batch) == 0 {
+			return true
+		}
+		err := w.insertEncryption(batch)
+		batch = batch[:0]
+		bytes = 0
+		return err == nil
+	}
+	for index := range records {
+		batch = append(batch, records[index])
+		bytes += encryptionRecordBytes(&records[index])
+		if len(batch) >= batchSize || bytes >= maxAuditBatchBytes {
+			if !flush() {
+				return false
+			}
+		}
+	}
+	return flush()
+}
+
+func sqlRecordBytes(record *SQLRecord) int {
+	return len(record.Username) + len(record.ClientIP) + len(record.TransactionID) +
+		len(record.DatabaseName) + len(record.Command) + len(record.Operation) +
+		len(record.OriginalSQL) + len(record.ExecutedSQL) + len(record.ErrorMessage) +
+		len(record.ProcessName) + len(record.ProcessExe) + len(record.ProcessCommand) + 256
+}
+
+func encryptionRecordBytes(record *EncryptionRecord) int {
+	return len(record.Username) + len(record.ClientIP) + len(record.DatabaseName) +
+		len(record.SchemaName) + len(record.TableName) + len(record.LogicalColumn) +
+		len(record.PhysicalColumn) + len(record.Algorithm) + len(record.AlgorithmID) +
+		len(record.PrimaryKey) + len(record.PlainValue) + len(record.CipherValue) +
+		len(record.ValueHash) + 256
+}
+
+func (w *DatabaseWriter) flushAuditBatch(batch auditBatch) {
+	if len(batch.sqlRecords) != 0 {
+		if err := w.insertSQL(batch.sqlRecords); err != nil {
+			if spoolErr := w.spoolRecords(batch.sqlRecords, nil); spoolErr != nil {
+				w.Dropped.Add(uint64(len(batch.sqlRecords)))
+			} else {
+				w.Spooled.Add(uint64(len(batch.sqlRecords)))
+			}
+		}
+	}
+	if len(batch.encryptionRecords) != 0 {
+		if err := w.insertEncryption(batch.encryptionRecords); err != nil {
+			if spoolErr := w.spoolRecords(nil, batch.encryptionRecords); spoolErr != nil {
+				w.Dropped.Add(uint64(len(batch.encryptionRecords)))
+			} else {
+				w.Spooled.Add(uint64(len(batch.encryptionRecords)))
+			}
 		}
 	}
 }
@@ -507,6 +678,52 @@ func auditBatchSizeFromEnv() int {
 		return defaultAuditBatchSize
 	}
 	return size
+}
+
+func auditWriterCountFromEnv(clickHouse bool) int {
+	fallback := 4
+	value := strings.TrimSpace(os.Getenv("JM_AUDIT_WRITERS"))
+	if value == "" {
+		return fallback
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 || count > 16 {
+		return fallback
+	}
+	return count
+}
+
+func auditWriteTimeoutFromEnv() time.Duration {
+	value := strings.TrimSpace(os.Getenv("JM_AUDIT_WRITE_TIMEOUT_SECONDS"))
+	if value == "" {
+		return defaultAuditWriteTimeout
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 1 || seconds > int(maxAuditWriteTimeout/time.Second) {
+		return defaultAuditWriteTimeout
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func normalizeAuditDSN(dsn string, minimum time.Duration) string {
+	cfg, err := mysqlDriver.ParseDSN(dsn)
+	if err != nil {
+		return dsn
+	}
+	if cfg.ReadTimeout > 0 && cfg.ReadTimeout < minimum {
+		cfg.ReadTimeout = minimum
+	}
+	if cfg.WriteTimeout > 0 && cfg.WriteTimeout < minimum {
+		cfg.WriteTimeout = minimum
+	}
+	return cfg.FormatDSN()
+}
+
+func (w *DatabaseWriter) auditInsertTimeout() time.Duration {
+	if w != nil && w.writeTimeout > 0 {
+		return w.writeTimeout
+	}
+	return defaultAuditWriteTimeout
 }
 
 func (w *DatabaseWriter) spoolRecords(sqlRecords []SQLRecord, encryptionRecords []EncryptionRecord) error {
@@ -537,8 +754,10 @@ func (w *DatabaseWriter) writeSpool(envelopes []databaseEnvelope) error {
 		}
 	}
 	sequence := w.spoolSequence.Add(1)
-	path := filepath.Join(w.spoolDir, fmt.Sprintf("%020d-%020d.spool", time.Now().UnixNano(), sequence))
-	file, err := openSpoolFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	base := filepath.Join(w.spoolDir, fmt.Sprintf("%020d-%020d", time.Now().UnixNano(), sequence))
+	tempPath := base + ".tmp"
+	path := base + ".spool"
+	file, err := openSpoolFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -550,7 +769,11 @@ func (w *DatabaseWriter) writeSpool(envelopes []databaseEnvelope) error {
 		err = closeErr
 	}
 	if err != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(tempPath)
+		return err
+	}
+	if err = os.Rename(tempPath, path); err != nil {
+		_ = os.Remove(tempPath)
 	}
 	return err
 }
@@ -618,7 +841,7 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 			truncateText(record.ProcessName, 128), truncateText(record.ProcessExe, 512),
 			truncateText(record.ProcessCommand, 1024))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
 	_, err := w.db.ExecContext(ctx, query.String(), args...)
 	return err
@@ -650,7 +873,7 @@ func (w *DatabaseWriter) insertEncryption(records []EncryptionRecord) error {
 			record.Algorithm, record.AlgorithmID, record.Operation, record.ValueCount,
 			record.PrimaryKey, plainValue, cipherValue, record.ValueHash)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
 	_, err := w.db.ExecContext(ctx, query.String(), args...)
 	return err

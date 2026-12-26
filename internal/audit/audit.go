@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -16,12 +17,12 @@ import (
 )
 
 type Reporter struct {
-	endpoint, key string
-	queue         chan string
-	done          chan struct{}
-	Dropped       atomic.Uint64
-	retryDelay    time.Duration
-	maxAttempts   int
+	endpoint, key, escapedKey string
+	queue                     chan string
+	done                      chan struct{}
+	Dropped                   atomic.Uint64
+	retryDelay                time.Duration
+	maxAttempts               int
 }
 
 func New(endpoint, key string) *Reporter {
@@ -30,7 +31,8 @@ func New(endpoint, key string) *Reporter {
 
 func newReporter(endpoint, key string, retryDelay time.Duration, maxAttempts int) *Reporter {
 	r := &Reporter{
-		endpoint: endpoint, key: key, queue: make(chan string, 4096), done: make(chan struct{}),
+		endpoint: endpoint, key: key, escapedKey: url.QueryEscape(key),
+		queue: make(chan string, 4096), done: make(chan struct{}),
 		retryDelay: retryDelay, maxAttempts: maxAttempts,
 	}
 	go r.run()
@@ -44,11 +46,51 @@ func (r *Reporter) Record(db *config.Database, p *engine.Plan, counts map[*confi
 		if n <= 0 {
 			continue
 		}
-		v := url.Values{"databaseName": {db.Name}, "schemaName": {db.Source.Schema}, "tableName": {p.Table}, "logicColumnName": {c.Name}, "type": {c.Codec.Type}, "id": {c.Codec.ID}, "count": {strconv.Itoa(n)}, "signKey": {r.key}}
 		select {
-		case r.queue <- v.Encode():
+		case r.queue <- buildReportLine(db, p, c, n, r.escapedKey):
 		default:
 			r.Dropped.Add(1)
+		}
+	}
+}
+
+const upperHex = "0123456789ABCDEF"
+
+// buildReportLine produces the same application/x-www-form-urlencoded fields
+// as url.Values.Encode without allocating a map and sorting keys for every
+// encrypted column on the write path.
+func buildReportLine(db *config.Database, p *engine.Plan, c *config.Column, count int, escapedKey string) string {
+	var line strings.Builder
+	line.Grow(256)
+	line.WriteString("count=")
+	line.WriteString(strconv.Itoa(count))
+	appendReportField(&line, "databaseName", db.Name)
+	appendReportField(&line, "schemaName", db.Source.Schema)
+	appendReportField(&line, "tableName", p.Table)
+	appendReportField(&line, "logicColumnName", c.Name)
+	appendReportField(&line, "type", c.Codec.Type)
+	appendReportField(&line, "id", c.Codec.ID)
+	line.WriteString("&signKey=")
+	line.WriteString(escapedKey)
+	return line.String()
+}
+
+func appendReportField(line *strings.Builder, key, value string) {
+	line.WriteByte('&')
+	line.WriteString(key)
+	line.WriteByte('=')
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9',
+			ch == '-', ch == '_', ch == '.', ch == '~':
+			line.WriteByte(ch)
+		case ch == ' ':
+			line.WriteByte('+')
+		default:
+			line.WriteByte('%')
+			line.WriteByte(upperHex[ch>>4])
+			line.WriteByte(upperHex[ch&15])
 		}
 	}
 }

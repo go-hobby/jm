@@ -114,10 +114,14 @@ func New(config Config) (*Client, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 32
+	transport.IdleConnTimeout = 90 * time.Second
 	return &Client{
 		baseURL: baseURL, database: config.Database,
 		username: config.Username, password: config.Password,
-		http: &http.Client{Timeout: timeout},
+		http: &http.Client{Timeout: timeout, Transport: transport},
 	}, nil
 }
 
@@ -166,10 +170,17 @@ func (c *Client) InsertJSONEachRow(ctx context.Context, table string, params map
 	if len(bytes.TrimSpace(rows)) == 0 {
 		return nil
 	}
-	return c.Exec(ctx, "INSERT INTO "+qualified+" FORMAT JSONEachRow", params, rows)
+	_, err = c.do(ctx, "INSERT INTO "+qualified+" FORMAT JSONEachRow", params, rows, map[string]string{
+		"async_insert":                           "1",
+		"wait_for_async_insert":                  "1",
+		"async_insert_busy_timeout_ms":           "20",
+		"async_insert_use_adaptive_busy_timeout": "0",
+		"async_insert_max_data_size":             "10485760",
+	})
+	return err
 }
 
-func (c *Client) do(ctx context.Context, query string, params map[string]string, body []byte) ([]byte, error) {
+func (c *Client) do(ctx context.Context, query string, params map[string]string, body []byte, settings ...map[string]string) ([]byte, error) {
 	if c == nil {
 		return nil, fmt.Errorf("ClickHouse client is not configured")
 	}
@@ -178,6 +189,11 @@ func (c *Client) do(ctx context.Context, query string, params map[string]string,
 	values.Set("query", query)
 	for name, value := range params {
 		values.Set("param_"+name, value)
+	}
+	for _, group := range settings {
+		for name, value := range group {
+			values.Set(name, value)
+		}
 	}
 	endpoint.RawQuery = values.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))

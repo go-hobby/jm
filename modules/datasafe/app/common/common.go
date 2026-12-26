@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denisbrodbeck/machineid"
@@ -126,12 +127,17 @@ func ReplaceFileStr(filename string, repMap map[string]string) error {
 }
 
 func GetMachineid() string {
-	if id, err := machineid.ID(); err == nil {
-		return id
-	} else {
-		variable.ZapLog.Error(fmt.Sprintf("获取机器码错误%s", err.Error()))
-		return ""
-	}
+	machineIDOnce.Do(func() {
+		id, err := machineid.ID()
+		if err != nil {
+			if variable.ZapLog != nil {
+				variable.ZapLog.Error(fmt.Sprintf("获取机器码错误%s", err.Error()))
+			}
+			return
+		}
+		machineIDValue = id
+	})
+	return machineIDValue
 }
 
 type Data struct {
@@ -167,15 +173,26 @@ const licenseValidationCacheTTL = 5 * time.Second
 
 var ErrRemoteLicenseDisabled = errors.New("远程在线授权已关闭")
 
+// machineIDOnce caches the host identifier for the process lifetime. On Linux
+// machineid.ID reads /etc/machine-id (and fallback files) on every call; the
+// proxy validates the license on every command, so an uncached lookup became
+// the dominant hot-path syscall and allocation source.
 var (
-	licenseState = struct {
-		sync.RWMutex
-		code                string
-		validationCheckedAt time.Time
-		validationCode      string
-		validationMachineID string
-		validationErr       error
-	}{}
+	machineIDOnce  sync.Once
+	machineIDValue string
+)
+
+type licenseSnapshot struct {
+	code                string
+	validationCode      string
+	validationMachineID string
+	validationCheckedAt time.Time
+	validationErr       error
+}
+
+var (
+	licenseStatePtr atomic.Pointer[licenseSnapshot]
+	licenseUpdateMu sync.Mutex
 )
 
 func HttpGet(_ string, _ map[string]string) (Data, error) {
@@ -193,30 +210,28 @@ func InvalidateLicenseOnlineCache() {}
 
 func SetLicenseCode(code string) {
 	code = strings.TrimSpace(code)
-	licenseState.Lock()
-	licenseState.code = code
+	licenseUpdateMu.Lock()
+	licenseStatePtr.Store(&licenseSnapshot{code: code})
 	variable.LicenseCode = code
-	licenseState.validationCheckedAt = time.Time{}
-	licenseState.validationCode = ""
-	licenseState.validationMachineID = ""
-	licenseState.validationErr = nil
-	licenseState.Unlock()
+	licenseUpdateMu.Unlock()
 }
 
 func CurrentLicenseCode() string {
-	licenseState.RLock()
-	code := licenseState.code
-	licenseState.RUnlock()
-	return code
+	snapshot := licenseStatePtr.Load()
+	if snapshot == nil {
+		return ""
+	}
+	return snapshot.code
 }
 
 func InvalidateLicenseValidationCache() {
-	licenseState.Lock()
-	licenseState.validationCheckedAt = time.Time{}
-	licenseState.validationCode = ""
-	licenseState.validationMachineID = ""
-	licenseState.validationErr = nil
-	licenseState.Unlock()
+	licenseUpdateMu.Lock()
+	code := ""
+	if snapshot := licenseStatePtr.Load(); snapshot != nil {
+		code = snapshot.code
+	}
+	licenseStatePtr.Store(&licenseSnapshot{code: code})
+	licenseUpdateMu.Unlock()
 }
 
 // ValidateCurrentLicense verifies the configured license code against the
@@ -225,28 +240,35 @@ func InvalidateLicenseValidationCache() {
 // cache immediately.
 func ValidateCurrentLicense(machineID string) error {
 	now := time.Now()
-	licenseState.RLock()
-	code := licenseState.code
-	if licenseState.validationCode == code &&
-		licenseState.validationMachineID == machineID &&
-		!licenseState.validationCheckedAt.IsZero() &&
-		now.Sub(licenseState.validationCheckedAt) < licenseValidationCacheTTL {
-		err := licenseState.validationErr
-		licenseState.RUnlock()
-		return err
+	if snapshot := licenseStatePtr.Load(); snapshot != nil &&
+		snapshot.validationCode == snapshot.code &&
+		snapshot.validationMachineID == machineID &&
+		!snapshot.validationCheckedAt.IsZero() &&
+		now.Sub(snapshot.validationCheckedAt) < licenseValidationCacheTTL {
+		return snapshot.validationErr
 	}
-	licenseState.RUnlock()
 
-	_, err := LicenseValidation(machineID, code)
-
-	licenseState.Lock()
-	if licenseState.code == code {
-		licenseState.validationCheckedAt = now
-		licenseState.validationCode = code
-		licenseState.validationMachineID = machineID
-		licenseState.validationErr = err
+	licenseUpdateMu.Lock()
+	defer licenseUpdateMu.Unlock()
+	current := licenseStatePtr.Load()
+	if current == nil {
+		current = &licenseSnapshot{}
 	}
-	licenseState.Unlock()
+	now = time.Now()
+	if current.validationCode == current.code &&
+		current.validationMachineID == machineID &&
+		!current.validationCheckedAt.IsZero() &&
+		now.Sub(current.validationCheckedAt) < licenseValidationCacheTTL {
+		return current.validationErr
+	}
+	_, err := LicenseValidation(machineID, current.code)
+
+	updated := *current
+	updated.validationCheckedAt = now
+	updated.validationCode = current.code
+	updated.validationMachineID = machineID
+	updated.validationErr = err
+	licenseStatePtr.Store(&updated)
 	return err
 }
 

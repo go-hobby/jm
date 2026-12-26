@@ -99,16 +99,21 @@ func stringValue(raw []byte, t byte, unsigned bool) (string, error) {
 }
 
 type prepared struct {
-	plan      *engine.Plan
-	stmt      *client.Stmt
-	types     []byte
-	long      map[int][]byte
-	size      int
-	epoch     uint64
-	out       []byte
-	rendered  []string
-	rawValues []string
-	pairs     []engine.ValuePair
+	plan         *engine.Plan
+	stmt         *client.Stmt
+	types        []byte
+	long         map[int][]byte
+	size         int
+	epoch        uint64
+	out          []byte
+	rendered     []string
+	rawValues    []string
+	pairs        []engine.ValuePair
+	fields       []field
+	fieldPackets [][]byte
+	fieldChanged bool
+	fieldEpoch   uint64
+	fieldsCached bool
 }
 
 func (s *prepared) reset() { s.long = nil; s.size = 0 }

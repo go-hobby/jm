@@ -12,10 +12,21 @@ import (
 func TestClientQueryAndInsert(t *testing.T) {
 	var requests []string
 	var bodies []string
+	var asyncSettings []map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		requests = append(requests, request.URL.Query().Get("query")+"|user="+request.Header.Get("X-ClickHouse-User")+"|key="+request.Header.Get("X-ClickHouse-Key"))
 		bodies = append(bodies, string(body))
+		if strings.HasPrefix(request.URL.Query().Get("query"), "INSERT") {
+			values := request.URL.Query()
+			asyncSettings = append(asyncSettings, map[string]string{
+				"async_insert":                           values.Get("async_insert"),
+				"wait_for_async_insert":                  values.Get("wait_for_async_insert"),
+				"async_insert_busy_timeout_ms":           values.Get("async_insert_busy_timeout_ms"),
+				"async_insert_use_adaptive_busy_timeout": values.Get("async_insert_use_adaptive_busy_timeout"),
+				"async_insert_max_data_size":             values.Get("async_insert_max_data_size"),
+			})
+		}
 		if strings.HasPrefix(request.URL.Query().Get("query"), "SELECT 1") {
 			_, _ = writer.Write([]byte("1\n"))
 			return
@@ -47,6 +58,13 @@ func TestClientQueryAndInsert(t *testing.T) {
 	}
 	if bodies[1] != "{\"id\":1}\n" {
 		t.Fatalf("insert body = %q", bodies[1])
+	}
+	if len(asyncSettings) != 1 || asyncSettings[0]["async_insert"] != "1" ||
+		asyncSettings[0]["wait_for_async_insert"] != "1" ||
+		asyncSettings[0]["async_insert_busy_timeout_ms"] != "20" ||
+		asyncSettings[0]["async_insert_use_adaptive_busy_timeout"] != "0" ||
+		asyncSettings[0]["async_insert_max_data_size"] != "10485760" {
+		t.Fatalf("async insert settings = %#v", asyncSettings)
 	}
 }
 

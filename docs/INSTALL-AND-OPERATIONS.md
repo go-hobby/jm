@@ -218,8 +218,16 @@ curl -v http://127.0.0.1:9307/readyz
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `JM_DATASOURCE_MAX_POOL_SIZE` | 页面配置，初始 64 | 覆盖每个数据源的后端连接池上限 |
-| `JM_AUDIT_BATCH_SIZE` | 500 | 无损审计批量写入条数，范围 1 至 5000 |
+| `JM_AUDIT_BATCH_SIZE` | 1000 | 无损审计批量写入条数，范围 1 至 5000；单批超过 4 MiB 时也会提前提交 |
+| `JM_AUDIT_WRITERS` | 4 | 审计并发批量写入 worker 数，范围 1 至 16 |
+| `JM_AUDIT_WRITE_TIMEOUT_SECONDS` | 30 | 单批审计写入超时，范围 1 至 300 秒；审计 DSN 中更短的读写超时会自动提升到该值 |
 | `JM_DATASAFE_GORM_LOG_LEVEL` | warn | GORM SQL 日志级别，可设 silent、error、warn、info、debug |
 | `JM_AUDIT_RETENTION_DAYS` | 7 | SQL 与字段审计保留天数 |
+| `JM_PPROF_MUTEX_FRACTION` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的互斥锁采样率 |
+| `JM_PPROF_BLOCK_RATE` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的阻塞采样率（纳秒） |
 
 生产默认只记录慢 SQL 和错误。临时开启 `JM_DATASAFE_GORM_LOG_LEVEL=debug` 可排查 SQL 问题，排查完成后应恢复默认值。
+
+审计写入器默认使用 4 个并发 worker 批量提交 SQL 审计和字段审计。ClickHouse 后端使用异步批量写入（`async_insert=1`、`wait_for_async_insert=1`，服务端合并超时 20 ms），并复用 HTTP 长连接。数据库不可用或队列短暂过载时记录写入加密补偿文件，负载回落后由独立重放协程补写，不阻塞正常查询路径。保留期清理在独立后台协程中按 `created_at` 索引小批次删除，不与审计批次分发互相阻塞。
+
+SQL 审计表 `jm_sql_audit` 默认只保留 4 个二级索引：`created_at`（保留期清理）、`(transaction_id, transaction_seq)`（事务批次查询）和两个覆盖技术/操作/状态筛选的窄索引；`jm_encrypt_audit` 只保留去重唯一索引和 `created_at`。升级启动时会使用 `ALGORITHM=INPLACE, LOCK=NONE` 在线删除历史冗余索引。

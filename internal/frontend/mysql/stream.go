@@ -45,7 +45,7 @@ func eof(b []byte) bool { return len(b) >= 5 && len(b) < 9 && b[0] == m.EOF_HEAD
 
 // Once a partial result has been sent, a framing error must close both
 // sockets. Returning either connection to a pool would desynchronize it.
-func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool) error {
+func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool, stmt *prepared) error {
 	var pairs *[]engine.ValuePair
 	if capturePairs {
 		pairs = &s.auditPairs
@@ -94,25 +94,54 @@ func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool) error 
 	if n > 65535 || n == 0 || null {
 		return malformed
 	}
-	fields := make([]field, n)
+	fieldCount := int(n)
 	changed := false
+	cacheOK := stmt != nil && stmt.fieldsCached && stmt.fieldEpoch == s.rt.Epoch.Load() &&
+		len(stmt.fields) == fieldCount && len(stmt.fieldPackets) == fieldCount
+	var fields []field
+	if cacheOK {
+		fields = stmt.fields
+		changed = stmt.fieldChanged
+	} else {
+		fields = make([]field, fieldCount)
+	}
 	if err = s.send(first); err != nil {
 		return err
 	}
-	for i := range fields {
-		data, err := s.read()
-		if err != nil {
-			return err
+	if cacheOK {
+		for i := 0; i < fieldCount; i++ {
+			if _, err = s.read(); err != nil {
+				return err
+			}
+			if err = s.send(stmt.fieldPackets[i]); err != nil {
+				return err
+			}
 		}
-		f := new(m.Field)
-		if err = f.Parse(data); err != nil {
-			return err
+	} else {
+		packets := make([][]byte, fieldCount)
+		for i := range fields {
+			data, err := s.read()
+			if err != nil {
+				return err
+			}
+			f := new(m.Field)
+			if err = f.Parse(data); err != nil {
+				return err
+			}
+			var edit bool
+			fields[i], edit = describe(s.db, p, f, i)
+			changed = changed || edit
+			packets[i] = f.Dump()
+			if err = s.send(packets[i]); err != nil {
+				return err
+			}
 		}
-		var edit bool
-		fields[i], edit = describe(s.db, p, f, i)
-		changed = changed || edit
-		if err = s.send(f.Dump()); err != nil {
-			return err
+		if stmt != nil {
+			stmt.fields = fields
+			stmt.fieldPackets = packets
+			stmt.fieldChanged = changed
+			stmt.fieldEpoch = s.rt.Epoch.Load()
+			stmt.fieldsCached = true
 		}
 	}
 	end, err := s.read()

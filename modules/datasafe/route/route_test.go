@@ -16,3 +16,9 @@ func TestPprofExplicitOptIn(t *testing.T) {
 		t.Fatal("JM_ENABLE_PPROF=true did not enable pprof")
 	}
 }
+
+func TestConfigurePprofProfilesHandlesInvalidValues(t *testing.T) {
+	t.Setenv("JM_PPROF_MUTEX_FRACTION", "invalid")
+	t.Setenv("JM_PPROF_BLOCK_RATE", "-1")
+	configurePprofProfiles()
+}

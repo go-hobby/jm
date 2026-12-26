@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -66,6 +67,7 @@ func InitApiRouterWithPrefix(dist embed.FS, staticPrefix string) *gin.Engine {
 	router.Use(ServerStatic(staticPrefix, dist))
 	// 可以继续为其他资源文件夹添加Static路由
 	if pprofEnabled() {
+		configurePprofProfiles()
 		pprof.Register(router)
 	}
 	router.Use(cors.Next())
@@ -219,4 +221,20 @@ func pprofEnabled() bool {
 	}
 	enabled, err := strconv.ParseBool(value)
 	return err == nil && enabled
+}
+
+// configurePprofProfiles is opt-in together with JM_ENABLE_PPROF. Mutex and
+// block profiling add runtime overhead, so rates stay zero unless explicitly
+// requested for an isolated profiling session.
+func configurePprofProfiles() {
+	if value := strings.TrimSpace(os.Getenv("JM_PPROF_MUTEX_FRACTION")); value != "" {
+		if fraction, err := strconv.Atoi(value); err == nil && fraction >= 0 {
+			runtime.SetMutexProfileFraction(fraction)
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("JM_PPROF_BLOCK_RATE")); value != "" {
+		if rate, err := strconv.Atoi(value); err == nil && rate >= 0 {
+			runtime.SetBlockProfileRate(rate)
+		}
+	}
 }

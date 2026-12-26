@@ -94,3 +94,9 @@
 - 新增 `srun-clickhouse-backup.timer` 和 `clickhouse-backup-recent-and-checksum` 检查。
 - 最新脚本 SHA-256 为 `a2567236d58aa1f80f1ebd53ba595ef4550fa88e73ed81f8d4ee399d781853d6`。
 - 最终执行结果：`summary pass=31 fail=0`。
+
+## 2026-12-27 P0 审计与 Profile 优化部署复核
+
+- 统一程序升级为 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`（`jm v2.0.0`），回滚目录 `/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`。
+- 复核 `/usr/local/sbin/jm-single-node-acceptance`，结果为 `summary pass=31 fail=0`。
+- 生产 `jm_sql_audit` 已在线删除 4 个冗余索引，`jm_encrypt_audit` 删除 1 个未使用索引；`/readyz=ready`、DataSafe HTTPS 200、`/debug/pprof/` 404，`jm_errors_total=0`、`jm_database_audit_dropped_total=0`、队列与补偿深度均为 0。

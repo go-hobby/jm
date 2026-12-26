@@ -98,7 +98,7 @@ func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Databas
 		return
 	}
 	if r.Audit != nil {
-		writeCounts := make(map[*config.Column]int)
+		writeCounts := make(map[*config.Column]int, len(pairs))
 		for _, pair := range pairs {
 			if pair.Column != nil && pair.Column.Codec != nil {
 				writeCounts[pair.Column]++
@@ -112,7 +112,8 @@ func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Databas
 		return
 	}
 	operation := "ENCRYPT"
-	seen := make(map[string]bool)
+	now := time.Now().UTC()
+	seen := make(map[string]bool, len(pairs))
 	for _, pair := range pairs {
 		column := pair.Column
 		if column == nil || column.Codec == nil || pair.Cipher == "" {
@@ -126,7 +127,7 @@ func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Databas
 		}
 		seen[dedup] = true
 		r.DBAudit.RecordEncryption(audit.EncryptionRecord{
-			Timestamp: time.Now().UTC(), Username: username, ClientIP: clientIP, DatabaseName: db.Name, SchemaName: db.Source.Schema,
+			Timestamp: now, Username: username, ClientIP: clientIP, DatabaseName: db.Name, SchemaName: db.Source.Schema,
 			TableName: plan.Table, LogicalColumn: column.Name, PhysicalColumn: column.Physical,
 			Algorithm: column.Codec.Type, AlgorithmID: column.Codec.ID,
 			Operation: operation, ValueCount: 1,
@@ -420,6 +421,7 @@ func (r *Runtime) HTTP() http.Handler {
 			fmt.Fprintf(w, "jm_database_audit_dropped_total %d\n", r.DBAudit.Dropped.Load())
 			fmt.Fprintf(w, "jm_database_audit_spooled_total %d\n", r.DBAudit.Spooled.Load())
 			fmt.Fprintf(w, "jm_database_audit_spool_queue_depth %d\n", r.DBAudit.SpoolQueueDepth())
+			fmt.Fprintf(w, "jm_database_audit_queue_depth %d\n", r.DBAudit.QueueDepth())
 		}
 		fmt.Fprintf(w, "# TYPE jm_query_seconds histogram\njm_query_seconds_sum %g\n", float64(r.totalNanos.Load())/1e9)
 		for i, b := range limits {

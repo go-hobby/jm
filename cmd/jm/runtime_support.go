@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"data-safe/pkg/clickhouse"
@@ -89,6 +91,58 @@ func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
 	}
 	runner.DBAudit = writer
 	return nil
+}
+
+type cachedLicenseResult struct {
+	err error
+}
+
+// cachedLicenseCheck decouples the per-command proxy license guard from the
+// actual validation work. Validation runs once at startup and then every
+// interval in the background; Check only performs one atomic load.
+type cachedLicenseCheck struct {
+	check     func() error
+	interval  time.Duration
+	refreshMu sync.Mutex
+	state     atomic.Pointer[cachedLicenseResult]
+}
+
+func newCachedLicenseCheck(check func() error, interval time.Duration) *cachedLicenseCheck {
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	return &cachedLicenseCheck{check: check, interval: interval}
+}
+
+func (c *cachedLicenseCheck) Refresh() error {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	var err error
+	if c.check != nil {
+		err = c.check()
+	}
+	c.state.Store(&cachedLicenseResult{err: err})
+	return err
+}
+
+func (c *cachedLicenseCheck) Check() error {
+	if result := c.state.Load(); result != nil {
+		return result.err
+	}
+	return c.Refresh()
+}
+
+func (c *cachedLicenseCheck) Run(ctx context.Context) {
+	ticker := time.NewTicker(c.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = c.Refresh()
+		}
+	}
 }
 
 func clusterDefaults(confDirectory string) config.Cluster {

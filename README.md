@@ -122,12 +122,12 @@ bin/jm -conf example/datasafe-db
 
 ### SQL 与字段加密审计
 
-`datasafe-db` 模式自动复用 `JM_DATASAFE_DSN` 开启审计；文件模式可设置 `JM_SQL_AUDIT_DSN`。代理异步批量写入：
+`datasafe-db` 模式自动复用 `JM_DATASAFE_DSN` 开启审计；文件模式可设置 `JM_SQL_AUDIT_DSN`。代理使用并发 worker 异步批量写入（默认 4 个 worker、批量 1000 条，单批超过 4 MiB 提前提交；可用 `JM_AUDIT_WRITERS`、`JM_AUDIT_BATCH_SIZE` 调整）：
 
 - `jm_sql_audit`：原始 SQL、改写/代入参数后实际执行的 SQL、用户、来源、耗时、行数和错误。
 - `jm_encrypt_audit`：数据源、表、主键、逻辑/物理列、算法、加密前明文、加密后密文和摘要；按“数据源+表+主键+列+算法+密文摘要”去重。
 
-审计写入失败不会阻塞查询，计入 `jm_database_audit_dropped_total`。字段表和权限要求见 [审计文档](docs/audit.md)。
+SQL 审计可切换到 ClickHouse，使用服务端异步批量写入并复用 HTTP 长连接。MySQL 模式只保留列表、事务和保留期清理需要的索引，启动时在线清理历史冗余索引。队列短暂过载时写入 `JM_AUDIT_SPOOL_DIR` 加密补偿文件并在负载回落后重放，持续不可用且补偿策略为丢弃时才计入 `jm_database_audit_dropped_total`。字段表和权限要求见 [审计文档](docs/audit.md)。
 
 开启 `JM_AUDIT_SQL_ENCRYPTION` 后只加密新写入的 SQL 审计文本。启动过程不扫描历史审计表做补加密，历史记录保持不变。
 

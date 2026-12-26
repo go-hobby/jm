@@ -584,3 +584,34 @@
 - 前端 TLS + 无损审计 64 并发极限测试，业务失败和审计丢弃均为 0，SQL 语句处理约 9,000 条/秒。
 - 极限持续混合负载下出现审计补偿积压，记录为后续写入并发和 ClickHouse 审计优化的主要目标。
 - 详细记录见 [p0-audit-capacity-2026-12-27.md](p0-audit-capacity-2026-12-27.md)。
+
+### P0 审计并发、索引精简与 200 并发 Profile 优化
+
+- 审计写入器新增 `JM_AUDIT_WRITERS`，默认 4、范围 1 至 16；SQL 审计与字段审计合并批处理后并发写入，主队列提升到 8192，MySQL 连接池按 `writers+1` 配置。
+- `JM_AUDIT_BATCH_SIZE` 默认值由 500 调整为 1000；新增 4 MiB 单批字节上限，避免大 SQL 批次超过 `max_allowed_packet`。补偿重放拆分为独立协程，仅在内存队列低于 1/4 且补偿通道为空时运行，负载回落后自动追赶。
+- 补偿文件改为 `.tmp` 写入并 `fsync` 后原子重命名为 `.spool`；新增 `jm_database_audit_queue_depth` 指标用于 drain 验证。
+- ClickHouse 写入启用 `async_insert=1`、`wait_for_async_insert=1`、`async_insert_busy_timeout_ms=20`、`async_insert_use_adaptive_busy_timeout=0`、`async_insert_max_data_size=10485760`，HTTP 客户端独立连接池 `MaxIdleConns=64`、`MaxIdleConnsPerHost=32`。
+- `jm_sql_audit` 删除 `idx_jm_sql_audit_user`、`idx_jm_sql_audit_database`、`idx_jm_sql_audit_operation_time`、`idx_jm_sql_audit_technical_time` 四个冗余索引；`jm_encrypt_audit` 删除未使用的 `idx_jm_encrypt_audit_column`。升级启动使用 `ALGORITHM=INPLACE, LOCK=NONE` 在线删除，旧版本不支持时回退普通删除。
+- 启动时 `operation` 历史回填仅在首次新增该列时执行，不再每次扫描审计表；保留期清理去掉 `ORDER BY id`。
+- 200 并发 Profile 定位到：每条命令重新读取机器码占 30.21% CPU / 978.83 MB 分配；逐连接扫描 `/proc/*/fd` 占 392.23 MB 分配；预处理语句每次重新解析和序列化列定义产生 1,636 万对象；`Runtime.Observe` 仅占 0.14% CPU。
+- `GetMachineid()` 改为进程生命周期只读取一次；授权校验改为无锁原子快照，统一入口增加 5 秒后台缓存守卫，每条命令只做一次原子读取，不再读取机器码、取锁或验证签名。远程在线授权保持关闭。
+- 预处理语句缓存列元数据与列定义包；客户端进程识别改为零分配 `/proc/net/tcp*` 字节解析和 2 ms 窗口批处理；内部统计上报 `Reporter.Record` 改为直接拼接 form-urlencoded 行；pprof 新增 `JM_PPROF_MUTEX_FRACTION`、`JM_PPROF_BLOCK_RATE` 显式采样开关。
+- 200 并发 Profile 复测：CPU 采样 90.96 s → 65.82 s（-27.6%），分配空间 2,474.06 MB → 368.33 MB（-85.1%），分配对象 46,661,447 → 11,636,282（-75.1%），互斥锁采样总延迟 46.42 s → 0.687 s（-98.5%）。无采样干扰同条件 QPS 36,802.6 → 37,246.5，P99 15,846 µs → 13,897 µs（-12.3%）。
+- MySQL 4 writer / 批量 500：64 并发 30 秒 8,557.6 ops/s、0 失败、P99 30.7 ms，补偿 85,502 条在 10 秒内全部回放，最终 0 文件、0 丢弃、明文残留 0。
+- ClickHouse 4 writer / 异步 20 ms：64 并发 30 秒 9,267.9 ops/s、0 失败、P99 27.3 ms，补偿 0，最终 618,173 行与 `COM_QUERY 167,367 + COM_STMT_EXECUTE 279,243 + COM_STMT_PREPARE 171,563` 完全对账。
+- 新增 `test/mixed` 生产读写比例压测工具（85% SELECT / 10% INSERT / 3% UPDATE / 2% DELETE）和独立磁盘 MariaDB 8,000 QPS 长时无损审计脚本。
+- 长时测试发现并修复：保留期清理从批次分发协程拆到独立后台协程，改为按 `created_at` 索引派生表批量删除 1000 行、每 30 秒执行，避免短超时中断大 `DELETE` 引发 InnoDB 回滚风暴；审计写入超时由固定 5 秒提升到默认 30 秒（`JM_AUDIT_WRITE_TIMEOUT_SECONDS`，1 至 300 秒），并自动把审计 DSN 中更短的 `readTimeout` / `writeTimeout` 提升到该值，消除超时后重复回放风险。
+- 10 分钟 8,000 QPS 生产读写比例长时验证（85% SELECT / 10% INSERT / 3% UPDATE / 2% DELETE，64 并发，TLS 与加密无损审计）：ClickHouse 异步 SQL 审计 + MariaDB 字段审计完成 4,784,682 次操作，平均 7,974.4 ops/s（目标的 99.7%），0 失败、0 丢弃、0 重复，P50 1,018 µs、P95 5,205 µs、P99 21,650 µs，停止负载后 2 秒 drain 至 0；`delta_sql_rows=4,784,998 = COM_STMT_EXECUTE 4,784,742 + COM_STMT_PREPARE 256`，`delta_field_rows=957,402 = 2 × 478,701` 次 INSERT，明文抽查残留 0，最大 RSS 186.1 MiB。
+- 同条件 MySQL 磁盘路径（128 MB buffer pool、`innodb_flush_log_at_trx_commit=1`）：10 分钟初测达到 7,999.9 ops/s、0 失败、0 审计丢弃且补偿最终回放为 0，但定位到保留期清理和 5 秒超时问题；修复后 70 秒复测为 7,676.9 ops/s、P99 118.15 ms、0 丢失/重复/超时，确认 MySQL 磁盘配置无法稳定承载 8,000 QPS 产生的审计写放大，建议生产 8,000 QPS 场景启用 ClickHouse SQL 审计。
+- 新增 `test/mixed` 压测工具和 `docs/p0-audit-profile-2026-12-27.md` 完整报告；所有单元测试、竞态测试和 DataSafe 模块测试通过。
+- 详细报告见 [p0-audit-profile-2026-12-27.md](p0-audit-profile-2026-12-27.md)。
+
+### P0 优化部署到 192.168.0.34
+
+- 重新生成 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `696ff786724a7c6a17276bd23f95c80f4fdc89b5065ef36e6b25782f63fb6b1f`；包内二进制 SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`，已同步至目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
+- 部署前备份位于 `/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`，包含旧二进制 `67fc3bc5...`、`jm.env`、systemd 单元、两张审计表结构与旧索引清单，以及恢复旧索引的 `rollback-indexes.sql`。
+- `install-jm.sh` 自动备份目录为 `/srun3/backup/jm-install-20261227-061325/`，用于回滚旧二进制和 systemd 单元。
+- 新进程启动后 `srun-jm.service`、`jm-soak-24h.service`、`srun-mariadb.service`、`srun3d.service`、`clickhouse-server.service` 均为 `active`；`/readyz=ready`，DataSafe HTTPS 返回 200，`/debug/pprof/` 返回 404，`jm_license_valid=1`。
+- 生产 `ss_config.jm_sql_audit` 索引已精简为 `PRIMARY`、`idx_jm_sql_audit_time`、`idx_jm_sql_audit_transaction`、`idx_jm_sql_audit_technical_operation_status`、`idx_jm_sql_audit_technical_status_operation`；`jm_encrypt_audit` 仅保留 `PRIMARY`、`uniq_jm_encrypt_audit_value`、`idx_jm_encrypt_audit_time`。
+- 生产审计持续写入：重启后 `jm_queries_total` 继续增长，`jm_errors_total=0`、`jm_database_audit_dropped_total=0`、`jm_database_audit_spooled_total=0`、队列深度均为 0；SQL 审计明文残留为 0。
+- `/usr/local/sbin/jm-single-node-acceptance` 复核结果为 `summary pass=31 fail=0`。

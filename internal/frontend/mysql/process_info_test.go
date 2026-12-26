@@ -64,6 +64,27 @@ func TestParseProcIPv6Loopback(t *testing.T) {
 	}
 }
 
+func TestFindClientSocketInodeIPv6Loopback(t *testing.T) {
+	root := t.TempDir()
+	previousRoot := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = previousRoot })
+	if err := os.MkdirAll(filepath.Join(root, "net"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	row := " 0: 00000000000000000000000001000000:9C40 00000000000000000000000001000000:0CEB 01 00000000:00000000 00:00000000 00000000 0 0 4243 1 0 0 10 0\n"
+	if err := os.WriteFile(filepath.Join(root, "net", "tcp6"), []byte("  sl local_address rem_address st\n"+row), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inode := findClientSocketInode(
+		&net.TCPAddr{IP: net.IPv6loopback, Port: 40000},
+		&net.TCPAddr{IP: net.IPv6loopback, Port: 3307},
+	)
+	if inode != "4243" {
+		t.Fatalf("IPv6 socket inode = %q, want 4243", inode)
+	}
+}
+
 func TestSanitizeProcessCommandRedactsFollowingSecret(t *testing.T) {
 	raw := strings.Join([]string{"service", "--token", "abc123", "--port", "9000", "mysql://app:secret@db.local/app?password=hidden"}, "\x00")
 	actual := sanitizeProcessCommand([]byte(raw))

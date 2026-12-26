@@ -1,7 +1,7 @@
 package mysql
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/hex"
 	"net"
 	"os"
@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -28,7 +30,29 @@ var (
 		"password", "passwd", "pwd", "secret", "token", "credential", "api_key", "apikey",
 		"api-key", "access_key", "access-key", "private_key", "private-key",
 	}
+	socketPIDCache = struct {
+		mu        sync.Mutex
+		root      string
+		refreshed time.Time
+		pids      map[string]int
+	}{}
+	inodeLookupState = struct {
+		mu      sync.Mutex
+		pending map[string][]chan int
+		running bool
+	}{}
+	socketInodeLookupState = struct {
+		mu      sync.Mutex
+		pending []socketInodeLookupRequest
+		running bool
+	}{}
 )
+
+type socketInodeLookupRequest struct {
+	remote *net.TCPAddr
+	local  *net.TCPAddr
+	result chan string
+}
 
 type procTCPEndpoint struct {
 	localIP    net.IP
@@ -65,37 +89,193 @@ func identifyClientProcessAddrs(remote, local *net.TCPAddr) clientProcessInfo {
 }
 
 func findClientSocketInode(remote, local *net.TCPAddr) string {
-	for _, name := range []string{"tcp", "tcp6"} {
-		file, err := os.Open(filepath.Join(procRoot, "net", name))
+	if remote == nil || local == nil {
+		return ""
+	}
+	result := make(chan string, 1)
+	socketInodeLookupState.mu.Lock()
+	socketInodeLookupState.pending = append(socketInodeLookupState.pending, socketInodeLookupRequest{
+		remote: remote, local: local, result: result,
+	})
+	if !socketInodeLookupState.running {
+		socketInodeLookupState.running = true
+		go drainSocketInodeLookups(procRoot)
+	}
+	socketInodeLookupState.mu.Unlock()
+	return <-result
+}
+
+func drainSocketInodeLookups(root string) {
+	for {
+		// Connection bursts share one /proc/net/tcp* snapshot.
+		time.Sleep(2 * time.Millisecond)
+		socketInodeLookupState.mu.Lock()
+		pending := socketInodeLookupState.pending
+		socketInodeLookupState.pending = nil
+		if len(pending) == 0 {
+			socketInodeLookupState.running = false
+			socketInodeLookupState.mu.Unlock()
+			return
+		}
+		socketInodeLookupState.mu.Unlock()
+		resolveSocketInodeBatch(root, pending)
+	}
+}
+
+type socketInodeCandidate struct {
+	requestIndex int
+	remoteIP     []byte
+	localIP      []byte
+}
+
+func resolveSocketInodeBatch(root string, pending []socketInodeLookupRequest) {
+	resolved := make([]string, len(pending))
+	for _, table := range []struct {
+		name string
+		ipv6 bool
+	}{{"tcp", false}, {"tcp6", true}} {
+		lookup := make(map[uint32][]socketInodeCandidate)
+		for index, request := range pending {
+			if resolved[index] != "" {
+				continue
+			}
+			remoteIP, remoteOK := procWireIP(request.remote.IP, table.ipv6)
+			localIP, localOK := procWireIP(request.local.IP, table.ipv6)
+			if !remoteOK || !localOK {
+				continue
+			}
+			key := uint32(request.remote.Port)<<16 | uint32(request.local.Port)
+			candidate := socketInodeCandidate{requestIndex: index, remoteIP: remoteIP, localIP: localIP}
+			lookup[key] = append(lookup[key], candidate)
+		}
+		if len(lookup) == 0 {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, "net", table.name))
 		if err != nil {
 			continue
 		}
-		scanner := bufio.NewScanner(file)
 		first := true
-		for scanner.Scan() {
+		for start := 0; start < len(data); {
+			end := bytes.IndexByte(data[start:], '\n')
+			if end < 0 {
+				end = len(data) - start
+			}
+			line := data[start : start+end]
+			start += end + 1
 			if first {
 				first = false
 				continue
 			}
-			fields := strings.Fields(scanner.Text())
-			if len(fields) < 10 || fields[3] != "01" {
+			var fields [10][]byte
+			if splitProcFields(line, fields[:]) < 10 || len(fields[3]) != 2 || fields[3][0] != '0' || fields[3][1] != '1' {
 				continue
 			}
-			row, err := parseProcTCPEndpoint(fields)
-			if err != nil {
+			localHexIP, localHexPort := cutProcColon(fields[1])
+			remoteHexIP, remoteHexPort := cutProcColon(fields[2])
+			localPort, localPortOK := parseProcHexPort(localHexPort)
+			remotePort, remotePortOK := parseProcHexPort(remoteHexPort)
+			if !localPortOK || !remotePortOK {
 				continue
 			}
 			// /proc/net/tcp lists the client's socket from its own point of
 			// view: the client's ephemeral port is the local endpoint.
-			if row.localPort == remote.Port && row.remotePort == local.Port &&
-				row.localIP.Equal(remote.IP) && row.remoteIP.Equal(local.IP) {
-				_ = file.Close()
-				return row.inode
+			candidates := lookup[uint32(localPort)<<16|uint32(remotePort)]
+			if len(candidates) == 0 {
+				continue
+			}
+			for _, candidate := range candidates {
+				if resolved[candidate.requestIndex] != "" {
+					continue
+				}
+				if bytes.EqualFold(localHexIP, candidate.remoteIP) && bytes.EqualFold(remoteHexIP, candidate.localIP) {
+					resolved[candidate.requestIndex] = string(fields[9])
+				}
 			}
 		}
-		_ = file.Close()
 	}
-	return ""
+	for index, request := range pending {
+		request.result <- resolved[index]
+	}
+}
+
+const upperHexDigits = "0123456789ABCDEF"
+
+func procWireIP(ip net.IP, ipv6 bool) ([]byte, bool) {
+	if !ipv6 {
+		v4 := ip.To4()
+		if v4 == nil {
+			return nil, false
+		}
+		return []byte{
+			upperHexDigits[v4[3]>>4], upperHexDigits[v4[3]&15],
+			upperHexDigits[v4[2]>>4], upperHexDigits[v4[2]&15],
+			upperHexDigits[v4[1]>>4], upperHexDigits[v4[1]&15],
+			upperHexDigits[v4[0]>>4], upperHexDigits[v4[0]&15],
+		}, true
+	}
+	v6 := ip.To16()
+	if v6 == nil {
+		return nil, false
+	}
+	out := make([]byte, 0, 32)
+	for group := 0; group < 4; group++ {
+		offset := group * 4
+		for index := 3; index >= 0; index-- {
+			b := v6[offset+index]
+			out = append(out, upperHexDigits[b>>4], upperHexDigits[b&15])
+		}
+	}
+	return out, true
+}
+
+func splitProcFields(line []byte, fields [][]byte) int {
+	count := 0
+	for index := 0; index < len(line) && count < len(fields); {
+		for index < len(line) && (line[index] == ' ' || line[index] == '\t' || line[index] == '\r') {
+			index++
+		}
+		if index >= len(line) {
+			break
+		}
+		start := index
+		for index < len(line) && line[index] != ' ' && line[index] != '\t' && line[index] != '\r' {
+			index++
+		}
+		fields[count] = line[start:index]
+		count++
+	}
+	return count
+}
+
+func cutProcColon(value []byte) ([]byte, []byte) {
+	for index := len(value) - 1; index >= 0; index-- {
+		if value[index] == ':' {
+			return value[:index], value[index+1:]
+		}
+	}
+	return nil, nil
+}
+
+func parseProcHexPort(value []byte) (int, bool) {
+	if len(value) == 0 || len(value) > 4 {
+		return 0, false
+	}
+	port := 0
+	for _, ch := range value {
+		port <<= 4
+		switch {
+		case ch >= '0' && ch <= '9':
+			port |= int(ch - '0')
+		case ch >= 'a' && ch <= 'f':
+			port |= int(ch-'a') + 10
+		case ch >= 'A' && ch <= 'F':
+			port |= int(ch-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return port, true
 }
 
 func parseProcTCPEndpoint(fields []string) (procTCPEndpoint, error) {
@@ -151,9 +331,73 @@ func parseProcIP(value string) (net.IP, error) {
 }
 
 func findPIDBySocketInode(inode string) int {
-	entries, err := os.ReadDir(procRoot)
-	if err != nil {
+	if inode == "" {
 		return 0
+	}
+	socketKey := "socket:[" + inode + "]"
+	socketPIDCache.mu.Lock()
+	if socketPIDCache.root == procRoot && socketPIDCache.pids != nil &&
+		time.Since(socketPIDCache.refreshed) < 2*time.Second {
+		pid := socketPIDCache.pids[socketKey]
+		socketPIDCache.mu.Unlock()
+		if pid > 0 {
+			return pid
+		}
+	} else {
+		socketPIDCache.mu.Unlock()
+	}
+	result := make(chan int, 1)
+	root := procRoot
+	inodeLookupState.mu.Lock()
+	if inodeLookupState.pending == nil {
+		inodeLookupState.pending = make(map[string][]chan int)
+	}
+	inodeLookupState.pending[socketKey] = append(inodeLookupState.pending[socketKey], result)
+	if !inodeLookupState.running {
+		inodeLookupState.running = true
+		go drainInodeLookups(root)
+	}
+	inodeLookupState.mu.Unlock()
+	return <-result
+}
+
+func drainInodeLookups(root string) {
+	for {
+		// Coalesce a short burst of new connections into one /proc scan.
+		time.Sleep(2 * time.Millisecond)
+		inodeLookupState.mu.Lock()
+		pending := inodeLookupState.pending
+		inodeLookupState.pending = nil
+		if len(pending) == 0 {
+			inodeLookupState.running = false
+			inodeLookupState.mu.Unlock()
+			return
+		}
+		inodeLookupState.mu.Unlock()
+		pids, err := scanSocketPIDs(root)
+		if err == nil {
+			socketPIDCache.mu.Lock()
+			socketPIDCache.root = root
+			socketPIDCache.pids = pids
+			socketPIDCache.refreshed = time.Now()
+			socketPIDCache.mu.Unlock()
+		}
+		for key, waiters := range pending {
+			pid := 0
+			if err == nil {
+				pid = pids[key]
+			}
+			for _, waiter := range waiters {
+				waiter <- pid
+			}
+		}
+	}
+}
+
+func scanSocketPIDs(root string) (map[string]int, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
 	}
 	pids := make([]int, 0, len(entries))
 	for _, entry := range entries {
@@ -166,21 +410,23 @@ func findPIDBySocketInode(inode string) int {
 		}
 	}
 	sort.Ints(pids)
-	socketLink := "socket:[" + inode + "]"
+	sockets := make(map[string]int)
 	for _, pid := range pids {
-		fdDir := filepath.Join(procRoot, strconv.Itoa(pid), "fd")
+		fdDir := filepath.Join(root, strconv.Itoa(pid), "fd")
 		fds, err := os.ReadDir(fdDir)
 		if err != nil {
 			continue
 		}
 		for _, fd := range fds {
 			target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
-			if err == nil && target == socketLink {
-				return pid
+			if err == nil && strings.HasPrefix(target, "socket:[") {
+				if _, exists := sockets[target]; !exists {
+					sockets[target] = pid
+				}
 			}
 		}
 	}
-	return 0
+	return sockets, nil
 }
 
 func readClientProcessInfo(pid int) clientProcessInfo {

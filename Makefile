@@ -10,7 +10,7 @@ build:
 package-linux-amd64:
 	rm -rf dist/jm-v$(VERSION)-linux-amd64
 	mkdir -p dist/jm-v$(VERSION)-linux-amd64/bin dist/jm-v$(VERSION)-linux-amd64/deploy dist/jm-v$(VERSION)-linux-amd64/docs
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath \
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "$(VERSION_LDFLAGS)" \
 		-o dist/jm-v$(VERSION)-linux-amd64/bin/jm ./cmd/jm
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/README.md
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/docs/

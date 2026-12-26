@@ -70,6 +70,20 @@ TTL created_at + INTERVAL 7 DAY DELETE;
 
 SQL 文本仍使用 AES-GCM `enc:v1:` 加密，读取端通过当前及历史审计密钥解密；ClickHouse 保存密文，不接触审计明文密钥。
 
+## 并发与异步写入
+
+统一程序使用 `JM_AUDIT_WRITERS` 个并发 worker 批量提交 SQL 审计，默认 4 个，范围 1 至 16；批量大小为 `JM_AUDIT_BATCH_SIZE`（默认 1000，范围 1 至 5000，单批超过 4 MiB 提前提交）。
+
+ClickHouse 的 `INSERT ... FORMAT JSONEachRow` 使用以下 HTTP setting：
+
+- `async_insert=1`
+- `wait_for_async_insert=1`（等待服务端落盘确认，不把确认提前到内存缓冲阶段）
+- `async_insert_busy_timeout_ms=20`
+- `async_insert_use_adaptive_busy_timeout=0`
+- `async_insert_max_data_size=10485760`
+
+HTTP 客户端使用独立连接池，`MaxIdleConns=64`、`MaxIdleConnsPerHost=32`，避免并发 writer 每次请求重新建连。ClickHouse 不可用或超时超过 5 秒时，记录进入加密补偿队列，故障恢复后自动重放。
+
 ## 历史数据回填
 
 回填命令：
