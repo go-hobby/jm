@@ -182,7 +182,7 @@
 
 ## 当前证据
 
-- 当前部署审计故障边界版本 SHA-256：`f137b873e13e34d78accf31274efcf9ca37516edb6eba34ea410ca7f112d4bb0`，回滚目录 `/srun3/backup/jm-deploy-audit-fault-hook-20261227-000656/`
+- 当前部署批量任务宿主边界版本 SHA-256：`13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`，回滚目录 `/srun3/backup/jm-deploy-datasafe-task-host-20261227-000922/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

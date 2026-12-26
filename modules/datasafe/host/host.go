@@ -4,10 +4,12 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	dsapi "data-safe/app/controllers/api"
 	"data-safe/app/global/variable"
 	dsmodel "data-safe/app/model"
+	"data-safe/app/taskrunner"
 	"data-safe/bootstrap"
 	"data-safe/route"
 	dsgorm "data-safe/utils/gorm"
@@ -96,6 +99,66 @@ func ApplyDataSafeDSN() error {
 	_ = os.Setenv("JM_PROXY_RELOAD_FILE", reloadFile)
 	_ = os.Setenv("SRUN_PROXY_RELOAD_FILE", reloadFile)
 	return nil
+}
+
+type TaskSpec = taskrunner.Spec
+type TaskProgress = taskrunner.Progress
+
+func RegisterTaskExecutor(executor func(context.Context, TaskSpec, func(TaskProgress)) (int64, error)) {
+	taskrunner.Register(executor)
+}
+
+type BatchStrategy struct {
+	ID            int64
+	DataSourceID  int64
+	AlgorithmID   int64
+	AlgorithmType int8
+	Status        int8
+	Table         string
+	Columns       string
+}
+
+func LoadBatchStrategies(ids []int64) ([]BatchStrategy, error) {
+	var models []dsmodel.CnfStrategyModel
+	if err := variable.GormDb.Where("id IN ?", ids).Order("id").Find(&models).Error; err != nil {
+		return nil, err
+	}
+	strategies := make([]BatchStrategy, 0, len(models))
+	for _, model := range models {
+		strategies = append(strategies, BatchStrategy{
+			ID: model.ID, DataSourceID: model.DataSourceId, AlgorithmID: model.AlgoId,
+			AlgorithmType: model.AlgoType, Status: model.Status,
+			Table: model.Table, Columns: model.Columns,
+		})
+	}
+	return strategies, nil
+}
+
+func ResetStrategyDataCount(ids []int64) error {
+	return variable.GormDb.Model(new(dsmodel.CnfStrategyModel)).Where("id IN ?", ids).Update("data_count", 0).Error
+}
+
+type BatchReport struct {
+	Table       string
+	LogicColumn string
+	AlgorithmID string
+	Count       int64
+}
+
+func AddEncryptReports(databaseName, schemaName string, entries []BatchReport) error {
+	reports := make([]dsmodel.Report, 0, len(entries))
+	for _, entry := range entries {
+		reports = append(reports, dsmodel.Report{
+			Typ: "ENCRYPT", DatabaseName: databaseName, SchemaName: schemaName,
+			TableName: entry.Table, LogicColumnName: entry.LogicColumn,
+			ID: entry.AlgorithmID, Count: entry.Count,
+		})
+	}
+	return dsmodel.AddReports(reports)
+}
+
+func DefaultMigrationDir() string {
+	return filepath.Join(variable.Dir, "data", "jm-migrations")
 }
 
 func envDefault(name, fallback string) string {

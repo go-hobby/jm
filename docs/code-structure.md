@@ -32,7 +32,7 @@ DataSafe 使用独立 `go.mod`，后端、数据库迁移、路由和编译后�
 | `web/dist` | 编译后的 SPA 静态资源 |
 | `web/embed.go` | SPA 的 `embed.FS` 入口 |
 
-根模块通过 `data-safe/host` 使用初始化、路由、后台任务、端口和 DSN 构建能力。除批量任务适配外，`cmd/jm` 不直接引用 DataSafe controller、model、route 或 GORM 工具。管理端 API、迁移和 SPA 的修改在 `modules/datasafe` 内完成。
+根模块通过 `data-safe/host` 使用初始化、路由、后台任务、端口、DSN 构建和批量任务适配能力。`cmd/jm` 的非测试代码只引用 `data-safe/host`，不直接引用 DataSafe controller、model、taskrunner、route 或 GORM 工具。管理端 API、迁移和 SPA 的修改在 `modules/datasafe` 内完成。
 
 ## 审计模块 `internal/audit`
 
@@ -109,5 +109,5 @@ jm/
 - 新增 `modules/datasafe/host/host.go`。
 - 统一导出 `Initialize`、`NewRouter`、`StartBackground`、`ReportSignKey`、`SetProxyPort` 和 `ApplyDataSafeDSN`。
 - `cmd/jm/main.go` 和 `runtime_support.go` 不再直接依赖 DataSafe controller、model、route、bootstrap、嵌入资源或 GORM 实现。
-- 批量任务适配仍是明确例外，因为它需要向 DataSafe taskrunner 注入代理运行时，后续可通过接口反转继续解耦。
+- 批量任务通过宿主接口读取策略、注册执行器、清零策略计数和上报加密统计，根模块不再直接访问 DataSafe 的 GORM 模型或全局数据库变量。
 - 宿主接口版本 SHA-256 `55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d` 已部署并完成 HTTPS、TLS 数据库与监控单元冒烟。

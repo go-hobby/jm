@@ -15,18 +15,16 @@ import (
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/migration"
 
-	"data-safe/app/global/variable"
-	dsmodel "data-safe/app/model"
-	"data-safe/app/taskrunner"
+	dshost "data-safe/host"
 )
 
 func registerBatchTaskExecutor(runtime *cluster.Runtime) {
-	taskrunner.Register(func(ctx context.Context, spec taskrunner.Spec, progress func(taskrunner.Progress)) (int64, error) {
+	dshost.RegisterTaskExecutor(func(ctx context.Context, spec dshost.TaskSpec, progress func(dshost.TaskProgress)) (int64, error) {
 		return executeBatchTask(ctx, runtime, spec, progress)
 	})
 }
 
-func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskrunner.Spec, progress func(taskrunner.Progress)) (int64, error) {
+func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec dshost.TaskSpec, progress func(dshost.TaskProgress)) (int64, error) {
 	if spec.Type != 1 && spec.Type != 2 {
 		return 0, fmt.Errorf("不支持的批量任务类型 %d", spec.Type)
 	}
@@ -34,20 +32,20 @@ func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskru
 	if err != nil {
 		return 0, err
 	}
-	var strategies []dsmodel.CnfStrategyModel
-	if err := variable.GormDb.Where("id IN ?", ids).Order("id").Find(&strategies).Error; err != nil {
+	strategies, err := dshost.LoadBatchStrategies(ids)
+	if err != nil {
 		return 0, fmt.Errorf("读取批量任务策略: %w", err)
 	}
 	if len(strategies) != len(ids) {
 		return 0, fmt.Errorf("任务选择的策略不存在或已被删除")
 	}
 	selection := make(map[string]map[string]bool)
-	strategyByColumn := make(map[string]dsmodel.CnfStrategyModel)
+	strategyByColumn := make(map[string]dshost.BatchStrategy)
 	for _, strategy := range strategies {
-		if strategy.DataSourceId != spec.DataSourceID {
+		if strategy.DataSourceID != spec.DataSourceID {
 			return 0, fmt.Errorf("策略 %d 不属于任务数据源", strategy.ID)
 		}
-		if strategy.AlgoType != 1 || strategy.Status != 1 {
+		if strategy.AlgorithmType != 1 || strategy.Status != 1 {
 			return 0, fmt.Errorf("策略 %d 不是已启用的加密策略", strategy.ID)
 		}
 		table := strings.ToLower(strings.TrimSpace(strategy.Table))
@@ -84,7 +82,7 @@ func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskru
 	}
 	directory := strings.TrimSpace(os.Getenv("JM_MIGRATION_DIR"))
 	if directory == "" {
-		directory = filepath.Join(variable.Dir, "data", "jm-migrations")
+		directory = dshost.DefaultMigrationDir()
 	}
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return 0, fmt.Errorf("创建批量任务备份目录: %w", err)
@@ -97,7 +95,7 @@ func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskru
 	options := migration.Options{
 		Database: spec.DataSourceName, BackupPath: backupPath, BatchSize: batchSize, Selection: selection,
 		Progress: func(update migration.Progress) {
-			progress(taskrunner.Progress{Phase: update.Phase, Completed: update.Completed, Total: update.Total})
+			progress(dshost.TaskProgress{Phase: update.Phase, Completed: update.Completed, Total: update.Total})
 		},
 	}
 	migrator := &migration.Migrator{Snapshot: snapshot}
@@ -112,7 +110,7 @@ func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskru
 	} else {
 		affected, err = migrator.Decrypt(ctx, options)
 		if err == nil {
-			_ = variable.GormDb.Model(new(dsmodel.CnfStrategyModel)).Where("id IN ?", ids).Update("data_count", 0).Error
+			_ = dshost.ResetStrategyDataCount(ids)
 		}
 	}
 	if _, statErr := os.Stat(backupPath); statErr == nil {
@@ -154,7 +152,7 @@ func parseStrategyIDs(value string) ([]int64, error) {
 	return ids, nil
 }
 
-func reportMigratedBatch(path, databaseName, schemaName string, strategies map[string]dsmodel.CnfStrategyModel) error {
+func reportMigratedBatch(path, databaseName, schemaName string, strategies map[string]dshost.BatchStrategy) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -178,17 +176,16 @@ func reportMigratedBatch(path, databaseName, schemaName string, strategies map[s
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	reports := make([]dsmodel.Report, 0, len(counts))
+	reports := make([]dshost.BatchReport, 0, len(counts))
 	for key, count := range counts {
 		strategy, ok := strategies[key]
 		if !ok || count <= 0 {
 			continue
 		}
-		reports = append(reports, dsmodel.Report{
-			Typ: "ENCRYPT", DatabaseName: databaseName, SchemaName: schemaName,
-			TableName: strategy.Table, LogicColumnName: strategy.Columns,
-			ID: strconv.FormatInt(strategy.AlgoId, 10), Count: count,
+		reports = append(reports, dshost.BatchReport{
+			Table: strategy.Table, LogicColumn: strategy.Columns,
+			AlgorithmID: strconv.FormatInt(strategy.AlgorithmID, 10), Count: count,
 		})
 	}
-	return dsmodel.AddReports(reports)
+	return dshost.AddEncryptReports(databaseName, schemaName, reports)
 }

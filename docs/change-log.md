@@ -258,3 +258,12 @@
 - 将 `root@localhost` 设置为 `unix_socket OR mysql_native_password` 双重认证，保留随机口令作为应急回退。
 - 操作系统 root 无需数据库口令即可通过 `/srun3/mysql/run/mysqld.sock` 登录，原随机口令回退路径同样验证成功。
 - 修改前认证摘要保存在 `/srun3/backup/mariadb-root-auth-20261227-000750/root-auth-before.txt`，权限 `0700/0600`，摘要已脱敏。
+
+### DataSafe 批量任务宿主接口收口
+
+- `data-safe/host` 新增策略读取、任务执行器注册、策略数据量清零、加密统计上报和默认迁移目录接口。
+- `cmd/jm/batch_task.go` 不再直接引用 `variable.GormDb`、`CnfStrategyModel`、`Report` 或 `taskrunner`。
+- `cmd/jm` 非测试代码中对 DataSafe 的依赖已收敛为唯一入口 `data-safe/host`。
+- 根模块全量测试、关键包竞态检测、`go vet` 和 DataSafe 核心模块测试通过。
+- 新版本 Linux amd64 构建 SHA-256 为 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`。
+- 已部署到目标机，回滚目录为 `/srun3/backup/jm-deploy-datasafe-task-host-20261227-000922/`。DataSafe HTTPS 返回 200，TLS 代理查询返回 43,790 个用户，24 小时隔离任务保持 active 且隔离代理 ready。
