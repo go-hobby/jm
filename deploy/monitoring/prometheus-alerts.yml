@@ -27,6 +27,24 @@ groups:
           summary: "jm rejected a configuration reload"
           description: "The last valid configuration remains active. Inspect DataSafe and jm logs."
 
+      - alert: JmLicenseInvalid
+        expr: jm_license_valid == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "jm license validation failed"
+          description: "The local license is missing, invalid or expired. The proxy rejects connections and /readyz is unavailable until a valid license is activated."
+
+      - alert: JmLicenseRejected
+        expr: increase(jm_license_rejections_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jm proxy rejected requests due to license validation"
+          description: "Inspect the local license status and recent connection attempts."
+
       - alert: JmAuditDropDetected
         expr: increase(jm_database_audit_dropped_total[5m]) > 0
         labels:

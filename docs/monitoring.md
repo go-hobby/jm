@@ -58,6 +58,7 @@ MariaDB exporter 使用独立 `jm_monitor` 账号，只拥有 `PROCESS`、`REPLI
 - 代理 `/readyz`
 - DataSafe HTTPS 可用性和证书到期时间
 - 代理查询错误和配置重载失败
+- 本地授权有效状态和授权拒绝次数
 - 审计丢弃和补偿队列深度
 - 后端连接池使用率
 - MariaDB 和 Redis 可用性
@@ -115,6 +116,15 @@ curl http://127.0.0.1:9093/api/v2/alerts?active=true
 - 配置期间真实产生过 `JmProxyNotReady` 告警，blackbox 修复后自动恢复。
 - 注入 `JmNotificationTest` 后，本机通知日志记录告警和恢复两条事件，Alertmanager 状态恢复为空。
 - 新增 `prometheus-alert-tests.yml`，对 12 条告警逐一执行 promtool 合成时序测试，阈值、持续时间、标签和注解全部通过。
+
+## 2026-12-27 授权告警上线
+
+- 新增 `JmLicenseInvalid`：`jm_license_valid == 0` 持续 1 分钟触发 `critical`。
+- 新增 `JmLicenseRejected`：5 分钟内 `jm_license_rejections_total` 增长即持续 1 分钟触发 `warning`。
+- 告警规则由 12 条增加到 14 条，`promtool check rules` 和 `promtool test rules` 均通过。
+- 更新前已将原规则备份到 `/srun3/backup/jm-monitoring-rules-20261227-032548/jm-production.yml`。
+- 部署并重启 Prometheus 后，规则 API 返回 14 条规则，包含 `JmLicenseInvalid` 和 `JmLicenseRejected`。
+- 等待首轮抓取后，7 个目标全部为 `up`，活动告警为 0，`jm-soak-24h.service` 与生产服务保持 `active`。
 
 ## 当前边界
 

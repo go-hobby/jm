@@ -70,6 +70,38 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'jm_license_valid{job="jm",instance="127.0.0.1:9307"}'
+        values: '0x4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmLicenseInvalid
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm license validation failed"
+              description: "The local license is missing, invalid or expired. The proxy rejects connections and /readyz is unavailable until a valid license is activated."
+
+  - interval: 1m
+    input_series:
+      - series: 'jm_license_rejections_total{job="jm",instance="127.0.0.1:9307"}'
+        values: '0 5 5 5'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: JmLicenseRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: jm
+              instance: 127.0.0.1:9307
+            exp_annotations:
+              summary: "jm proxy rejected requests due to license validation"
+              description: "Inspect the local license status and recent connection attempts."
+
+  - interval: 1m
+    input_series:
       - series: 'jm_database_audit_spool_queue_depth{job="jm",instance="127.0.0.1:9307"}'
         values: '1001x12'
     alert_rule_test:

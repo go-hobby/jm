@@ -461,3 +461,12 @@
 - 演练期间隔离代理保持 ready，结束后 tmpfs 自动卸载，生产 `srun-jm.service` 保持 active。
 - 生产化任务 T8 的“真实文件系统写满演练”已勾选。
 - 详细记录见 [enospc-real-filesystem-drill-2026-12-27.md](enospc-real-filesystem-drill-2026-12-27.md)。
+
+### 授权状态监控告警
+
+- 新增 `JmLicenseInvalid` 告警，覆盖授权缺失、无效或过期导致的代理不可用。
+- 新增 `JmLicenseRejected` 告警，覆盖代理因授权校验拒绝连接或命令的情况。
+- 补全两条规则的 `promtool` 合成时序测试，规则总数由 12 条增加到 14 条。
+- 备份目标机原规则后完成部署，`/api/v1/rules` 返回 14 条规则，活动告警为 0。
+- 重启 Prometheus 后 7 个抓取目标全部为 `up`，生产服务、监控组件和 24 小时稳定性任务均保持 `active`。
+- 详细记录见 [monitoring.md](monitoring.md)。

@@ -121,14 +121,14 @@
 状态：单机监控闭环已完成
 
 - [x] 部署 Prometheus、node exporter、MariaDB exporter 和 Alertmanager
-- [x] 加载 12 条 `jm` 告警规则
+- [x] 加载 14 条 `jm` 告警规则（含授权失效与授权拒绝）
 - [x] 配置本机通知端、告警去重和恢复通知
 - [x] 验证代理不可用规则、注入测试告警并保存实际告警与恢复记录
 - [ ] 接入电脑休眠后仍可送达的邮件、企业 IM 或外部升级通道
 
 详细配置、端口和验证见 [monitoring.md](monitoring.md)。
 
-规则回归：`deploy/monitoring/prometheus-alert-tests.yml` 已对全部 12 条规则执行 `promtool test rules`，结果为 SUCCESS。
+规则回归：`deploy/monitoring/prometheus-alert-tests.yml` 已对全部 14 条规则执行 `promtool test rules`，结果为 SUCCESS。
 
 ### T7 双节点高可用
 
