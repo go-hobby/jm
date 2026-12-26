@@ -197,3 +197,4 @@
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
 - 逐项生产验收审计：[production-acceptance-2026-12-27.md](production-acceptance-2026-12-27.md)
+- 单机验收脚本与结果：[single-node-acceptance-2026-12-27.md](single-node-acceptance-2026-12-27.md)

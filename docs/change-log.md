@@ -299,3 +299,10 @@
 - 用户明确主机级高可用（第二台主机、HAProxy/VIP、真实双机切换）推迟到下一版本。
 - 用户明确外部 KMS/HSM 接入推迟到下一版本。
 - 当前版本按单机部署边界验收，继续完成 24 小时稳定性、旧密钥与 `icc` 观察期、通知渠道、原厂回归和生产回滚等剩余项。
+
+### 单机部署边界自动验收
+
+- 新增 `deploy/single-node-acceptance.sh`，目标机安装为 `/usr/local/sbin/jm-single-node-acceptance`。
+- 2026-12-27 00:18:35 CST 执行结果：26 项通过、0 项失败。
+- 报告保存到 `/var/lib/jm-acceptance/latest.txt`，权限 `0600 root:root`。
+- 验收覆盖 11 个 systemd 单元、代理 ready、DataSafe HTTPS、MariaDB TLSv1.3、审计明文残留、物理 `icc` 锁定、配置权限、三张证书、备份新鲜度与摘要、7 个 Prometheus target、告警、审计丢弃和容器健康。
