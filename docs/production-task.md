@@ -72,6 +72,7 @@
 - MariaDB 进程列表中业务连接只使用 `jm_backend`，`icc` 为 0。
 - MariaDB 和 16382 Redis 已恢复为由各自独立 systemd 服务托管，不再由 `srun3d` 启停。
 - 本机 `root@localhost` 已改为 `unix_socket OR mysql_native_password` 双重认证，操作系统 root 可无口令套接字登录，随机口令保留为受保护回退。
+- `/srun3/etc/srun.conf` 权限已从 `0644` 收紧为 `0640 nginx:docker`，PHP 与原生服务运行正常。
 
 ### T4 审计密钥真实轮换
 

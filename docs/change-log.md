@@ -280,3 +280,10 @@
 - 用户明确 13 个 Go 微服务源码不检查、不修改、不测试。
 - T5 后续只保留 Go 容器的运行态健康、代理连接和监控验证；源码级 TLS 改造从当前任务移出。
 - 因现有 Go 二进制仍使用明文 DSN，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT` 继续保留，当前不宣称全量强制前端 TLS。
+
+### 敏感配置权限收紧
+
+- 权限审计发现 `/srun3/etc/srun.conf` 包含应用、数据库和 Redis 凭据，但权限为 `0644 nginx:docker`。
+- 运行进程确认原生服务为 root、PHP-FPM 为 nginx，均具备新权限读取能力。
+- 已收紧为 `0640 nginx:docker`，回滚副本位于 `/srun3/backup/srun-conf-permissions-20261227-001619/srun.conf`，权限 `0600`。
+- 管理端、系统端和两个自助端均继续返回 200，`srun3d.service` 与 `srun-jm.service` 保持 active。
