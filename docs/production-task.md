@@ -181,7 +181,7 @@
 
 ## 当前证据
 
-- 当前部署宿主接口版本 SHA-256：`55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d`，回滚目录 `/srun3/backup/jm-deploy-datasafe-host-20261226-235551/`
+- 当前部署审计故障边界版本 SHA-256：`f137b873e13e34d78accf31274efcf9ca37516edb6eba34ea410ca7f112d4bb0`，回滚目录 `/srun3/backup/jm-deploy-audit-fault-hook-20261227-000656/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
