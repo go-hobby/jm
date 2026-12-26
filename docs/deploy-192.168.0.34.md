@@ -23,7 +23,7 @@
 
 - 移除 Go 代理不支持的 SQL 日志、系统日志级别和命令线程数配置，只保留 Proxy 基础版本号与版本后缀。
 - 页面增加最终握手版本预览，默认版本修正为 `8.0.33`，示例后缀为 `jm 2.0.0`。
-- 前端修改位于 `feature/runtime-settings-cleanup` 分支，提交 `7804fbd`、`1f38614`。
+- 前端修改仅保留在本地 `feature/runtime-settings-cleanup` 工作区，未提交、未推送远端。
 - 新生产二进制 SHA-256 `5838b991d26c924640aaa65981260b8291e591a4df7b90ea32ba96889e07c7b7`，安装包 SHA-256 `14c2c972f7258c257ffec5d1442eac88da03111829e7b5e12ef401059d875e91`。
 - 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui2-20261227-015022/`，前一个部署备份 `/srun3/backup/jm-deploy-v2.0.0-ui-20261227-014842/`。
 - 新前端资源返回 200，旧资源返回 404，`/debug/pprof/` 返回 404，代理查询和 24 小时任务正常。

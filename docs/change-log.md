@@ -381,7 +381,7 @@
 - 生成的兼容 global.yaml 不再包含 `sql-show`、`system-log-level`、`proxy-command-executor-size`。
 - 数据库中的旧列暂时保留为兼容字段，不再暴露给页面，也不再参与运行时配置摘要。
 - 页面导航将 `Dashboard` 改为“安全总览”，`License授权` 改为“授权管理”；重载提示改为当前统一代理的真实行为。
-- 前端仓库新建并推送分支 `feature/runtime-settings-cleanup`，提交 `7804fbd`、`1f38614`，未提交自动生成的 `package-lock.json`。
+- 前端仓库修改仅保留在本地 `feature/runtime-settings-cleanup` 工作区，未提交、未推送远端，自动生成的 `package-lock.json` 也未提交。
 - 重新构建嵌入 SPA，新增 API、配置、模型和页面编译测试均通过。
 - 新生产二进制 SHA-256 `5838b991d26c924640aaa65981260b8291e591a4df7b90ea32ba96889e07c7b7`，安装包 SHA-256 `14c2c972f7258c257ffec5d1442eac88da03111829e7b5e12ef401059d875e91`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui2-20261227-015022/`。
 
@@ -393,6 +393,6 @@
 - `deploy/srun-jm.service` 改为 `-listen-host 0.0.0.0`，由控制库决定监听端口，当前配置仍为 `3307`。
 - 修复授权二维码在 HTTPS 页面不显示：接口不再返回硬编码 `http://host/...`，改为同源 `/static/srun-security_qrcode.png?v=时间戳`，避免混合内容拦截和浏览器缓存旧二维码。
 - 二维码生成增加目录创建、写入失败处理和单元测试，移除会终止进程的 `log.Fatalf`。
-- 前端分支 `feature/runtime-settings-cleanup` 新增提交 `7e8dc00` 并推送。
+- 代理启动端口和页面商用化修改继续保留在前端本地工作区，未提交、未推送远端。
 - 最终生产二进制 SHA-256 `7fbb7fd77694054b9ac8489645d90b73646e82fbfe22e4584a4ee247dab78759`，安装包 SHA-256 `52d9718b3c4aa3f4699660285d314c20fe0f0c417f612dbeff52f85bcf50fd7d`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-port-20261227-015705/`。
 - 部署后监听端口仍为 `3307`，数据库 `proxy_port=3307`，HTTPS 二维码静态文件返回 200 且类型为 `image/png`，代理查询和审计正常。
