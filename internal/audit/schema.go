@@ -101,6 +101,20 @@ func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate SQL audit technical index: %w", err)
 		}
 	}
+	for indexName, columns := range map[string]string{
+		"idx_jm_sql_audit_technical_operation_status": "technical, operation, success",
+		"idx_jm_sql_audit_technical_status_operation": "technical, success, operation",
+	} {
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND INDEX_NAME=?", indexName).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit ADD KEY "+indexName+" ("+columns+")"); err != nil {
+				return fmt.Errorf("migrate SQL audit index %s: %w", indexName, err)
+			}
+		}
+	}
 	var transactionIndexes int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND INDEX_NAME='idx_jm_sql_audit_transaction'").Scan(&transactionIndexes); err != nil {
 		return err

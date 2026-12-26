@@ -486,3 +486,11 @@
 - 备份旧脚本后重新安装仓库版本，目标机与仓库 SHA-256 均为 `1022c01df08fdf780b80daf16d6d58f435432b3e4a2359ea6bbb3d2632c65a26`。
 - 重新执行结果为 `summary pass=27 fail=0`，包含 `PASS license-valid`。
 - 详细记录见 [single-node-acceptance-2026-12-27.md](single-node-acceptance-2026-12-27.md)。
+
+### SQL 执行记录页面慢查询修复
+
+- 定位页面加载慢来自 `jm_sql_audit` 的精确总数统计，27.8 万条记录下服务端日志出现 7.7 至 11.8 秒慢查询，列表查询本身仅需约 0.6 至 2.2 毫秒。
+- 在线新增 `(technical, operation, success)` 和 `(technical, success, operation)` 两个覆盖索引，未阻塞业务查询。
+- 索引统计在默认、操作类型和失败状态筛选下分别降至约 31 毫秒、119 毫秒和 0.4 毫秒。
+- 启动迁移自动补齐索引，“显示事务控制/准备记录”总数改为两段索引统计。
+- 详细记录见 [sql-audit-performance-2026-12-27.md](sql-audit-performance-2026-12-27.md)。

@@ -3,6 +3,8 @@ package model
 import (
 	"data-safe/app/global/variable"
 	"strings"
+
+	"gorm.io/gorm"
 )
 
 type SQLAuditRecord struct {
@@ -43,35 +45,50 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	if size > 100 {
 		size = 100
 	}
-	query := variable.GormDb.Table("jm_sql_audit")
-	if len(includeTechnical) == 0 || !includeTechnical[0] {
-		query = query.Where("technical = ?", false)
-	}
-	switch strings.ToUpper(strings.TrimSpace(operation)) {
-	case "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
-		query = query.Where("operation = ?", strings.ToUpper(strings.TrimSpace(operation)))
-	}
-	switch status {
-	case "success":
-		query = query.Where("success = ?", true)
-	case "failed":
-		query = query.Where("success = ?", false)
-	}
-	if search != "" {
-		pattern := "%" + search + "%"
-		if SQLAuditEncryptionEnabled() {
-			query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR operation LIKE ?)",
-				pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
-		} else {
-			query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR original_sql LIKE ? OR executed_sql LIKE ?)",
-				pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+	filteredQuery := func() *gorm.DB {
+		query := variable.GormDb.Table("jm_sql_audit")
+		switch strings.ToUpper(strings.TrimSpace(operation)) {
+		case "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
+			query = query.Where("operation = ?", strings.ToUpper(strings.TrimSpace(operation)))
 		}
+		switch status {
+		case "success":
+			query = query.Where("success = ?", true)
+		case "failed":
+			query = query.Where("success = ?", false)
+		}
+		if search != "" {
+			pattern := "%" + search + "%"
+			if SQLAuditEncryptionEnabled() {
+				query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR operation LIKE ?)",
+					pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+			} else {
+				query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR original_sql LIKE ? OR executed_sql LIKE ?)",
+					pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+			}
+		}
+		return query
 	}
 	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
+	include := len(includeTechnical) > 0 && includeTechnical[0]
+	if include {
+		for _, technical := range []bool{false, true} {
+			var part int64
+			if err := filteredQuery().Where("technical = ?", technical).Count(&part).Error; err != nil {
+				return nil, 0, err
+			}
+			total += part
+		}
+	} else {
+		if err := filteredQuery().Where("technical = ?", false).Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 	rows := make([]SQLAuditRecord, 0)
+	query := filteredQuery()
+	if !include {
+		query = query.Where("technical = ?", false)
+	}
 	if err := query.Order("id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return nil, 0, err
 	}
