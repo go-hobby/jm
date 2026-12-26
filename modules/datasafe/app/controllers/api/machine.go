@@ -7,8 +7,9 @@ import (
 	"data-safe/app/model"
 	"data-safe/utils/response"
 	"encoding/json"
-	"log"
+	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -79,17 +80,21 @@ func (*Machine) Qrcode(c *gin.Context) {
 	myMap := map[string]string{"type": variable.Project, "code": ID}
 	jsonData, _ := json.Marshal(myMap)
 	dirPath := "/tmp"
-	q, _ := qrcode.New(string(jsonData), qrcode.Medium)
-	if _, err := os.Stat(dirPath); os.IsNotExist(err) {
-		// 目录不存在，创建目录
-		err := os.MkdirAll(dirPath, os.ModePerm)
-		if err != nil {
-			log.Fatalf("无法创建目录: %v", err)
-		}
-		log.Println("目录创建成功:", dirPath)
+	q, err := qrcode.New(string(jsonData), qrcode.Medium)
+	if err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "生成授权二维码失败", "")
+		return
 	}
-	q.WriteFile(256, dirPath+"/"+variable.Project+"_qrcode.png")
-	url := "http://" + c.Request.Host + "/static/" + variable.Project + "_qrcode.png"
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "创建二维码目录失败", "")
+		return
+	}
+	filename := variable.Project + "_qrcode.png"
+	if err := q.WriteFile(256, filepath.Join(dirPath, filename)); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "写入授权二维码失败", "")
+		return
+	}
+	url := fmt.Sprintf("/static/%s?v=%d", filename, time.Now().Unix())
 	response.Success(c, consts.CurdStatusOkMsg, map[string]string{"url": url})
 	return
 }

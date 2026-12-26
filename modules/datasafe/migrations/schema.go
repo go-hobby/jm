@@ -167,6 +167,7 @@ func (*cnfTaskErrorLog) TableName() string { return "cnf_task_error_log" }
 
 type cnfProxySetting struct {
 	ID                       int64  `gorm:"column:id;primaryKey"`
+	ProxyPort                int    `gorm:"column:proxy_port;not null;default:3307"`
 	SQLShow                  int8   `gorm:"column:sql_show;not null;default:0"`
 	SystemLogLevel           string `gorm:"column:system_log_level;size:16;not null;default:'ERROR'"`
 	CommandExecutorSize      int    `gorm:"column:command_executor_size;not null;default:0"`
@@ -315,6 +316,7 @@ func alignExistingSchema(db *gorm.DB) error {
 		{&cnfShardingSphere{}, "DataSourceIDsJSON"},
 		{&cnfStrategy{}, "Number"},
 		{&cnfTask{}, "Duration"},
+		{&cnfProxySetting{}, "ProxyPort"},
 		{&cnfProxySetting{}, "ProxyServerVersion"},
 		{&cnfProxySetting{}, "ProxyServerVersionSuffix"},
 	}

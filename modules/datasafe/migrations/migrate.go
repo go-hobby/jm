@@ -149,6 +149,18 @@ var registeredMigrations = []migration{
 			return addColumnIfMissing(db, &cnfShardingSphere{}, "BlackList")
 		},
 	},
+	{
+		version:     "202612270016_add_proxy_listen_port",
+		description: "add proxy listen port to runtime settings",
+		up: func(db *gorm.DB) error {
+			if err := addColumnIfMissing(db, &cnfProxySetting{}, "ProxyPort"); err != nil {
+				return err
+			}
+			return db.Model(&cnfProxySetting{}).
+				Where("id = ? AND (proxy_port IS NULL OR proxy_port < 1 OR proxy_port > 65535)", 1).
+				UpdateColumn("proxy_port", 3307).Error
+		},
+	},
 }
 
 func addShardingSphereDataSourceIds(db *gorm.DB) error {

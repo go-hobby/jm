@@ -42,7 +42,7 @@ func TestProxySettingSaveAndGet(t *testing.T) {
 	saveRecorder := httptest.NewRecorder()
 	saveContext, _ := gin.CreateTestContext(saveRecorder)
 	saveContext.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings",
-		bytes.NewBufferString(`{"sql_show":true,"system_log_level":"INFO","command_executor_size":260,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"-jm 2.0.0"}`))
+		bytes.NewBufferString(`{"proxy_port":3308,"sql_show":true,"system_log_level":"INFO","command_executor_size":260,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"-jm 2.0.0"}`))
 	saveContext.Request.Header.Set("Content-Type", "application/json")
 	(&ProxySetting{}).Save(saveContext)
 	if saveRecorder.Code != http.StatusOK {
@@ -66,10 +66,30 @@ func TestProxySettingSaveAndGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setting.SQLShow != 0 || setting.SystemLogLevel != model.ProxyLogLevelError || setting.CommandExecutorSize != 0 ||
+	if setting.ProxyPort != 3308 || setting.SQLShow != 0 || setting.SystemLogLevel != model.ProxyLogLevelError || setting.CommandExecutorSize != 0 ||
 		setting.ProxyServerVersion != "8.0.33" ||
 		setting.ProxyServerVersionSuffix != "jm 2.0.0" {
 		t.Fatalf("unexpected saved proxy setting: %#v", setting)
+	}
+}
+
+func TestProxySettingRejectsInvalidPort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings",
+		bytes.NewBufferString(`{"proxy_port":70000}`))
+	context.Request.Header.Set("Content-Type", "application/json")
+	(&ProxySetting{}).Save(context)
+
+	var payload struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Code != 400300 {
+		t.Fatalf("unexpected validation response: %s", recorder.Body.String())
 	}
 }
 

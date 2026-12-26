@@ -18,11 +18,13 @@ const (
 	MaxProxyCommandExecutorSize       = 2048
 	MaxProxyServerVersionLength       = 64
 	MaxProxyServerVersionSuffixLength = 128
+	DefaultProxyPort                  = 3307
 )
 
 // CnfProxySettingModel stores runtime settings generated into global.yaml.
 type CnfProxySettingModel struct {
 	ID                       int64  `json:"id" gorm:"column:id;primaryKey"`
+	ProxyPort                int    `json:"proxy_port" gorm:"column:proxy_port;not null;default:3307"`
 	SQLShow                  int8   `json:"sql_show" gorm:"column:sql_show;not null;default:0"`
 	SystemLogLevel           string `json:"system_log_level" gorm:"column:system_log_level;size:16;not null;default:'ERROR'"`
 	CommandExecutorSize      int    `json:"command_executor_size" gorm:"column:command_executor_size;not null;default:0"`
@@ -37,10 +39,11 @@ func (*CnfProxySettingModel) TableName() string {
 }
 
 // DefaultProxySetting keeps legacy Java-column defaults while the unified
-// proxy only consumes the two version display fields.
+// proxy consumes the listen port and version display fields.
 func DefaultProxySetting() CnfProxySettingModel {
 	return CnfProxySettingModel{
 		ID:                  1,
+		ProxyPort:           DefaultProxyPort,
 		SQLShow:             0,
 		SystemLogLevel:      ProxyLogLevelError,
 		CommandExecutorSize: 0,
@@ -67,6 +70,7 @@ func LoadProxySetting() (CnfProxySettingModel, error) {
 	if stored.CommandExecutorSize > MaxProxyCommandExecutorSize {
 		stored.CommandExecutorSize = MaxProxyCommandExecutorSize
 	}
+	stored.ProxyPort = NormalizeProxyPort(stored.ProxyPort)
 	stored.ProxyServerVersion = NormalizeProxyServerVersion(stored.ProxyServerVersion)
 	stored.ProxyServerVersionSuffix = NormalizeProxyServerVersionSuffix(stored.ProxyServerVersionSuffix)
 	return stored, nil
@@ -74,6 +78,7 @@ func LoadProxySetting() (CnfProxySettingModel, error) {
 
 func SaveProxySetting(setting CnfProxySettingModel) error {
 	setting.ID = 1
+	setting.ProxyPort = NormalizeProxyPort(setting.ProxyPort)
 	setting.SystemLogLevel = NormalizeProxyLogLevel(setting.SystemLogLevel)
 	setting.ProxyServerVersion = NormalizeProxyServerVersion(setting.ProxyServerVersion)
 	setting.ProxyServerVersionSuffix = NormalizeProxyServerVersionSuffix(setting.ProxyServerVersionSuffix)
@@ -91,6 +96,13 @@ func SaveProxySetting(setting CnfProxySettingModel) error {
 	setting.CreatedAt = stored.CreatedAt
 	setting.UpdatedAt = now
 	return variable.GormDb.Save(&setting).Error
+}
+
+func NormalizeProxyPort(port int) int {
+	if port < 1 || port > 65535 {
+		return DefaultProxyPort
+	}
+	return port
 }
 
 func NormalizeProxyServerVersion(value string) string {

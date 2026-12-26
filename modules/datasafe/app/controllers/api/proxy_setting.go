@@ -13,6 +13,7 @@ import (
 type ProxySetting struct{}
 
 type proxySettingPayload struct {
+	ProxyPort                int    `json:"proxy_port"`
 	ProxyServerVersion       string `json:"proxy_server_version"`
 	ProxyServerVersionSuffix string `json:"proxy_server_version_suffix"`
 }
@@ -32,6 +33,10 @@ func (*ProxySetting) Save(c *gin.Context) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "参数格式错误", "")
 		return
 	}
+	if params.ProxyPort != 0 && (params.ProxyPort < 1 || params.ProxyPort > 65535) {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, "代理端口必须在 1 到 65535 之间", "")
+		return
+	}
 	params.ProxyServerVersion = strings.TrimSpace(params.ProxyServerVersion)
 	if !isValidProxyServerVersion(params.ProxyServerVersion) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "服务器版本文案仅支持不超过64个可见 ASCII 字符", "")
@@ -49,6 +54,9 @@ func (*ProxySetting) Save(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "读取运行设置失败", "")
 		return
 	}
+	if params.ProxyPort != 0 {
+		setting.ProxyPort = params.ProxyPort
+	}
 	setting.ProxyServerVersion = params.ProxyServerVersion
 	setting.ProxyServerVersionSuffix = params.ProxyServerVersionSuffix
 	if err := model.SaveProxySetting(setting); err != nil {
@@ -65,6 +73,7 @@ func (*ProxySetting) Save(c *gin.Context) {
 
 func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayload {
 	return proxySettingPayload{
+		ProxyPort:                setting.ProxyPort,
 		ProxyServerVersion:       setting.ProxyServerVersion,
 		ProxyServerVersionSuffix: setting.ProxyServerVersionSuffix,
 	}

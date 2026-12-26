@@ -27,6 +27,7 @@ type options struct {
 	mode           string
 	conf           string
 	listen         string
+	listenHost     string
 	health         string
 	dataSafeListen string
 	dataSafeCert   string
@@ -52,7 +53,8 @@ func main() {
 	var opts options
 	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, decrypt-audit-value, backup-encrypt, or backup-decrypt")
 	flag.StringVar(&opts.conf, "conf", "", "optional proxy bootstrap directory")
-	flag.StringVar(&opts.listen, "listen", "127.0.0.1:3307", "MySQL proxy address")
+	flag.StringVar(&opts.listen, "listen", "", "optional MySQL proxy address; overrides the configured proxy port")
+	flag.StringVar(&opts.listenHost, "listen-host", envDefault("JM_PROXY_LISTEN_HOST", "127.0.0.1"), "MySQL proxy listen host when -listen is not set")
 	flag.StringVar(&opts.health, "health", "127.0.0.1:9307", "proxy health and metrics address")
 	flag.StringVar(&opts.dataSafeListen, "datasafe-listen", envDefault("JM_DATASAFE_LISTEN", ":8089"), "DataSafe management address")
 	flag.StringVar(&opts.dataSafeCert, "datasafe-tls-cert", envDefault("JM_DATASAFE_TLS_CERT", ""), "DataSafe management TLS certificate chain")
@@ -105,6 +107,32 @@ func packageVersion() string {
 	return dshost.Version()
 }
 
+func resolveListenAddress(opts options, runner *cluster.Runtime) (string, error) {
+	if value := strings.TrimSpace(opts.listen); value != "" {
+		if _, _, err := net.SplitHostPort(value); err != nil {
+			return "", fmt.Errorf("invalid -listen address %q: %w", value, err)
+		}
+		return value, nil
+	}
+	host := strings.TrimSpace(opts.listenHost)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := 3307
+	if runner != nil {
+		if state := runner.Current.Load(); state != nil && state.Snapshot != nil {
+			if raw := strings.TrimSpace(state.Global.Props["proxy-port"]); raw != "" {
+				parsed, err := strconv.Atoi(raw)
+				if err != nil || parsed < 1 || parsed > 65535 {
+					return "", fmt.Errorf("invalid proxy-port setting %q", raw)
+				}
+				port = parsed
+			}
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
 func runUnified(opts options) error {
 	if err := applyDataSafeDSN(); err != nil {
 		return err
@@ -132,6 +160,10 @@ func runUnified(opts options) error {
 		return err
 	}
 	defer runner.Close()
+	listenAddress, err := resolveListenAddress(opts, runner)
+	if err != nil {
+		return err
+	}
 	registerBatchTaskExecutor(runner)
 	if err := initializeAudit(ctx, runner); err != nil {
 		return err
@@ -139,7 +171,7 @@ func runUnified(opts options) error {
 	if runner.DBAudit != nil {
 		defer runner.DBAudit.Close()
 	}
-	dshost.SetProxyPort(opts.listen)
+	dshost.SetProxyPort(listenAddress)
 	management, err := startDataSafe(opts)
 	if err != nil {
 		return err
@@ -158,7 +190,7 @@ func runUnified(opts options) error {
 		runner.Audit = audit.New(endpoint, key)
 		defer runner.Audit.Close()
 	}
-	ln, err := net.Listen("tcp", opts.listen)
+	ln, err := net.Listen("tcp", listenAddress)
 	if err != nil {
 		return err
 	}

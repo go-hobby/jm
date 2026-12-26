@@ -42,6 +42,7 @@ type dataSafeApp struct {
 	WhiteList, BlackList     sql.NullString
 }
 type dataSafeSettings struct {
+	Port            int
 	Version, Suffix string
 }
 type dataSafeRows struct {
@@ -129,13 +130,13 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe applications: %w", err)
 	}
-	settingRows, err := db.QueryContext(ctx, "SELECT proxy_server_version,proxy_server_version_suffix FROM cnf_proxy_setting WHERE id=1")
+	settingRows, err := db.QueryContext(ctx, "SELECT proxy_port,proxy_server_version,proxy_server_version_suffix FROM cnf_proxy_setting WHERE id=1")
 	if err != nil {
 		return result, fmt.Errorf("read DataSafe proxy settings: %w", err)
 	}
 	defer settingRows.Close()
 	if settingRows.Next() {
-		if err := settingRows.Scan(&result.Settings.Version, &result.Settings.Suffix); err != nil {
+		if err := settingRows.Scan(&result.Settings.Port, &result.Settings.Version, &result.Settings.Suffix); err != nil {
 			return result, err
 		}
 	}
@@ -263,7 +264,12 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	}
 	snapshot := &Snapshot{DB: databases}
 	settings := input.Settings
+	port := settings.Port
+	if port < 1 || port > 65535 {
+		port = 3307
+	}
 	snapshot.Global.Props = map[string]string{
+		"proxy-port":           strconv.Itoa(port),
 		"proxy-server-version": settings.Version, "proxy-server-version-suffix": settings.Suffix,
 	}
 	if localCluster != nil {

@@ -75,6 +75,7 @@ bin/jm -mode restore -backup backup.jsonl
 - SQL 和字段审计写入 `ss_config`。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；默认只保留最近 7 天，可用 `JM_AUDIT_RETENTION_DAYS` 覆盖，设为 `0` 可关闭清理。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。
 - `/livez` 返回存活状态，`/readyz` 用于摘流，`/metrics` 提供请求、错误、连接、池占用、预处理命中、延迟直方图和重载指标。查询速率可用 `rate(jm_queries_total[1m])`。健康端口没有鉴权，仅开放到管理网。
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。
+- 代理监听端口保存在 `ss_config.cnf_proxy_setting.proxy_port`，默认 `3307`，下次启动后生效。显式 `-listen host:port` 会覆盖配置端口，`-listen-host` 用于指定未设置 `-listen` 时的监听地址，systemd 默认使用 `0.0.0.0` 加配置端口。
 
 ## 请求与状态
 

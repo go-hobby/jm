@@ -28,6 +28,15 @@
 - 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui2-20261227-015022/`，前一个部署备份 `/srun3/backup/jm-deploy-v2.0.0-ui-20261227-014842/`。
 - 新前端资源返回 200，旧资源返回 404，`/debug/pprof/` 返回 404，代理查询和 24 小时任务正常。
 
+### 2026-12-27 代理端口配置与二维码修复
+
+- 控制库新增 `proxy_port`，生产配置为 `3307`。systemd 服务改为 `-listen-host 0.0.0.0`，启动时读取控制库端口。
+- 运行设置页面可配置 `1–65535` 的代理启动端口，修改后明确提示重启 `srun-jm.service` 生效。
+- 授权二维码接口改为同源相对地址，解决 HTTPS 页面中浏览器阻止 `http://` 图片的问题。
+- 新生产二进制 SHA-256 `7fbb7fd77694054b9ac8489645d90b73646e82fbfe22e4584a4ee247dab78759`，安装包 SHA-256 `52d9718b3c4aa3f4699660285d314c20fe0f0c417f612dbeff52f85bcf50fd7d`。
+- 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-port-20261227-015705/`，包含旧二进制、旧 systemd unit 和变更前 `cnf_proxy_setting`。
+- 部署后代理监听 `0.0.0.0:3307`，HTTPS 二维码文件返回 `200 image/png`，`users=43,790`，错误和审计丢弃为 0。
+
 ## 部署内容
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。

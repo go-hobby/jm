@@ -153,6 +153,7 @@ func seedProxyRuntimeSetting(db *gorm.DB) error {
 	now := time.Now().Unix()
 	setting := cnfProxySetting{
 		ID:                  1,
+		ProxyPort:           3307,
 		SQLShow:             0,
 		SystemLogLevel:      "ERROR",
 		CommandExecutorSize: 0,

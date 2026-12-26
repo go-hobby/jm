@@ -115,6 +115,7 @@ func TestRunSQLiteAddsColumnsToExistingTables(t *testing.T) {
 		"CREATE TABLE cnf_sharding_sphere (id integer PRIMARY KEY, data_source_id integer NOT NULL)",
 		"CREATE TABLE cnf_strategy (id integer PRIMARY KEY, type varchar(32) NOT NULL, algo_type integer NOT NULL DEFAULT 1)",
 		"CREATE TABLE cnf_task (id integer PRIMARY KEY, prop varchar(64))",
+		"CREATE TABLE cnf_proxy_setting (id integer PRIMARY KEY, sql_show integer NOT NULL DEFAULT 0, system_log_level varchar(16) NOT NULL DEFAULT 'ERROR', command_executor_size integer NOT NULL DEFAULT 0, proxy_server_version varchar(128) NOT NULL DEFAULT '', proxy_server_version_suffix varchar(255) NOT NULL DEFAULT '', created_at integer NOT NULL DEFAULT 0, updated_at integer NOT NULL DEFAULT 0)",
 	}
 	for _, statement := range legacyStatements {
 		if err := db.Exec(statement).Error; err != nil {
@@ -138,6 +139,7 @@ func TestRunSQLiteAddsColumnsToExistingTables(t *testing.T) {
 		{&cnfShardingSphere{}, "DataSourceIDsJSON"},
 		{&cnfStrategy{}, "Number"},
 		{&cnfTask{}, "Duration"},
+		{&cnfProxySetting{}, "ProxyPort"},
 	}
 	for _, check := range checks {
 		if !db.Migrator().HasColumn(check.model, check.field) {
