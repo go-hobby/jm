@@ -42,7 +42,6 @@ func NewRouter() http.Handler {
 func StartBackground() {
 	dsbackup.StartScheduler()
 	dsmodel.RecoverInterruptedTasks()
-	dscommon.StartLicenseOnlineValidation(dscommon.LicenseOnlineValidationInterval)
 }
 
 func ReportSignKey() string {

@@ -29,12 +29,7 @@ func (*Machine) MachineId(c *gin.Context) {
 func (*Machine) License(c *gin.Context) {
 	ID := common.GetMachineid()
 	licenseCode := common.CurrentLicenseCode()
-	var data common.Data
-	if onlineData, err := common.LicenseOnline(common.LicenseOnlineValidationInterval); err == nil {
-		data = onlineData
-	} else {
-		data, _ = common.LicenseValidation(ID, licenseCode)
-	}
+	data, _ := common.LicenseValidation(ID, licenseCode)
 	response.Success(c, consts.CurdStatusOkMsg, data)
 	return
 }
@@ -67,10 +62,6 @@ func (*Machine) LicenseValidation(c *gin.Context) {
 	if _, err := ssLicense.GetOne(licenseCode); err != nil {
 		ssLicense.Add()
 	}
-	common.InvalidateLicenseOnlineCache()
-	go func() {
-		_, _ = common.LicenseOnline(0)
-	}()
 	response.Success(c, consts.CurdStatusOkMsg, nil)
 	return
 }

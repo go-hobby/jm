@@ -423,10 +423,11 @@
 - MySQL 代理在密码认证成功后检查授权，已建立会话在每条命令前复核。授权无效时返回 MySQL 1045 `license invalid` 并关闭连接。
 - 未配置授权检查函数时代理按 fail-closed 拒绝连接。
 - `/metrics` 新增 `jm_license_valid` 和 `jm_license_rejections_total`。
-- 本地授权校验缓存 1 秒，授权码变更立即清空缓存；远程在线查询仍为每 5 分钟后台执行，不进入命令热路径。
+- 本地授权校验缓存已调整为 5 秒，授权码变更立即清空缓存；授权自然到期时最多延迟 5 秒拒绝后续命令。
+- 远程在线授权已完全关闭。管理页、授权码提交、启动流程和后台任务均不访问远程授权地址，兼容函数固定返回“远程在线授权已关闭”。
 - 缓存命中基准为 `47.68–54.70 ns/op`，中位数 `48.18 ns/op`，`0 B/op`、`0 allocs/op`。
 - 单机验收脚本新增 `license-valid` 检查，目标机结果 `pass=27 fail=0`。
 - 用户要求数据源配置不再兼容 TrustStore，编辑弹窗已移除 TrustStore 字段和提示，只保留 CA 证书路径与最低 TLS 版本。
-- 生产二进制 SHA-256 `4d36ee5ffaa12e0294d45ea45e54528c950a62f25c661ad0be1042e2e9b451f9`，安装包 SHA-256 `6a3648927ba44a4c9ff6424c2ce77b2bfb786e19870bcf28d354a0e1e88d3e64`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-license-20261227-022717/`。
-- 部署后 `jm_license_valid=1`、`/readyz=ready`，经代理查询 `users=43,790`，`jm_license_rejections_total=0`、`jm_errors_total=0`。
+- 生产二进制 SHA-256 `ed439d53eb9dd96a339cb9bd7f2b1f6eb0b97fa529c0b61b67af6df55ebc7569`，安装包 SHA-256 `2c713ff7a2a4704d204475c24d82b372cd3a972558b5078ead775d2c64046d49`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-offline-license-20261227-023837/`。
+- 部署后 `jm_license_valid=1`、`/readyz=ready`，经代理查询 `users=43,790`，`jm_license_rejections_total=0`、`jm_errors_total=0`。生产连接快照只有本机数据库、管理端和代理客户端连接，没有外部授权网络连接。
 - 详细记录见 [license-enforcement-2026-12-27.md](license-enforcement-2026-12-27.md)。

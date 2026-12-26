@@ -7,13 +7,9 @@ import (
 	"data-safe/app/global/variable"
 	"data-safe/app/model"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,11 +138,12 @@ type LicenseData struct {
 }
 
 const LicenseOnlineValidationInterval = 5 * time.Minute
-const licenseValidationCacheTTL = time.Second
+const licenseValidationCacheTTL = 5 * time.Second
+
+var ErrRemoteLicenseDisabled = errors.New("远程在线授权已关闭")
 
 var (
-	licenseHTTPClient = &http.Client{Timeout: 10 * time.Second}
-	licenseState      = struct {
+	licenseState = struct {
 		sync.RWMutex
 		code                string
 		validationCheckedAt time.Time
@@ -154,110 +151,20 @@ var (
 		validationMachineID string
 		validationErr       error
 	}{}
-	onlineLicenseCache = struct {
-		sync.Mutex
-		lastChecked time.Time
-		data        Data
-		err         error
-	}{}
 )
 
-func HttpGet(baseURL string, keys map[string]string) (data Data, err error) {
-	// 参数
-	params := url.Values{}
-	for s, s2 := range keys {
-		params.Add(s, s2)
-
-	}
-	now := time.Now()
-	data.Msg = "未授权"
-	data.Status = -1
-	data.Project = variable.Project
-	data.MachineId = keys["machine_id"]
-	data.Version = variable.Version
-	data.ServerTime = now.Unix()
-	var result LicenseData
-	u, err := url.ParseRequestURI(baseURL)
-	if err != nil {
-		return
-	}
-	u.RawQuery = params.Encode()
-	// 发起GET请求
-	resp, err := licenseHTTPClient.Get(u.String())
-	if err != nil {
-		variable.PingStatus = false
-		return
-	}
-	defer resp.Body.Close()
-
-	// 读取响应内容
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		variable.PingStatus = false
-		return
-	}
-	err = json.Unmarshal(body, &result)
-	if err != nil {
-		variable.PingStatus = false
-		fmt.Println("Error unmarshalling JSON:", err)
-		return
-	}
-	variable.PingStatus = true
-	//fmt.Println(result)
-	data.Msg = result.Msg
-	data.Status = result.Status
-	if result.Status == 0 || result.Status == 1 {
-		data.ExpireTime = result.Data.ExpireTime
-		data.ServerTime = result.Data.ServerTime
-		data.LicenseType = result.Data.LicenseType
-		data.LicenseCode = result.Data.LicenseCode
-		if strings.TrimSpace(result.Data.LicenseCode) != "" {
-			SetLicenseCode(result.Data.LicenseCode)
-		}
-		l := model.SsLicense{
-			LicenseCode: data.LicenseCode,
-			MachineId:   data.MachineId,
-		}
-		l.FirstOrCreate()
-	}
-	return
-
+func HttpGet(_ string, _ map[string]string) (Data, error) {
+	return Data{}, ErrRemoteLicenseDisabled
 }
 
-// LicenseOnline returns the cached online license result. A new remote request
-// is made only when the cached result is older than maxAge.
-func LicenseOnline(maxAge time.Duration) (Data, error) {
-	onlineLicenseCache.Lock()
-	defer onlineLicenseCache.Unlock()
-
-	if !onlineLicenseCache.lastChecked.IsZero() &&
-		time.Since(onlineLicenseCache.lastChecked) < maxAge {
-		return onlineLicenseCache.data, onlineLicenseCache.err
-	}
-	licenseCode := CurrentLicenseCode()
-	if licenseCode == "" {
-		return Data{}, errors.New("未授权")
-	}
-
-	checkedAt := time.Now()
-	data, err := HttpGet(variable.LicenseUrl, map[string]string{
-		"machine_id":   GetMachineid(),
-		"project":      variable.Project,
-		"license_code": licenseCode,
-	})
-	onlineLicenseCache.lastChecked = checkedAt
-	onlineLicenseCache.data = data
-	onlineLicenseCache.err = err
-	return data, err
+// LicenseOnline is retained for callers compiled against older packages.
+// Remote online authorization is disabled and this function never performs a
+// network request.
+func LicenseOnline(_ time.Duration) (Data, error) {
+	return Data{}, ErrRemoteLicenseDisabled
 }
 
-func InvalidateLicenseOnlineCache() {
-	onlineLicenseCache.Lock()
-	onlineLicenseCache.lastChecked = time.Time{}
-	onlineLicenseCache.data = Data{}
-	onlineLicenseCache.err = nil
-	onlineLicenseCache.Unlock()
-}
+func InvalidateLicenseOnlineCache() {}
 
 func SetLicenseCode(code string) {
 	code = strings.TrimSpace(code)
@@ -318,19 +225,7 @@ func ValidateCurrentLicense(machineID string) error {
 	return err
 }
 
-func StartLicenseOnlineValidation(interval time.Duration) {
-	if interval <= 0 {
-		interval = LicenseOnlineValidationInterval
-	}
-	go func() {
-		_, _ = LicenseOnline(0)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for range ticker.C {
-			_, _ = LicenseOnline(0)
-		}
-	}()
-}
+func StartLicenseOnlineValidation(_ time.Duration) {}
 
 func LicenseValidation(machineId, licenseCode string) (data Data, err error) {
 	now := time.Now()

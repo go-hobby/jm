@@ -14,10 +14,7 @@ import (
 	"data-safe/app/global/variable"
 )
 
-func TestLicenseOnlineUsesFiveMinuteCache(t *testing.T) {
-	if LicenseOnlineValidationInterval != 5*time.Minute {
-		t.Fatalf("validation interval = %s, want 5m", LicenseOnlineValidationInterval)
-	}
+func TestRemoteLicenseAuthorizationIsDisabled(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -37,21 +34,16 @@ func TestLicenseOnlineUsesFiveMinuteCache(t *testing.T) {
 		InvalidateLicenseOnlineCache()
 	})
 
-	if _, err := LicenseOnline(5 * time.Minute); err != nil {
-		t.Fatalf("first LicenseOnline: %v", err)
+	if _, err := LicenseOnline(0); err != ErrRemoteLicenseDisabled {
+		t.Fatalf("LicenseOnline error = %v", err)
 	}
-	if _, err := LicenseOnline(5 * time.Minute); err != nil {
-		t.Fatalf("cached LicenseOnline: %v", err)
+	if _, err := HttpGet(server.URL, map[string]string{"license_code": "test"}); err != ErrRemoteLicenseDisabled {
+		t.Fatalf("HttpGet error = %v", err)
 	}
-	if requests.Load() != 1 {
-		t.Fatalf("online requests = %d, want 1 within 5-minute cache", requests.Load())
-	}
-
-	if _, err := LicenseOnline(0); err != nil {
-		t.Fatalf("forced LicenseOnline: %v", err)
-	}
-	if requests.Load() != 2 {
-		t.Fatalf("online requests = %d, want 2 after forced refresh", requests.Load())
+	StartLicenseOnlineValidation(time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	if requests.Load() != 0 {
+		t.Fatalf("remote license requests = %d, want 0", requests.Load())
 	}
 }
 
@@ -62,6 +54,9 @@ func testLicenseCode(machineID, date string) string {
 }
 
 func TestValidateCurrentLicenseEnforcesSignatureMachineAndExpiry(t *testing.T) {
+	if licenseValidationCacheTTL != 5*time.Second {
+		t.Fatalf("license validation cache TTL = %s, want 5s", licenseValidationCacheTTL)
+	}
 	previousCode := CurrentLicenseCode()
 	t.Cleanup(func() {
 		SetLicenseCode(previousCode)
