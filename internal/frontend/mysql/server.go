@@ -23,9 +23,10 @@ import (
 )
 
 type Frontend struct {
-	TLS     *tls.Config
-	Runtime *cluster.Runtime
-	Drain   time.Duration
+	TLS            *tls.Config
+	AllowPlaintext bool
+	Runtime        *cluster.Runtime
+	Drain          time.Duration
 }
 
 func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
@@ -68,7 +69,7 @@ func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
 				stmts: map[uint32]*prepared{}, clientProcess: clientProcess,
 			}
 			defer sess.release(false)
-			sess.run(conn, f.TLS)
+			sess.run(conn, f.TLS, f.AllowPlaintext)
 		}()
 	}
 	done := make(chan struct{})
@@ -247,8 +248,8 @@ func (s *session) configureDDLLockTimeout() error {
 	return nil
 }
 
-func (s *session) run(conn net.Conn, cfg *tls.Config) {
-	s.requireTLS = cfg != nil
+func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
+	s.requireTLS = cfg != nil && !allowPlaintext
 	s.ip, _, _ = net.SplitHostPort(conn.RemoteAddr().String())
 	props := s.state.Global.Props
 	version := props["proxy-server-version"]

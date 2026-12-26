@@ -140,3 +140,21 @@ zstd -t
 - 备份主密钥仍只存放在目标机 `/etc/jm/backup.key` 和运维侧手工副本，没有外部 KMS、HSM 或自动异地托管。
 - 审计密钥轮换流程已经实现并测试，但生产密钥尚未实际轮换。
 - 新格式备份已完成真实备份、解密、zstd 校验和 1,070 项归档目录遍历；尚未执行整库恢复到隔离 MariaDB 的最终演练。
+
+## 2026-12-26 生产演练结果
+
+上文“当前未完成项”保留为加固前的历史状态，本节记录后续实际完成情况。
+
+- 备份主密钥、当前审计密钥、MariaDB 管理凭据和 DataSafe 管理凭据已保存到本机 Keychain。
+- 旧审计密钥保存在版本化 Keychain 条目，新审计密钥写入 `.current`。
+- 最新 `.jmenc` 已由受限 `jmbackup` 用户导出到本机异地目录，并由 LaunchAgent 每日 03:15 自动拉取和校验。
+- 实际恢复演练成功启动隔离 MariaDB，恢复 10 个数据库、43,790 个用户、两个各 40,140 条密文字段、2 个启用策略和 94,561 条 SQL 审计。
+- 实际审计密钥轮换处理 112,895 条 SQL 审计和 4 条字段审计，补偿文件为 0。
+
+自动异地拉取命令：
+
+```sh
+/Users/lzc/Desktop/work/加密/jm/deploy/pull-latest-backup.sh
+```
+
+脚本使用 `/Users/lzc/.ssh/jm_offsite_ed25519`、只读用户 `jmbackup` 和强制命令 `/usr/local/sbin/jm-offsite-export`。服务端密钥限制来源 IP，并只允许 `jm-offsite manifest` 和 `jm-offsite export` 两个操作。

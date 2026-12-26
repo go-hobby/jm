@@ -7,6 +7,7 @@ key_file="${JM_BACKUP_KEY_FILE:-/etc/jm/backup.key}"
 backup_user="${JM_BACKUP_DB_USER:-jm_backup}"
 backup_password_file="${JM_BACKUP_DB_PASSWORD_FILE:-/etc/jm/db-accounts/jm_backup.password}"
 backup_root="${JM_BACKUP_ROOT:-/srun3/backup/mariadb-encrypted}"
+backup_reader_group="${JM_BACKUP_READER_GROUP:-jmbackup}"
 retention_days="${JM_BACKUP_RETENTION_DAYS:-7}"
 marker="$backup_root/.running"
 success_marker="$backup_root/.last-success"
@@ -23,7 +24,12 @@ if [[ -s "$marker" ]]; then
   exit 1
 fi
 mkdir -p "$backup_root"
-chmod 700 "$backup_root"
+if getent group "$backup_reader_group" >/dev/null 2>&1; then
+  chgrp "$backup_reader_group" "$backup_root"
+  chmod 750 "$backup_root"
+else
+  chmod 700 "$backup_root"
+fi
 printf '%s\n' "$$" > "$marker"
 
 cleanup() {
@@ -67,7 +73,12 @@ tar -C "$work_dir" -cf - database | zstd -T0 -3 -q -o "$archive"
   -backup-key-file "$key_file"
 mv -- "$encrypted_work" "$encrypted"
 sha256sum "$encrypted" > "$checksum"
-chmod 600 "$encrypted" "$checksum"
+if getent group "$backup_reader_group" >/dev/null 2>&1; then
+  chgrp "$backup_reader_group" "$encrypted" "$checksum"
+  chmod 640 "$encrypted" "$checksum"
+else
+  chmod 600 "$encrypted" "$checksum"
+fi
 
 if [[ -n "${JM_BACKUP_REMOTE:-}" ]]; then
   command -v rsync >/dev/null

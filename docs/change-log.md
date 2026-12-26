@@ -86,3 +86,71 @@
 3. 测试或验证命令与结果；
 4. 回滚位置和回滚条件；
 5. 新增风险、未验证项和凭据轮换说明。
+
+## 2026-12-26：生产化收尾主任务
+
+- 创建 [production-task.md](production-task.md)，把密钥独立托管、异地备份、完整恢复演练、遗留 `icc` 清理、审计密钥轮换、前端 TLS、真实告警、双节点高可用和长时兼容性验证整理为单一持续任务。
+- 后续完成状态、验收证据和阻塞条件统一更新到该任务文档，并按每次实际修改继续追加本变更记录。
+
+### 密钥独立托管与异地备份
+
+- 使用本机 macOS Keychain 保存 4 个目标机凭据，服务名为 `jm.backup.master.192.168.0.34`、`jm.audit.encryption.192.168.0.34.current`、`jm.mariadb.root.192.168.0.34` 和 `jm.datasafe.admin.192.168.0.34`，账户名为 `root@192.168.0.34`。
+- 已逐项从 Keychain 读回并与目标机副本校验一致，临时导出目录和文件已删除，密钥明文未写入仓库或文档。
+- 最新数据库备份已复制到本机异地目录 `/Users/lzc/Desktop/work/加密/backups/offsite/`，文件为 `mariadb-20261226-231016.tar.zst.jmenc`，大小 69,807,809 字节，权限 `0600`。
+- 异地归档 SHA-256：`3df4c1b6d6c75fec56079cfe145f4574af77faf1386320cab7361132b7c6accf`。
+- 仅从 Keychain 取回备份主密钥并解密异地归档，`zstd -t` 验证解压流 737,996,800 字节通过，确认异地归档和独立凭据可以独立完成恢复认证。
+- 自动定时拉取和本地异地保留策略尚未实现，T1 保持进行中。
+
+### 完整备份恢复演练
+
+- 使用生产 `.jmenc` 归档在 `/srun3/backup` 下创建隔离目录并恢复启动临时 MariaDB 实例。
+- 首次隔离启动失败，原因是生产 `my.cnf` 的绝对 InnoDB 目录仍指向 `/srun3/mysql/var`。生产服务未受影响。
+- 为隔离实例增加 `--innodb-data-home-dir` 和 `--innodb-log-group-home-dir` 覆盖后恢复成功。
+- 恢复与校验共 3 秒，恢复后 10 个数据库、43,790 个用户、两个字段各 40,140 个密文、2 个启用策略和 94,561 条 SQL 审计。
+- 随后停止隔离实例，对临时文件执行 `shred -u` 并删除空目录，确认无恢复明文残留。
+
+### 自动异地拉取
+
+- 新增 `deploy/pull-latest-backup.sh`、`deploy/jm-offsite-export.sh` 和 `deploy/com.go-hobby.jm-offsite-backup.plist`。
+- 目标机新增受限系统用户 `jmbackup`，没有交互登录口令。授权密钥限制来源 IP 为 `192.168.0.57`，强制命令只接受 `jm-offsite manifest` 和 `jm-offsite export`。
+- 本地专用 SSH 密钥为 `/Users/lzc/.ssh/jm_offsite_ed25519`，指纹 `SHA256:+mUINWD+OSEjU1wMT6PFbPdPOo0IE5N8+qn8HrpXovE`，权限 `0600`。
+- 备份脚本把备份目录调整为 `0750 root:jmbackup`，加密归档和摘要调整为 `0640 root:jmbackup`，备份主密钥仍为 root-only。
+- 自动脚本实测拉取 `mariadb-20261226-232854.tar.zst.jmenc`，大小 75,453,733 字节，SHA-256 `8072c90ca43dd7a4369fcc5737fb1e56b5eb7c69d4258b02478a8e11aba44a66`。
+- LaunchAgent `com.go-hobby.jm-offsite-backup` 已加载，每日 03:15 执行本地异地拉取，保留策略默认 14 天。
+
+### 遗留账号与直连清理
+
+- 扫描发现 13 个微服务容器的 `DATABASE__PRIMARY__PORT` 为 `3506`，WebCron 和接口服务 XML 仍使用物理 `root` 账号。
+- 备份配置位于 `/srun3/backup/icc-cleanup-20261226-232640/`，权限 root-only。
+- `/opt/srun4-mgr-microservice/.env.deploy`、8 个生产配置模板、`/srun3/etc/srun4-webcron.conf` 和 `/srun3/etc/srun_svcintfsvr.xml` 已切换到代理端口 `3307` 和代理认证账号。
+- Compose 服务已重建。最终 14 个业务或基础容器健康，10 个后端服务的实际端口全部为 `3307`。
+- 物理 MariaDB 的 `icc@%` 已锁定。物理直连认证被拒绝，代理逻辑账号 `icc` 仍能查询 `users` 43,790 行。
+- MariaDB 进程列表只出现 `jm_backend`、`jm_control`、`jm_audit` 和本机 root 管理连接，没有物理 `icc`。
+- 首次重建暴露 16382 Redis 自 12 月 25 日起缺失。新增 `deploy/srun-redis-16382.service` 并启用，独立托管该端口；`/srun3/redis/bin/redis` 启动脚本已停止重复启动 16382。
+- 进一步发现 `srun3d` 的 SysV 脚本会调用 `server_db start/stop`，重启 `srun3d` 时抢占了 MariaDB，导致 `srun-mariadb.service` 每 30 秒失败重启，实际数据库属于 `srun3d` 子进程。
+- 已备份并修改 `/etc/rc.d/init.d/srun3d`，移除 MariaDB 启停调用。短维护窗口后生产 MariaDB 回到 `/system.slice/srun-mariadb.service`，稳定观察超过 35 秒，重启计数 0。
+- Redis 16382 同样回到 `/system.slice/srun-redis-16382.service`，主进程和监听 PID 一致。
+- 回滚目录：`/srun3/backup/db-ownership-fix-*` 和 `/srun3/backup/redis-ownership-fix-*`。
+
+### 审计密钥真实轮换
+
+- 旧密钥先保存到 Keychain 版本化条目 `jm.audit.encryption.192.168.0.34.20261226-pre-rotation`。
+- 第一次维护脚本因日志文件尚未创建，在 `chmod` 阶段中止，代理短暂停止且尚未开始数据重加密；立即补建 `0600` 日志并恢复流程。
+- 最终轮换结果：`sql_rows=112895`、`encryption_rows=4`、`spool_files=0`。
+- 新密钥写入 Keychain `.current`。目标机保留 `JM_AUDIT_ENCRYPTION_OLD_KEYS` 作为只读后备，至少观察 7 天。
+- 轮换后对历史 SQL 审计和字段审计仅提供新密钥执行解密，均成功，证明旧密钥不再是读取存量记录的必需条件。
+
+### 前端 TLS 灰度
+
+- 代理代码新增可选明文灰度字段 `AllowPlaintext` 和 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT`，默认仍要求 TLS，灰度开关必须显式启用。
+- 新增单元测试覆盖默认强制 TLS 和灰度期间明文/TLS 并存。
+- 目标机生成独立证书 `/etc/jm/tls/frontend.crt` 和 `/etc/jm/tls/frontend.key`，证书 SAN 包含 `jm`、`localhost`、`localhost.localdomain`、`127.0.0.1`、`192.168.0.34`。
+- `/etc/jm/jm.env` 已配置前端证书并设置 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`。
+- 部署程序 SHA-256：`97534c71a67235befd60e8a3a4ebf36a5d2013dacc61f0ba149c988cfb17ecf5`。
+- 回滚副本：`/srun3/backup/jm-deploy-frontend-tls-20261226-233212/`。
+- 实测明文客户端和 TLS 客户端都能通过 `3307` 查询，证书链验证返回 `0 (ok)`。
+- 前端尚未强制 TLS，需逐项目完成 CA 配置后再将灰度开关改为 `0`。
+
+### 任务结构
+
+- 用户新增代码结构优化要求，已整理为 [production-task.md](production-task.md) 的 T9。先固化当前生产化基线，再分步拆分 `cmd/jm` 和审计模块，任何结构改动都必须保持 CLI、环境变量、配置、数据库结构和错误语义不变。

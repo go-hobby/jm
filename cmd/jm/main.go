@@ -49,6 +49,7 @@ type options struct {
 	check          bool
 	cert           string
 	key            string
+	tlsAllowPlain  bool
 	database       string
 	table          string
 	backup         string
@@ -71,8 +72,9 @@ func main() {
 	flag.StringVar(&opts.dataSafeKey, "datasafe-tls-key", envDefault("JM_DATASAFE_TLS_KEY", ""), "DataSafe management TLS private key")
 	flag.DurationVar(&opts.drain, "drain", 30*time.Second, "connection drain timeout")
 	flag.BoolVar(&opts.check, "check", false, "validate configuration and exit")
-	flag.StringVar(&opts.cert, "tls-cert", "", "frontend TLS certificate chain")
-	flag.StringVar(&opts.key, "tls-key", "", "frontend TLS private key")
+	flag.StringVar(&opts.cert, "tls-cert", envDefault("JM_FRONTEND_TLS_CERT", ""), "frontend TLS certificate chain")
+	flag.StringVar(&opts.key, "tls-key", envDefault("JM_FRONTEND_TLS_KEY", ""), "frontend TLS private key")
+	flag.BoolVar(&opts.tlsAllowPlain, "tls-allow-plaintext", envBool("JM_FRONTEND_TLS_ALLOW_PLAINTEXT", false), "allow plaintext clients during frontend TLS rollout")
 	flag.StringVar(&opts.database, "database", "", "migration logical database filter")
 	flag.StringVar(&opts.table, "table", "", "migration table filter")
 	flag.StringVar(&opts.backup, "backup", "", "migration backup JSONL path")
@@ -322,7 +324,7 @@ func runUnified(opts options) error {
 		managementScheme = "https"
 	}
 	log.Printf("DataSafe %s://%s, MySQL %s, health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
-	err = (mysql.Frontend{Runtime: runner, Drain: opts.drain, TLS: security}).Serve(ctx, ln)
+	err = (mysql.Frontend{Runtime: runner, Drain: opts.drain, TLS: security, AllowPlaintext: opts.tlsAllowPlain}).Serve(ctx, ln)
 	stop()
 	<-pollDone
 	return err
@@ -525,6 +527,18 @@ func envDefault(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func hostname() string {

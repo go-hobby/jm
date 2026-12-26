@@ -6,7 +6,7 @@
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。
 - 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制。
-- 当前版本 SHA-256：`1e1ba4425807f0cb01ac2687e3a86eccb6f56ad639bc62a0a54d7faee9fde4f6`。相对上一版新增 DDL 元数据锁超时、连接池与审计补偿指标、审计多版本密钥和离线轮换、认证加密备份信封、迁移 JSONL 自动封装，以及 `jm_control`、`jm_backup`、`jm_audit` 独立账号。
+- 当前版本 SHA-256：`97534c71a67235befd60e8a3a4ebf36a5d2013dacc61f0ba149c988cfb17ecf5`。相对上一版新增前端可选 TLS 灰度、独立前端证书、审计密钥实际轮换、自动异地备份，以及 MariaDB/Redis 独立 systemd 托管修复。
 - systemd 服务：`srun-jm.service`，已设为开机启动。
 - 监听：MySQL 代理 `0.0.0.0:3307`，DataSafe `0.0.0.0:8089`，健康与指标 `127.0.0.1:9307`。
 - 原 DataSafe 配置库：`127.0.0.1:3506/ss_config`，由 `/srun3/etc/srun4k-encryption/encrypt.conf` 读取，文件权限 `0600`，不生成 YAML 运行配置。
@@ -44,6 +44,10 @@
 - 长时负载、审计补偿和 DDL 锁结论见 [soak-2026-12-26.md](soak-2026-12-26.md)。
 - 当前部署回滚副本位于 `/srun3/backup/jm-deploy-migration-seal-20261226-231421/`；生产迁移密文已用新版本完整执行 43,790 行校验，耗时 17 秒，未遗留临时明文。
 - 2026-12-26 复核发现 `srun.conf` 端口仍是 `3506`，已把主库、明细库、日志库端口切到 `3307` 并重启 `srun3d.service`。修复后 `3307` 有 7 条业务连接，MariaDB 中业务连接均为 `jm_backend`、`icc` 为 0。回滚配置为 `/srun3/backup/srun-conf-route-fix-20261226-231532/srun.conf`。
+- 13 个微服务容器已改用 `DATABASE__PRIMARY__PORT=3307` 并全部通过健康检查。物理 `icc@%` 已锁定，代理逻辑账号继续使用。
+- `srun3d` 的 SysV 脚本已移除 `server_db start/stop` 调用，避免再次抢占 MariaDB。当前 MariaDB 主进程属于 `srun-mariadb.service`，Redis 16382 主进程属于 `srun-redis-16382.service`。
+- 审计密钥已完成真实轮换，SQL 审计处理 112,895 行、字段审计处理 4 行。旧密钥保留在 Keychain 和目标机只读密钥环中等待 7 天观察。
+- 前端已配置 `/etc/jm/tls/frontend.crt`，灰度开关 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`。实测明文和 TLS 均可连接，尚未强制 TLS。
 - 升级后 `srun-jm.service`、`srun3d.service` 为 `active`，`/readyz=ready`，业务 Docker 服务均为 `healthy`，`jm_audit_dropped_total=0`、`jm_database_audit_dropped_total=0`、`jm_reload_errors_total=0`。
 
 ## 本次部署修复

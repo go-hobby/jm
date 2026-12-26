@@ -1,0 +1,15 @@
+[Unit]
+Description=srun4k user Redis on port 16382
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/srun3/redis/bin/redis-server /srun3/redis/etc/redis_user.conf --daemonize no
+Restart=always
+RestartSec=2s
+LimitNOFILE=65536
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target
