@@ -90,6 +90,8 @@ SQL 类型效率另行覆盖 9 类查询和 DML，并单独记录加密 LIKE。4
 
 后续内部路径优化、CPU profile 和 Go 1.27.5 工具链对比见 [优化与 Go 1.27 评估](optimization-2026-12-27.md)。Go 1.27.5 未表现出稳定吞吐收益，当前继续使用 Go 1.26.3 构建。
 
+最终生产二进制已完成审计库断联、加密补偿落盘、`SIGKILL` 强杀和重启自动回放的真实隔离演练，见 [审计故障与进程强杀恢复演练](audit-fault-drill-2026-12-27.md)。
+
 ## 兼容范围和剩余验收
 
 - 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。客户端认证为 mysql_native_password，采用传统 EOF 协商。不支持多语句、多结果、服务端游标、前端 caching_sha2_password、XA 和跨库事务。

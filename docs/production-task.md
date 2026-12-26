@@ -150,12 +150,13 @@
 - [ ] 获取 `SqlRuleMatrix` 和 `EncryptedSqlRules`
 - [ ] 获取 Yii2 和四个原 PHP 项目验收集
 - [ ] 执行 24 小时混合读写与审计稳定性测试
-- [ ] 模拟审计库完全不可用、磁盘写满、进程崩溃和恢复
+- [x] 模拟审计库完全不可用、加密补偿落盘、进程强杀和重启回放
+- [ ] 真实文件系统写满演练（`ENOSPC` 自动化注入测试已通过）
 - [ ] 完成生产加密字段敏感分类评估
 
 长时测试进展：
 
-- 24 小时隔离测试已于 2026-12-27 00:02 CST 启动，任务为 `jm-soak-24h.service`，预计 2026-12-28 00:02 CST 结束。
+- 24 小时隔离测试已切换为最终生产二进制 `a846b8...`，于 2026-12-27 01:40:40 CST 启动，任务为 `jm-soak-24h.service`，预计 2026-12-28 01:40:40 CST 结束。
 - 测试只使用 `/dev/shm` 和隔离端口，不写生产业务表或生产审计表。
 - 当前结果保存在 `/var/lib/jm-soak/result.txt` 和 `/var/lib/jm-soak/metrics.log`，完成前该项保持未勾选。
 - 过程记录见 [soak-24h-2026-12-27.md](soak-24h-2026-12-27.md)。
@@ -164,7 +165,7 @@
 
 - 新增 `TestAuditDatabaseOutageSpoolsAndReplays`，验证审计库不可用时记录进入 AES-GCM 加密补偿文件，恢复后自动回放并删除文件，客户端丢弃为 0。
 - 新增 `TestEncryptedSpoolSurvivesWriterRestart`，模拟写进程中断后由新实例读取旧补偿文件，恢复 SQL 审计和字段审计并删除文件。
-- 两项测试均通过普通测试和竞态检测；磁盘写满与操作系统进程强制终止集成演练仍需后续执行。
+- 单元测试通过普通和竞态检测。最终二进制已完成操作系统级 `SIGKILL`、审计库断联和重启回放演练，结果见 [audit-fault-drill-2026-12-27.md](audit-fault-drill-2026-12-27.md)。
 - 新增 `TestSpoolDiskFullCountsDroppedWithoutPartialFile`，在补偿文件创建边界注入 `ENOSPC`，确认 `Dropped` 增一、`Spooled` 不增加且不留下半文件。
 
 ### T9 代码结构优化
@@ -192,7 +193,7 @@
 
 ## 当前证据
 
-- 当前部署批量任务宿主边界版本 SHA-256：`13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`，回滚目录 `/srun3/backup/jm-deploy-datasafe-task-host-20261227-000922/`
+- 当前部署最终版本 SHA-256：`a846b8ea44322beecc55296dbc7f4a74d8ba8d2d4df09d7e3eefa976908df55d`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
