@@ -19,9 +19,7 @@ import (
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
 
-	dsapi "data-safe/app/controllers/api"
-	"data-safe/app/global/variable"
-	dsbootstrap "data-safe/bootstrap"
+	dshost "data-safe/host"
 )
 
 type options struct {
@@ -74,7 +72,7 @@ func main() {
 	flag.Parse()
 	mode := strings.ToLower(opts.mode)
 	if mode != "backup-encrypt" && mode != "backup-decrypt" && mode != "decrypt-audit-value" {
-		dsbootstrap.Initialize()
+		dshost.Initialize()
 	}
 	var err error
 	switch mode {
@@ -130,11 +128,7 @@ func runUnified(opts options) error {
 	if runner.DBAudit != nil {
 		defer runner.DBAudit.Close()
 	}
-	if _, portText, splitErr := net.SplitHostPort(opts.listen); splitErr == nil {
-		if port, parseErr := strconv.Atoi(portText); parseErr == nil {
-			variable.ProxyPort = port
-		}
-	}
+	dshost.SetProxyPort(opts.listen)
 	management, err := startDataSafe(opts)
 	if err != nil {
 		return err
@@ -144,7 +138,7 @@ func runUnified(opts options) error {
 	key := strings.TrimSpace(os.Getenv("JM_AUDIT_SIGN_KEY"))
 	if endpoint == "" {
 		endpoint = dataSafeReportEndpointTLS(opts.dataSafeListen, opts.dataSafeCert != "" && opts.dataSafeKey != "")
-		key = dsapi.ReportSignKey
+		key = dshost.ReportSignKey()
 	}
 	if endpoint != "" {
 		if key == "" {

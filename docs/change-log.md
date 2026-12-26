@@ -208,3 +208,13 @@
 - PHP-FPM 已平滑重载。管理端、系统端和两个自助端口返回 200，API 根路径返回 404；PHP-FPM 和项目日志未发现 PDO/SSL 错误。
 - 独立 PDO TLS 测试通过证书和主机名校验，查询 `users` 返回 43,790 行。
 - Go 微服务二进制确认只构造不含 `tls` 的固定 DSN，且没有 TLS 环境变量入口；原生服务也未发现客户端 SSL 接口。完整状态见 [frontend-tls.md](frontend-tls.md)。
+
+### DataSafe 宿主接口
+
+- 新增 `modules/datasafe/host/host.go`，集中封装 DataSafe 初始化、SPA 路由、后台任务、代理端口、上报签名和 DSN 构建。
+- `cmd/jm/main.go`、`runtime_support.go` 改为只依赖 `data-safe/host`，移除对 controller、model、route、bootstrap、web 和 GORM 工具的直接引用。
+- DataSafe module 的 MySQL 驱动同步到 `v1.9.3`，与根模块一致。
+- 根模块全量测试、DataSafe 核心模块测试、竞态检测和 `go vet` 通过。
+- DataSafe 的 `test/` 目录包含需要真实登录数据库的手工测试，直接运行 `go test ./...` 会在原有 `TestF` 中因 `variable.GormDb` 未初始化而失败；正式 Makefile 和回归命令继续排除该手工目录，这不是本次接口调整引入的回归。
+- 构建 SHA-256 为 `55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d`，已部署，回滚目录 `/srun3/backup/jm-deploy-datasafe-host-20261226-235551/`。
+- 部署后 DataSafe HTTPS 首页返回 200，TLS 代理查询仍返回 43,790 个用户，`jm`、Prometheus、Alertmanager 和两个 exporter 均为 active。

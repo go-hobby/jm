@@ -166,7 +166,7 @@
 
 ## 当前证据
 
-- 当前部署模块化版本 SHA-256：`3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`，回滚目录 `/srun3/backup/jm-deploy-datasafe-module-20261226-234418/`
+- 当前部署宿主接口版本 SHA-256：`55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d`，回滚目录 `/srun3/backup/jm-deploy-datasafe-host-20261226-235551/`
 - 上一已提交生产化基线：`df2a04e`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

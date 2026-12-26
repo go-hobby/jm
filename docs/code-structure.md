@@ -28,10 +28,11 @@ DataSafe 使用独立 `go.mod`，后端、数据库迁移、路由和编译后�
 | `bootstrap` | DataSafe 初始化和运行配置 |
 | `migrations` | 控制库结构迁移 |
 | `route` | Gin 路由和 API 注册 |
+| `host` | 根模块与 DataSafe 之间唯一的运行时接口 |
 | `web/dist` | 编译后的 SPA 静态资源 |
 | `web/embed.go` | SPA 的 `embed.FS` 入口 |
 
-根模块只通过 `data-safe/...` 依赖该模块，不能把 DataSafe 源码重新放回根目录。管理端 API、迁移和 SPA 的修改在 `modules/datasafe` 内完成。
+根模块通过 `data-safe/host` 使用初始化、路由、后台任务、端口和 DSN 构建能力。除批量任务适配外，`cmd/jm` 不直接引用 DataSafe controller、model、route 或 GORM 工具。管理端 API、迁移和 SPA 的修改在 `modules/datasafe` 内完成。
 
 ## 审计模块 `internal/audit`
 
@@ -102,3 +103,11 @@ jm/
 - 根模块不再持有 DataSafe 静态资源，只引用 `data-safe/web.Assets`。
 - 运行时仍只有一个 `cmd/jm` 入口和一个部署程序。
 - 目标机部署验证：DataSafe HTTPS 首页返回 200，嵌入 HTML 873 字节，TLS 代理查询仍返回 43,790 个用户；当前程序 SHA-256 `3926d5ad2a5c13a83c3a26e1b4b38d1582b94d36012a763cb1b1e1bb669490b8`。
+
+## 2026-12-26 第三阶段：宿主接口
+
+- 新增 `modules/datasafe/host/host.go`。
+- 统一导出 `Initialize`、`NewRouter`、`StartBackground`、`ReportSignKey`、`SetProxyPort` 和 `ApplyDataSafeDSN`。
+- `cmd/jm/main.go` 和 `runtime_support.go` 不再直接依赖 DataSafe controller、model、route、bootstrap、嵌入资源或 GORM 实现。
+- 批量任务适配仍是明确例外，因为它需要向 DataSafe taskrunner 注入代理运行时，后续可通过接口反转继续解耦。
+- 宿主接口版本 SHA-256 `55aafb51ef3e0f7041dc2baab28d8126d9db71d51a9f80316b455085c45db40d` 已部署并完成 HTTPS、TLS 数据库与监控单元冒烟。
