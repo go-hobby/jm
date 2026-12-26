@@ -22,6 +22,8 @@ const defaultAuditRetentionDays = 7
 const auditCleanupBatchSize = 5000
 const auditCleanupMaxBatches = 10
 
+var openSpoolFile = os.OpenFile
+
 type SQLRecord struct {
 	Timestamp      time.Time
 	Username       string
@@ -549,7 +551,7 @@ func (w *DatabaseWriter) writeSpool(envelopes []databaseEnvelope) error {
 	}
 	sequence := w.spoolSequence.Add(1)
 	path := filepath.Join(w.spoolDir, fmt.Sprintf("%020d-%020d.spool", time.Now().UnixNano(), sequence))
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := openSpoolFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

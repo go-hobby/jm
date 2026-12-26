@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -123,6 +124,33 @@ func TestEncryptedSpoolSurvivesWriterRestart(t *testing.T) {
 		return recoveryState.execs.Load() >= 2 && len(remaining) == 0
 	})
 	restarted.Close()
+}
+
+func TestSpoolDiskFullCountsDroppedWithoutPartialFile(t *testing.T) {
+	originalOpen := openSpoolFile
+	openSpoolFile = func(string, int, os.FileMode) (*os.File, error) {
+		return nil, syscall.ENOSPC
+	}
+	defer func() { openSpoolFile = originalOpen }()
+
+	directory := t.TempDir()
+	writer := &DatabaseWriter{
+		spoolQueue: make(chan databaseEnvelope, 1),
+		spoolDir:   directory,
+		spoolDone:  make(chan struct{}),
+	}
+	go writer.runSpool()
+	writer.RecordSQL(SQLRecord{OriginalSQL: "SELECT 1", ExecutedSQL: "SELECT 1"})
+	close(writer.spoolQueue)
+	select {
+	case <-writer.spoolDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("spool worker did not stop after disk-full injection")
+	}
+	paths, _ := filepath.Glob(filepath.Join(directory, "*.spool"))
+	if writer.Dropped.Load() != 1 || writer.Spooled.Load() != 0 || len(paths) != 0 {
+		t.Fatalf("disk-full result dropped=%d spooled=%d files=%v", writer.Dropped.Load(), writer.Spooled.Load(), paths)
+	}
 }
 
 func newRecoveryWriter(db *sql.DB, cipher *valueCipher, directory string) *DatabaseWriter {

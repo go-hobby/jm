@@ -248,3 +248,4 @@
 - `TestAuditDatabaseOutageSpoolsAndReplays` 验证数据库不可用时记录写入 `enc:v1:` 补偿文件，恢复后自动回放、删除文件且 `Dropped=0`。
 - `TestEncryptedSpoolSurvivesWriterRestart` 模拟写进程中断，新写入器恢复 SQL 审计和字段加密审计两类记录。
 - 普通测试与 `go test -race` 均通过。
+- 新增 `ENOSPC` 故障注入点 `openSpoolFile` 和 `TestSpoolDiskFullCountsDroppedWithoutPartialFile`。磁盘写满时丢弃计数正确增加、落盘成功计数不增加、目录中没有残留半文件；普通和竞态测试通过。
