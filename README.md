@@ -48,6 +48,13 @@ bin/jm \
   -datasafe-listen 127.0.0.1:8089
 ```
 
+安装包版本为 `v2.0.0`，可用 `bin/jm -version` 核对。生成 Linux amd64 安装包：
+
+```sh
+make package-linux-amd64
+# 产物：dist/jm-v2.0.0-linux-amd64.tar.gz
+```
+
 `encrypt.conf` 指向 DataSafe 的 `ss_config` 数据库。启动后不再需要另外运行代理、DataSafe 后端或单独生成 YAML。DataSafe 页面在 `http://127.0.0.1:8089/`，MySQL 代理在 `127.0.0.1:3307`。
 
 迁移、校验和恢复使用同一个二进制：

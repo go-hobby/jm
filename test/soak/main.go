@@ -23,6 +23,7 @@ func main() {
 	workers := flag.Int("workers", 16, "concurrent workers")
 	pause := flag.Duration("pause", 0, "delay after each completed operation")
 	ddl := flag.Bool("ddl", false, "run maintenance-window encrypted-table add/drop column cycles")
+	skipMetadata := flag.Bool("skip-metadata", false, "exclude information_schema reads for cross-proxy comparisons")
 	flag.Parse()
 	if *dsn == "" || *workers < 1 || *duration < time.Second {
 		flag.Usage()
@@ -51,7 +52,7 @@ func main() {
 		workerGroup.Add(1)
 		go func(id int) {
 			defer workerGroup.Done()
-			runWorker(ctx, db, id, *pause, &operations, &failures, &latenciesMu, &latencies, &ddlPause, &active)
+			runWorker(ctx, db, id, *pause, *skipMetadata, &operations, &failures, &latenciesMu, &latencies, &ddlPause, &active)
 		}(worker)
 	}
 	if *ddl {
@@ -83,7 +84,7 @@ func main() {
 	}
 }
 
-func runWorker(ctx context.Context, db *sql.DB, worker int, pause time.Duration, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration, ddlPause *atomic.Bool, active *atomic.Int64) {
+func runWorker(ctx context.Context, db *sql.DB, worker int, pause time.Duration, skipMetadata bool, operations, failures *atomic.Uint64, mu *sync.Mutex, latencies *[]time.Duration, ddlPause *atomic.Bool, active *atomic.Int64) {
 	id := 900000 + worker
 	phone := fmt.Sprintf("199%08d", worker)
 	statement, err := db.PrepareContext(ctx, "SELECT phone,note FROM jm_people WHERE id=?")
@@ -105,6 +106,10 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, pause time.Duration,
 	}
 	defer db.Exec("DELETE FROM jm_people WHERE id=?", id)
 	iteration := 0
+	operationCount := 5
+	if skipMetadata {
+		operationCount = 4
+	}
 	for ctx.Err() == nil {
 		if ddlPause.Load() {
 			time.Sleep(10 * time.Millisecond)
@@ -117,7 +122,7 @@ func runWorker(ctx context.Context, db *sql.DB, worker int, pause time.Duration,
 		}
 		start := time.Now()
 		var err error
-		switch iteration % 5 {
+		switch iteration % operationCount {
 		case 0, 1:
 			var gotPhone, gotNote string
 			err = statement.QueryRowContext(ctx, id).Scan(&gotPhone, &gotNote)

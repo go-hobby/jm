@@ -31,6 +31,10 @@ func Initialize() {
 	bootstrap.Initialize()
 }
 
+func Version() string {
+	return variable.Version
+}
+
 func NewRouter() http.Handler {
 	return route.InitApiRouterWithPrefix(web.Assets, "dist")
 }

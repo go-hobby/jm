@@ -3,11 +3,24 @@ set -euo pipefail
 umask 077
 
 root="${JM_SOAK_ROOT:-/dev/shm/jm-soak}"
-archive="${JM_SOAK_BACKUP:-/srun3/backup/mariadb-encrypted/mariadb-20261226-235014.tar.zst.jmenc}"
+if [[ -n "${JM_SOAK_BACKUP:-}" ]]; then
+  archive="$JM_SOAK_BACKUP"
+else
+  archive="$(
+    find /srun3/backup/mariadb-encrypted -maxdepth 1 -type f \
+      -name 'mariadb-*.tar.zst.jmenc' -printf '%T@ %p\n' |
+      sort -nr | head -1 | cut -d' ' -f2-
+  )"
+fi
+test -n "$archive" && test -r "$archive"
 duration="${JM_SOAK_DURATION:-24h}"
 workers="${JM_SOAK_WORKERS:-2}"
 pause="${JM_SOAK_PAUSE:-500ms}"
-result_dir="/var/lib/jm-soak"
+mysql_port="${JM_SOAK_MYSQL_PORT:-3516}"
+proxy_port="${JM_SOAK_PROXY_PORT:-13307}"
+health_port="${JM_SOAK_HEALTH_PORT:-19307}"
+datasafe_port="${JM_SOAK_DATASAFE_PORT:-18089}"
+result_dir="${JM_SOAK_RESULT_DIR:-/var/lib/jm-soak}"
 result_file="$result_dir/result.txt"
 metric_file="$result_dir/metrics.log"
 jm_pid=""
@@ -57,7 +70,7 @@ runuser -u mysql -- /srun3/mysql/bin/mariadbd \
   --plugin-dir=/srun3/mysql/lib/plugin \
   --innodb-data-home-dir="$root/database" \
   --innodb-log-group-home-dir="$root/database" \
-  --port=3516 \
+  --port="$mysql_port" \
   --bind-address=127.0.0.1 \
   --socket="$root/run/mysql.sock" \
   --pid-file="$root/run/mysql.pid" \
@@ -98,7 +111,7 @@ username="jm_soak_control"
 password="${control_password}"
 hostname="127.0.0.1"
 dbname="ss_config"
-port="3516"
+port="${mysql_port}"
 encryptDir="$root/config/"
 dir="$root/"
 EOF
@@ -125,7 +138,7 @@ cat > "$root/config/database-encrypt-soak.yaml" <<EOF
 databaseName: soak
 dataSources:
   main:
-    url: jdbc:mysql://127.0.0.1:3516/srun4k?useSSL=false
+    url: jdbc:mysql://127.0.0.1:${mysql_port}/srun4k?useSSL=false
     username: jm_soak_backend
     password: ${backend_password}
     maxPoolSize: 8
@@ -158,7 +171,7 @@ rules:
         props: {special-chars: '@', replace-char: '*'}
 EOF
 
-audit_dsn="jm_soak_audit:${audit_password}@tcp(127.0.0.1:3516)/ss_config?charset=utf8mb4&parseTime=true&loc=Local&timeout=5s&readTimeout=5s&writeTimeout=5s"
+audit_dsn="jm_soak_audit:${audit_password}@tcp(127.0.0.1:${mysql_port})/ss_config?charset=utf8mb4&parseTime=true&loc=Local&timeout=5s&readTimeout=5s&writeTimeout=5s"
 env \
   SRUN4K_ENCRYPT_CONF="$root/config/encrypt.conf" \
   JM_SQL_AUDIT_DSN="$audit_dsn" \
@@ -171,14 +184,14 @@ env \
   JM_SEAL_MIGRATION_BACKUPS=0 \
   /srun3/bin/jm \
     -conf "$root/config" \
-    -listen 127.0.0.1:13307 \
-    -health 127.0.0.1:19307 \
-    -datasafe-listen 127.0.0.1:18089 \
+    -listen "127.0.0.1:${proxy_port}" \
+    -health "127.0.0.1:${health_port}" \
+    -datasafe-listen "127.0.0.1:${datasafe_port}" \
     -drain 10s > "$root/run/jm.log" 2>&1 &
 jm_pid=$!
 
 for _ in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:19307/readyz 2>/dev/null | grep -q ready; then
+  if curl -fsS "http://127.0.0.1:${health_port}/readyz" 2>/dev/null | grep -q ready; then
     break
   fi
   if ! kill -0 "$jm_pid" 2>/dev/null; then
@@ -187,13 +200,13 @@ for _ in $(seq 1 60); do
   fi
   sleep 1
 done
-curl -fsS http://127.0.0.1:19307/readyz | grep -q ready
+curl -fsS "http://127.0.0.1:${health_port}/readyz" | grep -q ready
 
 printf 'phase=load date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$result_file"
 (
   while true; do
     printf 'timestamp=%s ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    curl -fsS http://127.0.0.1:19307/metrics |
+    curl -fsS "http://127.0.0.1:${health_port}/metrics" |
       awk '/^(jm_queries_total|jm_errors_total|jm_reload_errors_total|jm_database_audit_dropped_total|jm_database_audit_spooled_total|jm_database_audit_spool_queue_depth)/{printf "%s=%s ",$1,$2}'
     free -m | awk '/^Mem:/{printf "mem_used_mb=%s mem_avail_mb=%s ",$3,$7}'
     printf 'tmpfs_used_kb=%s\n' "$(df -Pk "$root" | awk 'NR==2{print $3}')"
@@ -204,7 +217,7 @@ sampler_pid=$!
 
 set +e
 /usr/local/bin/jm-soak \
-  -dsn "soak:${client_password}@tcp(127.0.0.1:13307)/soak?readTimeout=10s&writeTimeout=10s" \
+  -dsn "soak:${client_password}@tcp(127.0.0.1:${proxy_port})/soak?readTimeout=10s&writeTimeout=10s" \
   -duration "$duration" -workers "$workers" -pause "$pause" \
   | tee -a "$result_file"
 soak_rc=${PIPESTATUS[0]}

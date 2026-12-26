@@ -306,3 +306,30 @@
 - 2026-12-27 00:18:35 CST 执行结果：26 项通过、0 项失败。
 - 报告保存到 `/var/lib/jm-acceptance/latest.txt`，权限 `0600 root:root`。
 - 验收覆盖 11 个 systemd 单元、代理 ready、DataSafe HTTPS、MariaDB TLSv1.3、审计明文残留、物理 `icc` 锁定、配置权限、三张证书、备份新鲜度与摘要、7 个 Prometheus target、告警、审计丢弃和容器健康。
+
+### 安装包版本升级为 v2.0.0
+
+- 用户明确 `2.0.0` 限定为本次 `jm` 安装包和产品发布版本。`go.mod` 的 Go 工具链声明保持不变。
+- DataSafe 产品版本与授权上报版本由 `v1.4.3` 升级为 `v2.0.0`。
+- 统一入口新增 `-version`，输出 `jm v2.0.0`，用于核对安装包内实际构建版本。
+- `Makefile` 增加 `VERSION` 构建参数和 `package-linux-amd64` 目标，生成 `dist/jm-v2.0.0-linux-amd64.tar.gz`。
+- 新增版本边界单元测试，防止根入口与 DataSafe 宿主接口返回的安装包版本不一致。
+
+### jm v2.0.0 与 pack-v1.4.3 性能对比
+
+- 在 `192.168.0.34` 使用同一隔离 MariaDB、同一加密/脱敏规则和同一压测客户端，对比 `jm v2.0.0` 与 `pack-v1.4.3` 中的 ShardingSphere Proxy 5.5.3、OpenJDK 17.0.1。
+- 先通过 `jm` 写入样本并校验密文落库，再确认两边代理均可解密同一份密文。
+- 点查覆盖 1、10、50、100、200 并发，每目标每轮 15,000 次，共 3 轮。`jm` 中位 QPS 为 Java 的 1.98x 至 2.44x，P99 降低 51.2% 至 67.4%。
+- 60 秒混合加密读写每端执行两轮，4 个 worker，无额外间隔。两边均 0 失败，`jm` 中位 QPS 4,366.0，Java 2,602.1，`jm` 为 Java 的 1.68x，P99 降低 44.9%。
+- 峰值 RSS 为 `jm` 174,496 KiB、Java 698,660 KiB。累计 CPU 时间为 280.90 秒和 343.57 秒。
+- 新增可重复隔离脚本 `deploy/bench/jm-vs-pack-v1.4.3.sh`，以及点查、混合负载原始 CSV 和完整说明。
+- 同日 5 分钟 `jm` 业务模式性能轮次完成 1,235,817 次操作、0 失败、4,119.2 QPS。审计开启时队列末尾积压 30,199 条，丢弃计数为 0，该结果单独记录为背压参考。
+- 详细报告见 [benchmark-v2.0.0-vs-pack-v1.4.3.md](benchmark-v2.0.0-vs-pack-v1.4.3.md)。
+
+### jm v2.0.0 安装包部署
+
+- `make package-linux-amd64` 生成 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `ff0194e8810c624d32de3b7aceccfa35f77b2ea13ea40dacfb6c17055d32e233`。
+- 目标机新二进制 SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`，`/srun3/bin/jm -version` 返回 `jm v2.0.0`。
+- 升级前二进制 SHA-256 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`，完整回滚副本位于 `/srun3/backup/jm-deploy-v2.0.0-20261227-004704/jm`。
+- `srun-jm.service` 重启后为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行，错误、配置重载错误和审计丢弃计数均为 0。
+- 单机自动验收脚本在 2026-12-27 00:47:42 CST 返回 `pass=26 fail=0`，24 小时隔离任务保持 `active`。

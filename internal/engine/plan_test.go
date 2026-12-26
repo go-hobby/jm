@@ -57,6 +57,21 @@ func TestMatrix(t *testing.T) {
 	}
 }
 
+func TestInsertEncryptedAndMaskedColumns(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Build(snapshot.DB["demo"],
+		"INSERT INTO jm_people(id,phone,note,email) VALUES(1,'13800138000','张三','alice@example.org')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.SQL, "phone_cipher") || strings.Contains(plan.SQL, "13800138000") {
+		t.Fatalf("encrypted insert was not rewritten: %s", plan.SQL)
+	}
+}
+
 func TestSessionSQLModeCompatibility(t *testing.T) {
 	snapshot, err := config.Load("../../example")
 	if err != nil {

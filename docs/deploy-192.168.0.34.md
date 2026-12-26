@@ -2,6 +2,15 @@
 
 日期：2026-12-25
 
+## 2026-12-27 安装包版本升级
+
+- 当前部署程序升级为 `jm v2.0.0`，SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。
+- 最终安装包为 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `ff0194e8810c624d32de3b7aceccfa35f77b2ea13ea40dacfb6c17055d32e233`。
+- 回滚副本为 `/srun3/backup/jm-deploy-v2.0.0-20261227-004704/jm`，对应 SHA-256 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`。
+- 升级后 `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行。
+- 2026-12-27 00:47:42 CST 执行 `/usr/local/sbin/jm-single-node-acceptance`，结果为 26 项通过、0 项失败。
+- 对比 `pack-v1.4.3` Java 代理的性能结果见 [benchmark-v2.0.0-vs-pack-v1.4.3.md](benchmark-v2.0.0-vs-pack-v1.4.3.md)。
+
 ## 部署内容
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。

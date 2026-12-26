@@ -84,6 +84,8 @@ go run ./test/benchmark -backend benchdb:3306 -java java:3307 \
 
 单次、单热点、短时间测试会受容器调度和 JVM 预热影响。压测使用本次实现过程中的 Linux 构建，后续新增的无列名 INSERT、可选前端 TLS 等未加入性能比较。不能由此推导业务峰值、混合写入吞吐或生产容量。
 
+2026-12-27 在同一台 `192.168.0.34` 上使用隔离 MariaDB 重新完成 `jm v2.0.0` 与 `pack-v1.4.3` Java 代理对比，包含三轮 5 档点查和双方各两轮 60 秒混合加密读写。`jm` 点查 QPS 为 Java 的 1.98x 至 2.44x，混合读写 QPS 为 1.68x。完整条件、原始 CSV、资源采样和限制见 [性能对比报告](benchmark-v2.0.0-vs-pack-v1.4.3.md)。
+
 ## 兼容范围和剩余验收
 
 - 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。客户端认证为 mysql_native_password，采用传统 EOF 协商。不支持多语句、多结果、服务端游标、前端 caching_sha2_password、XA 和跨库事务。

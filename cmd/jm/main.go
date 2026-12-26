@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -44,6 +45,7 @@ type options struct {
 	output         string
 	batch          int
 	force          bool
+	version        bool
 }
 
 func main() {
@@ -69,7 +71,12 @@ func main() {
 	flag.StringVar(&opts.output, "output", "-", "backup encryption output file, or - for stdout")
 	flag.IntVar(&opts.batch, "batch", 200, "migration rows per transaction")
 	flag.BoolVar(&opts.force, "force", false, "force restore despite concurrent changes")
+	flag.BoolVar(&opts.version, "version", false, "print installation package version and exit")
 	flag.Parse()
+	if opts.version {
+		fmt.Printf("jm %s\n", packageVersion())
+		return
+	}
 	mode := strings.ToLower(opts.mode)
 	if mode != "backup-encrypt" && mode != "backup-decrypt" && mode != "decrypt-audit-value" {
 		dshost.Initialize()
@@ -92,6 +99,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func packageVersion() string {
+	return dshost.Version()
 }
 
 func runUnified(opts options) error {

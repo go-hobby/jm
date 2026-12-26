@@ -9,7 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-var Version = "v1.4.3"
+// Version is the jm installation package and product version.
+var Version = "v2.0.0"
 var BasePath string // 定义项目的根目录
 // 全局日志指针
 var ZapLog *zap.Logger
