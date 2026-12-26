@@ -44,7 +44,8 @@ func TestDataSafeBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(srv.URL, "test key+")
-	r.Record(db, p, p.Counts)
+	table := db.Tables["jm_people"]
+	r.Record(db, p, map[*config.Column]int{table.Columns["phone"]: 2, table.Columns["note"]: 1})
 	r.Close()
 	if len(got) != 2 || r.Dropped.Load() != 0 {
 		t.Fatal(len(got))

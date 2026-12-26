@@ -117,6 +117,9 @@ type session struct {
 	clientProcess               clientProcessInfo
 	transactionID               string
 	transactionSeq              int
+	frontPacket                 []byte
+	backPacket                  []byte
+	rowBuf                      []byte
 }
 
 func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
@@ -159,7 +162,7 @@ func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
 		s.auditError, s.auditAffected, s.auditRows = "", 0, 0
 		s.auditPairs = nil
 		boundary := transactionNone
-		if data[0] == m.COM_QUERY {
+		if s.rt.SQLAuditEnabled() && data[0] == m.COM_QUERY {
 			boundary = classifyTransactionControl(string(data[1:]))
 			if boundary == transactionBegin {
 				s.transactionID = nextAuditTransactionID()
@@ -284,7 +287,8 @@ func (s *session) handle(data []byte) error {
 		return s.front.WriteValue(fields)
 	case m.COM_QUERY, m.COM_STMT_PREPARE:
 		q := string(data[1:])
-		s.auditActive = true
+		needSQLAudit := s.rt.SQLAuditEnabled()
+		s.auditActive = needSQLAudit
 		s.auditOriginal = q
 		s.auditExecuted = q
 		s.auditCommand = "COM_QUERY"
@@ -296,7 +300,6 @@ func (s *session) handle(data []byte) error {
 			return err
 		}
 		s.auditExecuted = p.SQL
-		s.auditPairs = append(s.auditPairs, p.Pairs...)
 		if p.Info && !s.grants["information_schema"] && !s.grants["*"] {
 			return errors.New("information_schema access denied")
 		}
@@ -337,7 +340,11 @@ func (s *session) handle(data []byte) error {
 		if p.Params != 0 {
 			return malformed
 		}
-		return s.forward(append([]byte{cmd}, p.SQL...), p, p.Counts)
+		needPairs := s.rt.EncryptionAuditEnabled() && p.Operation == "ENCRYPT"
+		if needPairs {
+			s.auditPairs = append(s.auditPairs, p.Pairs...)
+		}
+		return s.forward(append([]byte{cmd}, p.SQL...), p, needPairs)
 	case m.COM_STMT_CLOSE, m.COM_STMT_RESET, m.COM_STMT_SEND_LONG_DATA, m.COM_STMT_EXECUTE:
 		if len(data) < 5 {
 			return malformed
@@ -387,17 +394,23 @@ func (s *session) handle(data []byte) error {
 		} else {
 			s.rt.Hits.Add(1)
 		}
-		s.auditActive = true
+		needSQLAudit := s.rt.SQLAuditEnabled()
+		s.auditActive = needSQLAudit
 		s.auditCommand = "COM_STMT_EXECUTE"
 		s.auditOriginal = st.plan.Original
 		s.auditExecuted = st.plan.SQL
-		body, counts, executedSQL, pairs, err := st.execute(data)
+		needPairs := s.rt.EncryptionAuditEnabled() && st.plan.Operation == "ENCRYPT"
+		body, executedSQL, pairs, err := st.execute(data, needSQLAudit, needPairs)
 		if err != nil {
 			return err
 		}
-		s.auditExecuted = executedSQL
-		s.auditPairs = append(s.auditPairs, pairs...)
-		return s.forward(body, st.plan, counts)
+		if needSQLAudit {
+			s.auditExecuted = executedSQL
+		}
+		if needPairs {
+			s.auditPairs = append(s.auditPairs, pairs...)
+		}
+		return s.forward(body, st.plan, needPairs)
 	default:
 		return m.NewError(m.ER_UNKNOWN_COM_ERROR, "unsupported command")
 	}

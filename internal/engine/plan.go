@@ -51,7 +51,6 @@ type Plan struct {
 	Bindings                                            map[int]Binding
 	PrimaryParams                                       map[int]int
 	PrimaryLiterals                                     map[int]string
-	Counts                                              map[*config.Column]int
 	Pairs                                               []ValuePair
 }
 
@@ -167,7 +166,7 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	if err != nil {
 		return nil, errors.New("invalid or unsupported SQL")
 	}
-	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}, Counts: map[*config.Column]int{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}}
+	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}}
 	tables := 0
 	var tableName string
 	schema := func(s *ast.CIStr) error {
@@ -538,9 +537,6 @@ func (p *planner) value(c *config.Column, v ast.ExprNode, like, record bool) err
 		p.changed = true
 	default:
 		return unsupported
-	}
-	if !like {
-		p.Counts[c]++
 	}
 	return nil
 }

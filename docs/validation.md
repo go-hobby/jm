@@ -88,6 +88,8 @@ go run ./test/benchmark -backend benchdb:3306 -java java:3307 \
 
 SQL 类型效率另行覆盖 9 类查询和 DML，并单独记录加密 LIKE。4 并发下 `jm` QPS 为 Java 的 1.43x 至 2.68x，16 并发下为 1.87x 至 2.64x。完整结果、正确性校验和原始 CSV 见 [SQL 执行效率测试记录](sql-execution-performance-2026-12-27.md)。
 
+后续内部路径优化、CPU profile 和 Go 1.27.5 工具链对比见 [优化与 Go 1.27 评估](optimization-2026-12-27.md)。Go 1.27.5 未表现出稳定吞吐收益，当前继续使用 Go 1.26.3 构建。
+
 ## 兼容范围和剩余验收
 
 - 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。客户端认证为 mysql_native_password，采用传统 EOF 协商。不支持多语句、多结果、服务端游标、前端 caching_sha2_password、XA 和跨库事务。

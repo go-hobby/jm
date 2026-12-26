@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 
 root="${JM_SOAK_ROOT:-/dev/shm/jm-soak}"
+jm_bin="${JM_BIN:-/srun3/bin/jm}"
 if [[ -n "${JM_SOAK_BACKUP:-}" ]]; then
   archive="$JM_SOAK_BACKUP"
 else
@@ -58,7 +59,7 @@ started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 printf 'phase=prepare date=%s archive=%s duration=%s workers=%s pause=%s\n' \
   "$started_at" "$(basename "$archive")" "$duration" "$workers" "$pause" > "$result_file"
 
-/srun3/bin/jm -mode backup-decrypt -input "$archive" -output - -backup-key-file /etc/jm/backup.key |
+"$jm_bin" -mode backup-decrypt -input "$archive" -output - -backup-key-file /etc/jm/backup.key |
   zstd -dc | tar -xf - -C "$root"
 test -d "$root/database"
 chown -R mysql:mysql "$root/database" "$root/run"
@@ -102,6 +103,8 @@ audit_key="$(openssl rand -hex 32)"
   printf "GRANT SELECT,INSERT,UPDATE,DELETE ON srun4k.* TO 'jm_soak_backend'@'%%';\n"
   printf "GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX ON ss_config.* TO 'jm_soak_audit'@'%%';\n"
   printf "GRANT ALL PRIVILEGES ON ss_config.* TO 'jm_soak_control'@'%%';\n"
+  printf "TRUNCATE TABLE ss_config.jm_sql_audit;\n"
+  printf "TRUNCATE TABLE ss_config.jm_encrypt_audit;\n"
   printf "FLUSH PRIVILEGES;\n"
 } | MYSQL_PWD="$root_password" /srun3/mysql/bin/mariadb \
   --protocol=socket --socket="$root/run/mysql.sock" -uroot
@@ -182,7 +185,7 @@ env \
   JM_AUDIT_SPOOL_DIR="$root/audit-spool" \
   JM_AUDIT_QUEUE_POLICY=block \
   JM_SEAL_MIGRATION_BACKUPS=0 \
-  /srun3/bin/jm \
+  "$jm_bin" \
     -conf "$root/config" \
     -listen "127.0.0.1:${proxy_port}" \
     -health "127.0.0.1:${health_port}" \
@@ -222,5 +225,26 @@ set +e
   | tee -a "$result_file"
 soak_rc=${PIPESTATUS[0]}
 set -e
+sql_audit_rows=0
+field_audit_rows=0
+for _ in $(seq 1 20); do
+  sql_audit_rows="$(
+    MYSQL_PWD="$root_password" /srun3/mysql/bin/mariadb \
+      --protocol=socket --socket="$root/run/mysql.sock" -uroot -NBe \
+      "SELECT COUNT(*) FROM ss_config.jm_sql_audit"
+  )"
+  field_audit_rows="$(
+    MYSQL_PWD="$root_password" /srun3/mysql/bin/mariadb \
+      --protocol=socket --socket="$root/run/mysql.sock" -uroot -NBe \
+      "SELECT COUNT(*) FROM ss_config.jm_encrypt_audit"
+  )"
+  if (( sql_audit_rows > 0 && field_audit_rows > 0 )); then
+    break
+  fi
+  sleep 1
+done
+printf 'audit_sql_rows=%s audit_field_rows=%s\n' "$sql_audit_rows" "$field_audit_rows" >> "$result_file"
+test "$sql_audit_rows" -gt 0
+test "$field_audit_rows" -gt 0
 printf 'phase=complete date=%s rc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$soak_rc" >> "$result_file"
 exit "$soak_rc"

@@ -11,6 +11,14 @@
 - 2026-12-27 00:47:42 CST 执行 `/usr/local/sbin/jm-single-node-acceptance`，结果为 26 项通过、0 项失败。
 - 对比 `pack-v1.4.3` Java 代理的性能结果见 [benchmark-v2.0.0-vs-pack-v1.4.3.md](benchmark-v2.0.0-vs-pack-v1.4.3.md)。
 
+### 2026-12-27 内部路径优化部署
+
+- 当前部署二进制升级为优化后的同一 `v2.0.0`，SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
+- 最终安装包 SHA-256 `d3c1afe61d0abae43cbaf7ff3445855f70bea9b19a898a6d7a3b3320fd440ca3`。
+- 回滚副本 `/srun3/backup/jm-deploy-v2.0.0-opt-20261227-012103/jm`，SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。
+- 管理端 `/debug/pprof/` 返回 404，默认不再暴露调试端点。
+- `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行，单机验收 26 项通过、0 失败。
+
 ## 部署内容
 
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。

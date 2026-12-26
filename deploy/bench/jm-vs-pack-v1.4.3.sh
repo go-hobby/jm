@@ -240,6 +240,7 @@ env \
   SRUN4K_ENCRYPT_CONF="$root/encrypt.conf" \
   JM_SQL_AUDIT_DSN="" \
   JM_SEAL_MIGRATION_BACKUPS=0 \
+  JM_ENABLE_PPROF="${JM_BENCH_PPROF:-0}" \
   "$jm_bin" \
     -conf "$root/conf-go" \
     -listen "127.0.0.1:${go_port}" \

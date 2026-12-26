@@ -3,7 +3,6 @@
 package crypto
 
 import (
-	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
@@ -107,6 +106,7 @@ func (c *Codec) Compatible(other *Codec) bool {
 func (c *Codec) mask(s string) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 	var b strings.Builder
+	b.Grow(len(s) * 3)
 	for _, r := range s {
 		var group int
 		switch {
@@ -159,13 +159,36 @@ func (c *Codec) crypt(b []byte, enc bool) {
 		return
 	}
 	if c.iv != nil {
-		var mode cipher.BlockMode
-		if enc {
-			mode = cipher.NewCBCEncrypter(c.block, c.iv)
+		blockSize := c.block.BlockSize()
+		if blockSize == 16 {
+			var previous, input, output [16]byte
+			copy(previous[:], c.iv)
+			for offset := 0; offset < len(b); offset += blockSize {
+				copy(input[:], b[offset:offset+blockSize])
+				if enc {
+					for i := range input {
+						input[i] ^= previous[i]
+					}
+					c.block.Encrypt(output[:], input[:])
+					copy(previous[:], output[:])
+				} else {
+					c.block.Decrypt(output[:], input[:])
+					for i := range output {
+						output[i] ^= previous[i]
+					}
+					previous = input
+				}
+				copy(b[offset:offset+blockSize], output[:])
+			}
 		} else {
-			mode = cipher.NewCBCDecrypter(c.block, c.iv)
+			var mode cipher.BlockMode
+			if enc {
+				mode = cipher.NewCBCEncrypter(c.block, c.iv)
+			} else {
+				mode = cipher.NewCBCDecrypter(c.block, c.iv)
+			}
+			mode.CryptBlocks(b, b)
 		}
-		mode.CryptBlocks(b, b)
 		return
 	}
 	for len(b) > 0 {
@@ -182,10 +205,13 @@ func (c *Codec) Encrypt(s string) string {
 	if s == "" && c.Type != "AES" {
 		return ""
 	}
-	b := []byte(s)
+	b := make([]byte, len(s), len(s)+16)
+	copy(b, s)
 	if c.block != nil {
-		n := 16 - len(b)%16
-		b = append(b, bytes.Repeat([]byte{byte(n)}, n)...)
+		n := c.block.BlockSize() - len(b)%c.block.BlockSize()
+		for range n {
+			b = append(b, byte(n))
+		}
 	}
 	c.crypt(b, true)
 	var out string
@@ -227,8 +253,13 @@ func (c *Codec) Decrypt(s string) (string, error) {
 	c.crypt(b, false)
 	if c.block != nil {
 		n := int(b[len(b)-1])
-		if n < 1 || n > 16 || !bytes.Equal(b[len(b)-n:], bytes.Repeat([]byte{byte(n)}, n)) {
+		if n < 1 || n > c.block.BlockSize() || n > len(b) {
 			return "", invalid
+		}
+		for _, value := range b[len(b)-n:] {
+			if int(value) != n {
+				return "", invalid
+			}
 		}
 		b = b[:len(b)-n]
 	}

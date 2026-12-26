@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -100,34 +99,41 @@ func stringValue(raw []byte, t byte, unsigned bool) (string, error) {
 }
 
 type prepared struct {
-	plan  *engine.Plan
-	stmt  *client.Stmt
-	types []byte
-	long  map[int][]byte
-	size  int
-	epoch uint64
+	plan      *engine.Plan
+	stmt      *client.Stmt
+	types     []byte
+	long      map[int][]byte
+	size      int
+	epoch     uint64
+	out       []byte
+	rendered  []string
+	rawValues []string
+	pairs     []engine.ValuePair
 }
 
 func (s *prepared) reset() { s.long = nil; s.size = 0 }
 
 // Rebuild COM_STMT_EXECUTE with explicit types on every execution. Clients
 // may omit unchanged types even after a backend statement has been replaced.
-func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string, []engine.ValuePair, error) {
+func (s *prepared) execute(data []byte, needSQLAudit, needPairs bool) ([]byte, string, []engine.ValuePair, error) {
 	defer s.reset()
 	p := s.plan
 	n := p.Params
 	if len(data) < 10 || data[5] != 0 {
-		return nil, nil, "", nil, malformed
+		return nil, "", nil, malformed
 	}
-	out := append([]byte(nil), data[:10]...)
+	out := append(s.out[:0], data[:10]...)
 	le.PutUint32(out[1:], s.stmt.ID)
-	counts := maps.Clone(p.Counts)
 	if n == 0 {
-		return out, counts, p.SQL, nil, nil
+		s.out = out
+		if needSQLAudit {
+			return out, p.SQL, nil, nil
+		}
+		return out, "", nil, nil
 	}
 	pos := 10 + (n+7)/8
 	if len(data) <= pos {
-		return nil, nil, "", nil, malformed
+		return nil, "", nil, malformed
 	}
 	bitmap := data[10:pos]
 	out = append(out, bitmap...)
@@ -136,28 +142,39 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 	pos++
 	if flag == 1 {
 		if len(data) < pos+2*n {
-			return nil, nil, "", nil, malformed
+			return nil, "", nil, malformed
 		}
 		s.types = append(s.types[:0], data[pos:pos+2*n]...)
 		pos += 2 * n
 	} else if flag != 0 || len(s.types) != 2*n {
-		return nil, nil, "", nil, malformed
+		return nil, "", nil, malformed
 	}
 	start := len(out)
 	out = append(out, s.types...)
-	rendered := make([]string, n)
-	rawValues := make([]string, n)
-	pairs := append([]engine.ValuePair(nil), p.Pairs...)
-	for i := range rendered {
-		rendered[i] = "NULL"
+	var rendered []string
+	if needSQLAudit {
+		rendered = s.rendered[:0]
+		for range n {
+			rendered = append(rendered, "NULL")
+		}
+		s.rendered = rendered
+	}
+	var rawValues []string
+	if needPairs {
+		rawValues = s.rawValues[:0]
+		for range n {
+			rawValues = append(rawValues, "")
+		}
+		s.rawValues = rawValues
+	}
+	pairs := s.pairs[:0]
+	if needPairs {
+		pairs = append(pairs, p.Pairs...)
 	}
 	for i := range n {
 		kind := s.types[i*2]
 		bind, bound := p.Bindings[i]
 		if bit(bitmap, i) || kind == m.MYSQL_TYPE_NULL {
-			if bound && bind.Column != nil && !bind.Like {
-				counts[bind.Column]--
-			}
 			continue
 		}
 		raw, long := s.long[i]
@@ -166,7 +183,7 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 			var err error
 			raw, used, err = split(data[pos:], kind)
 			if err != nil {
-				return nil, nil, "", nil, err
+				return nil, "", nil, err
 			}
 		} else {
 			kind = m.MYSQL_TYPE_LONG_BLOB
@@ -175,35 +192,47 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 		if bound {
 			val, err := stringValue(raw, kind, s.types[2*i+1]&0x80 != 0)
 			if err != nil {
-				return nil, nil, "", nil, err
+				return nil, "", nil, err
 			}
 			v, err := bind.Apply(val)
 			if err != nil {
-				return nil, nil, "", nil, err
+				return nil, "", nil, err
 			}
 			out[start+i*2] = m.MYSQL_TYPE_VAR_STRING
 			out[start+i*2+1] = 0
-			out = append(out, m.PutLengthEncodedString([]byte(v))...)
-			rendered[i] = quoteSQL(v)
-			rawValues[i] = v
-			if bind.Column != nil && !bind.Like {
+			out = appendLengthEncodedString(out, v)
+			if needSQLAudit {
+				rendered[i] = quoteSQL(v)
+			}
+			if needPairs {
+				rawValues[i] = v
+			}
+			if needPairs && bind.Column != nil && !bind.Like {
 				pairs = append(pairs, engine.ValuePair{Column: bind.Column, Plain: val, Cipher: v, Row: bind.Row})
 			}
 		} else if long {
-			out = append(out, m.PutLengthEncodedString(raw)...)
-			rendered[i] = "X'" + hex.EncodeToString(raw) + "'"
-			rawValues[i] = string(raw)
+			out = appendLengthEncodedBytes(out, raw)
+			if needSQLAudit {
+				rendered[i] = "X'" + hex.EncodeToString(raw) + "'"
+			}
+			if needPairs {
+				rawValues[i] = string(raw)
+			}
 		} else {
 			out = append(out, data[pos:pos+used]...)
-			rendered[i] = preparedLiteral(kind, raw, s.types[2*i+1]&0x80 != 0)
-			rawValues[i] = preparedRawValue(kind, raw, s.types[2*i+1]&0x80 != 0)
+			if needSQLAudit {
+				rendered[i] = preparedLiteral(kind, raw, s.types[2*i+1]&0x80 != 0)
+			}
+			if needPairs {
+				rawValues[i] = preparedRawValue(kind, raw, s.types[2*i+1]&0x80 != 0)
+			}
 		}
 		pos += used
 	}
 	if pos != len(data) {
-		return nil, nil, "", nil, malformed
+		return nil, "", nil, malformed
 	}
-	if p.TableDef != nil && len(p.TableDef.Primary) != 0 && len(p.PrimaryParams) != 0 {
+	if needPairs && p.TableDef != nil && len(p.TableDef.Primary) != 0 && len(p.PrimaryParams) != 0 {
 		parts := make([]string, len(p.TableDef.Primary))
 		for position, value := range p.PrimaryLiterals {
 			if position >= 0 && position < len(parts) {
@@ -228,14 +257,60 @@ func (s *prepared) execute(data []byte) ([]byte, map[*config.Column]int, string,
 			}
 		}
 	}
-	return out, counts, renderPreparedSQL(p.SQL, rendered), pairs, nil
+	s.out = out
+	s.pairs = pairs
+	executedSQL := ""
+	if needSQLAudit {
+		executedSQL = renderPreparedSQL(p.SQL, rendered)
+	}
+	return out, executedSQL, pairs, nil
+}
+
+func appendLengthEncodedPrefix(dst []byte, size int) []byte {
+	switch {
+	case size < 251:
+		return append(dst, byte(size))
+	case size < 1<<16:
+		return append(dst, 0xfc, byte(size), byte(size>>8))
+	case size < 1<<24:
+		return append(dst, 0xfd, byte(size), byte(size>>8), byte(size>>16))
+	default:
+		dst = append(dst, 0xfe)
+		return le.AppendUint64(dst, uint64(size))
+	}
+}
+
+func appendLengthEncodedString(dst []byte, value string) []byte {
+	dst = appendLengthEncodedPrefix(dst, len(value))
+	return append(dst, value...)
+}
+
+func appendLengthEncodedBytes(dst, value []byte) []byte {
+	dst = appendLengthEncodedPrefix(dst, len(value))
+	return append(dst, value...)
 }
 
 func quoteSQL(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `'`, `''`)
-	value = strings.ReplaceAll(value, "\x00", `\0`)
-	return "'" + value + "'"
+	if !strings.ContainsAny(value, "\\'\x00") {
+		return "'" + value + "'"
+	}
+	var out strings.Builder
+	out.Grow(len(value) + 4)
+	out.WriteByte('\'')
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\\':
+			out.WriteString(`\\`)
+		case '\'':
+			out.WriteString("''")
+		case 0:
+			out.WriteString(`\0`)
+		default:
+			out.WriteByte(value[i])
+		}
+	}
+	out.WriteByte('\'')
+	return out.String()
 }
 
 func preparedLiteral(kind byte, raw []byte, unsigned bool) string {
@@ -270,6 +345,7 @@ func preparedRawValue(kind byte, raw []byte, unsigned bool) string {
 
 func renderPreparedSQL(template string, arguments []string) string {
 	var result strings.Builder
+	result.Grow(len(template) + len(arguments)*8)
 	argument := 0
 	var quote byte
 	for i := 0; i < len(template); i++ {
@@ -391,7 +467,7 @@ func describe(db *config.Database, p *engine.Plan, f *m.Field, i int) (field, bo
 
 // infoRow maps physical schema and protected-column metadata back to the
 // logical database. Other fields retain their original wire encoding.
-func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bool) ([]byte, bool, error) {
+func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bool, out []byte) ([]byte, bool, error) {
 	pos := 0
 	header := 0
 	if bin {
@@ -457,7 +533,6 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 			return nil, false, nil
 		}
 	}
-	out := make([]byte, 0, len(data))
 	if bin {
 		out = append(out, data[:header]...)
 	}
@@ -503,7 +578,7 @@ func infoRow(data []byte, fields []field, bin bool, allowedSchemas map[string]bo
 				}
 			}
 		}
-		out = append(out, m.PutLengthEncodedString([]byte(value))...)
+		out = appendLengthEncodedString(out, value)
 	}
 	return out, true, nil
 }
@@ -534,7 +609,7 @@ func (f field) decorate(v string) (string, error) {
 	}
 	return v, nil
 }
-func row(data []byte, fields []field, bin bool, counts map[*config.Column]int, pairs *[]engine.ValuePair) ([]byte, error) {
+func row(data []byte, fields []field, bin bool, pairs *[]engine.ValuePair, out []byte) ([]byte, error) {
 	pos := 0
 	if bin {
 		pos = 1 + (len(fields)+9)/8
@@ -542,15 +617,18 @@ func row(data []byte, fields []field, bin bool, counts map[*config.Column]int, p
 			return nil, malformed
 		}
 	}
-	out := append([]byte(nil), data[:pos]...)
-	primaryParts := make([]string, 0)
-	for _, f := range fields {
-		if f.table != nil && len(f.table.Primary) > 0 {
-			primaryParts = make([]string, len(f.table.Primary))
-			break
+	out = append(out, data[:pos]...)
+	var primaryParts []string
+	firstPair := 0
+	if pairs != nil {
+		for _, f := range fields {
+			if f.table != nil && len(f.table.Primary) > 0 {
+				primaryParts = make([]string, len(f.table.Primary))
+				break
+			}
 		}
+		firstPair = len(*pairs)
 	}
-	firstPair := len(*pairs)
 	for i, f := range fields {
 		t := byte(m.MYSQL_TYPE_STRING)
 		if bin {
@@ -567,7 +645,7 @@ func row(data []byte, fields []field, bin bool, counts map[*config.Column]int, p
 		if err != nil {
 			return nil, err
 		}
-		if f.primary >= 0 && f.primary < len(primaryParts) {
+		if pairs != nil && f.primary >= 0 && f.primary < len(primaryParts) {
 			if primaryValue, valueErr := stringValue(raw, t, f.unsigned); valueErr == nil {
 				primaryParts[f.primary] = primaryValue
 			}
@@ -584,8 +662,7 @@ func row(data []byte, fields []field, bin bool, counts map[*config.Column]int, p
 			if err != nil {
 				return nil, err
 			}
-			if f.col != nil && f.col.Codec != nil {
-				counts[f.col]++
+			if pairs != nil && f.col != nil && f.col.Codec != nil {
 				plain := val
 				if f.col.Mask != nil {
 					plain, err = f.col.Codec.Decrypt(cipherValue)
@@ -595,12 +672,15 @@ func row(data []byte, fields []field, bin bool, counts map[*config.Column]int, p
 				}
 				*pairs = append(*pairs, engine.ValuePair{Column: f.col, Plain: plain, Cipher: cipherValue})
 			}
-			out = append(out, m.PutLengthEncodedString([]byte(val))...)
+			out = appendLengthEncodedString(out, val)
 		}
 		pos += n
 	}
 	if pos != len(data) {
 		return nil, malformed
+	}
+	if pairs == nil {
+		return out, nil
 	}
 	completePrimary := len(primaryParts) != 0
 	for _, part := range primaryParts {

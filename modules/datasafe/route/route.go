@@ -10,6 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"io/fs"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 )
 
 // 该路由主要设置 后台管理系统等后端应用路由
@@ -55,7 +58,9 @@ func InitApiRouterWithPrefix(dist embed.FS, staticPrefix string) *gin.Engine {
 	router.Static("/static", "/tmp")
 	router.Use(ServerStatic(staticPrefix, dist))
 	// 可以继续为其他资源文件夹添加Static路由
-	pprof.Register(router)
+	if pprofEnabled() {
+		pprof.Register(router)
+	}
 	router.Use(cors.Next())
 
 	/*router.GET("/", func(context *gin.Context) {
@@ -197,4 +202,13 @@ func InitApiRouterWithPrefix(dist embed.FS, staticPrefix string) *gin.Engine {
 		}
 	}
 	return router
+}
+
+func pprofEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("JM_ENABLE_PPROF"))
+	if value == "" {
+		value = strings.TrimSpace(os.Getenv("DATASAFE_ENABLE_PPROF"))
+	}
+	enabled, err := strconv.ParseBool(value)
+	return err == nil && enabled
 }

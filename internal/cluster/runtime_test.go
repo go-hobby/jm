@@ -44,18 +44,17 @@ func TestStatisticsReporterUsesEncryptedWritesOnly(t *testing.T) {
 	}
 	phone := &config.Column{Name: "phone", Physical: "phone_cipher", Codec: codec}
 	note := &config.Column{Name: "note", Physical: "note", Codec: codec}
-	predicate := &config.Column{Name: "predicate", Physical: "predicate", Codec: codec}
 	runner := &Runtime{Audit: audit.New(server.URL, "report-key")}
 	database := &config.Database{Name: "demo", Source: config.Source{Schema: "physical"}}
 	plan := &engine.Plan{Table: "jm_people", Operation: "ENCRYPT"}
-	// counts may include query predicates. Dashboard statistics must be based
-	// on encrypted write pairs, so only phone=2 and note=1 are reported.
-	runner.RecordEncryption("app", "127.0.0.1", database, plan, map[*config.Column]int{phone: 99, note: 88, predicate: 77}, []engine.ValuePair{
+	// Dashboard statistics use encrypted write pairs, so phone=2 and note=1
+	// are reported while the decrypted plan below produces no report.
+	runner.RecordEncryption("app", "127.0.0.1", database, plan, []engine.ValuePair{
 		{Column: phone, Plain: "138", Cipher: "cipher-1"},
 		{Column: phone, Plain: "139", Cipher: "cipher-2"},
 		{Column: note, Plain: "name", Cipher: "cipher-3"},
 	})
-	runner.RecordEncryption("app", "127.0.0.1", database, &engine.Plan{Table: "jm_people", Operation: "DECRYPT"}, map[*config.Column]int{phone: 1}, []engine.ValuePair{
+	runner.RecordEncryption("app", "127.0.0.1", database, &engine.Plan{Table: "jm_people", Operation: "DECRYPT"}, []engine.ValuePair{
 		{Column: phone, Plain: "138", Cipher: "cipher-1"},
 	})
 	runner.Audit.Close()

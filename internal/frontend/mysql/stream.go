@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/engine"
 	m "github.com/go-mysql-org/go-mysql/mysql"
 )
@@ -14,7 +13,10 @@ func (s *session) status(status uint16) {
 	s.front.SetStatus(status)
 }
 func (s *session) send(data []byte) error {
-	return s.front.WritePacket(append(make([]byte, 4, len(data)+4), data...))
+	buf := append(s.frontPacket[:0], 0, 0, 0, 0)
+	buf = append(buf, data...)
+	s.frontPacket = buf
+	return s.front.WritePacket(buf)
 }
 func (s *session) read() ([]byte, error) {
 	d, err := s.back.ReadPacket()
@@ -27,10 +29,17 @@ func eof(b []byte) bool { return len(b) >= 5 && len(b) < 9 && b[0] == m.EOF_HEAD
 
 // Once a partial result has been sent, a framing error must close both
 // sockets. Returning either connection to a pool would desynchronize it.
-func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column]int) error {
+func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool) error {
+	var pairs *[]engine.ValuePair
+	if capturePairs {
+		pairs = &s.auditPairs
+	}
 	s.broken = true
 	s.back.ResetSequence()
-	if err := s.back.WritePacket(append(make([]byte, 4, len(body)+4), body...)); err != nil {
+	packet := append(s.backPacket[:0], 0, 0, 0, 0)
+	packet = append(packet, body...)
+	s.backPacket = packet
+	if err := s.back.WritePacket(packet); err != nil {
 		return err
 	}
 	first, err := s.read()
@@ -47,12 +56,16 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 		r := s.back.HandleOKPacket(first)
 		s.status(r.Status)
 		s.auditAffected = int64(r.AffectedRows)
-		s.fillInsertAuditPrimary(p, r.InsertId)
-		s.resolveAuditPrimaryKeys(p)
+		if capturePairs {
+			s.fillInsertAuditPrimary(p, r.InsertId)
+			s.resolveAuditPrimaryKeys(p)
+		}
 		if p.DDL {
 			s.rt.Invalidate(s.db.Name)
 		}
-		s.rt.RecordEncryption(s.user, s.ip, s.db, p, counts, s.auditPairs)
+		if capturePairs && len(s.auditPairs) != 0 {
+			s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
+		}
 		if err = s.send(first); err != nil {
 			return err
 		}
@@ -113,7 +126,9 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 		if eof(d) || d[0] == m.ERR_HEADER {
 			if eof(d) {
 				s.status(le.Uint16(d[3:]))
-				s.rt.RecordEncryption(s.user, s.ip, s.db, p, counts, s.auditPairs)
+				if capturePairs && len(s.auditPairs) != 0 {
+					s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
+				}
 			} else {
 				s.rt.Failures.Add(1)
 				if backendErr := s.back.HandleErrorPacket(d); backendErr != nil {
@@ -129,12 +144,18 @@ func (s *session) forward(body []byte, p *engine.Plan, counts map[*config.Column
 		if changed {
 			if p.Info {
 				var keep bool
-				d, keep, err = infoRow(d, fields, body[0] == m.COM_STMT_EXECUTE, allowedSchemas)
+				d, keep, err = infoRow(d, fields, body[0] == m.COM_STMT_EXECUTE, allowedSchemas, s.rowBuf[:0])
+				if err == nil {
+					s.rowBuf = d
+				}
 				if err == nil && !keep {
 					continue
 				}
 			} else {
-				d, err = row(d, fields, body[0] == m.COM_STMT_EXECUTE, counts, &s.auditPairs)
+				d, err = row(d, fields, body[0] == m.COM_STMT_EXECUTE, pairs, s.rowBuf[:0])
+				if err == nil {
+					s.rowBuf = d
+				}
 			}
 			if err != nil {
 				return err
