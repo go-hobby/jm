@@ -530,3 +530,10 @@
 - 扩展异地导出命令和本机拉取脚本，同时支持 MariaDB 与 ClickHouse 加密备份，ClickHouse 密文 61,281,758 字节已拉取并校验 SHA-256。
 - 备份目录调整为 `root:jmbackup` 只读权限，单机验收新增 ClickHouse 备份检查和定时器检查，结果 `pass=31 fail=0`。
 - 详细记录见 [clickhouse-backup-2026-12-27.md](clickhouse-backup-2026-12-27.md)。
+
+### 版本范围调整：Prometheus 列入下一版本
+
+- 用户明确将 Prometheus 监控与告警整体列入下一版本。
+- 已撤回本次新增的 ClickHouse 宕机 Prometheus 探测和对应 16 条规则改动，目标机恢复为 7 个抓取目标、15 条规则。
+- 现有 Prometheus、Alertmanager 和监控规则保留运行，本版本不再新增监控项。
+- 单机验收保持 `pass=31 fail=0`。

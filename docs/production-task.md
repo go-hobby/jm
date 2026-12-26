@@ -120,7 +120,9 @@
 
 ### T6 监控与真实告警
 
-状态：单机监控闭环已完成
+状态：整体纳入下一版本，现有单机实例保留运行
+
+> 版本决策：用户明确将 Prometheus 监控与告警整体列入下一版本。当前已部署的 Prometheus、Alertmanager 和现有 15 条规则保留运行，本版本不再新增监控项，也不以继续扩展监控作为交付阻塞。
 
 - [x] 部署 Prometheus、node exporter、MariaDB exporter 和 Alertmanager
 - [x] 加载 14 条 `jm` 告警规则（含授权失效与授权拒绝）
