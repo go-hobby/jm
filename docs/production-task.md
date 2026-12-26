@@ -149,6 +149,12 @@
 - 当前结果保存在 `/var/lib/jm-soak/result.txt` 和 `/var/lib/jm-soak/metrics.log`，完成前该项保持未勾选。
 - 过程记录见 [soak-24h-2026-12-27.md](soak-24h-2026-12-27.md)。
 
+自动恢复测试进展：
+
+- 新增 `TestAuditDatabaseOutageSpoolsAndReplays`，验证审计库不可用时记录进入 AES-GCM 加密补偿文件，恢复后自动回放并删除文件，客户端丢弃为 0。
+- 新增 `TestEncryptedSpoolSurvivesWriterRestart`，模拟写进程中断后由新实例读取旧补偿文件，恢复 SQL 审计和字段审计并删除文件。
+- 两项测试均通过普通测试和竞态检测；磁盘写满与操作系统进程强制终止集成演练仍需后续执行。
+
 ### T9 代码结构优化
 
 状态：前两阶段已完成

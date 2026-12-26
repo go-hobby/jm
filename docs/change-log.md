@@ -241,3 +241,10 @@
 - 旧备份 `mariadb-20261226-235014.tar.zst.jmenc` 使用当前文件和旧密钥文件组成的密钥环成功解密，解压流 759,009,280 字节。
 - 最新备份已自动拉取到异地目录，使用 Keychain 当前新密钥再次解密验证，解压流 767,416,320 字节。
 - 24 小时隔离任务保持 active，截至轮换结束错误、配置重载错误、审计丢弃和补偿积压均为 0。
+
+### 审计补偿恢复单元测试
+
+- 新增 `internal/audit/recovery_test.go` 和可切换可用状态的测试 SQL 驱动。
+- `TestAuditDatabaseOutageSpoolsAndReplays` 验证数据库不可用时记录写入 `enc:v1:` 补偿文件，恢复后自动回放、删除文件且 `Dropped=0`。
+- `TestEncryptedSpoolSurvivesWriterRestart` 模拟写进程中断，新写入器恢复 SQL 审计和字段加密审计两类记录。
+- 普通测试与 `go test -race` 均通过。
