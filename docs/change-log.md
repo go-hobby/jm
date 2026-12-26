@@ -196,3 +196,15 @@
 - 配置过程中真实触发并恢复一次 `JmProxyNotReady`。随后注入 `JmNotificationTest`，本机日志实际记录 warning 通知和“JmNotificationTest 已恢复”两条事件，Alertmanager 最终活动告警为空。
 - 最新数据库备份为 `mariadb-20261226-235014.tar.zst.jmenc`，大小 78,758,250 字节，已自动拉取到异地目录，SHA-256 `67483710344248baf7d773e29635cd64a99e6f7671b5f27e151c295c43269fab`。
 - 详细部署和验证见 [monitoring.md](monitoring.md)。
+
+### PHP 客户端 TLS 迁移
+
+- 新增目标机公共配置 `/srun3/etc/jm-pdo-tls.php`，仓库副本为 `deploy/php/jm-pdo-tls.php`。
+- 使用系统内部 CA `/etc/pki/ca-trust/source/anchors/jm-internal-ca.crt`，开启 `PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true`。
+- `srun4-mgr` 的 `db`、`db_log`、`middle_db`，`srun4-api` 的 `db`、`db_detail`，`srun4-selfservice` 的 `db`、`detail` 均已加载 TLS 属性。
+- 共用 `/srun3/db_drv/mysql.php` 已在 PDO 构造时加载 TLS 属性，覆盖 `srun4-system-php` 等旧 PHP 入口。
+- 修改前配置备份在 `/srun3/backup/php-pdo-tls-20261226-235255/`。
+- 过程中一次对 `srun4-mgr` 的批量字符串替换误命中 mailer 结束括号，`php -l` 在重载前拦截。已从本题备份恢复并使用最小定向插入，最终五个文件全部通过 `php -n -l`。
+- PHP-FPM 已平滑重载。管理端、系统端和两个自助端口返回 200，API 根路径返回 404；PHP-FPM 和项目日志未发现 PDO/SSL 错误。
+- 独立 PDO TLS 测试通过证书和主机名校验，查询 `users` 返回 43,790 行。
+- Go 微服务二进制确认只构造不含 `tls` 的固定 DSN，且没有 TLS 环境变量入口；原生服务也未发现客户端 SSL 接口。完整状态见 [frontend-tls.md](frontend-tls.md)。
