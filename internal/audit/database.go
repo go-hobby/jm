@@ -78,24 +78,32 @@ type databaseEnvelope struct {
 // the client query path. If the audit database is unavailable, records are
 // counted as dropped and the proxy continues serving queries.
 type DatabaseWriter struct {
-	db            *sql.DB
-	queue         chan databaseEnvelope
-	spoolQueue    chan databaseEnvelope
-	done          chan struct{}
-	spoolDone     chan struct{}
-	Dropped       atomic.Uint64
-	Spooled       atomic.Uint64
-	cipher        *valueCipher
-	encryptSQL    bool
-	backpressure  bool
-	spoolDir      string
-	retention     time.Duration
-	lastCleanup   time.Time
-	spoolSequence atomic.Uint64
-	spoolMu       sync.Mutex
+	db             *sql.DB
+	queue          chan databaseEnvelope
+	spoolQueue     chan databaseEnvelope
+	done           chan struct{}
+	spoolDone      chan struct{}
+	Dropped        atomic.Uint64
+	Spooled        atomic.Uint64
+	cipher         *valueCipher
+	decryptCiphers []*valueCipher
+	encryptSQL     bool
+	backpressure   bool
+	spoolDir       string
+	retention      time.Duration
+	lastCleanup    time.Time
+	spoolSequence  atomic.Uint64
+	spoolMu        sync.Mutex
 }
 
 type valueCipher struct{ aead cipher.AEAD }
+
+func (w *DatabaseWriter) SpoolQueueDepth() int {
+	if w == nil {
+		return 0
+	}
+	return len(w.spoolQueue)
+}
 
 func newValueCipher(keyText string) (*valueCipher, error) {
 	keyText = strings.TrimSpace(keyText)
@@ -123,6 +131,26 @@ func newValueCipher(keyText string) (*valueCipher, error) {
 		return nil, err
 	}
 	return &valueCipher{aead: aead}, nil
+}
+
+func auditValueCiphersFromEnv() ([]*valueCipher, error) {
+	keyTexts := make([]string, 0, 4)
+	keyTexts = append(keyTexts, strings.TrimSpace(os.Getenv("JM_AUDIT_ENCRYPTION_KEY")))
+	for _, keyText := range strings.Split(os.Getenv("JM_AUDIT_ENCRYPTION_OLD_KEYS"), ",") {
+		keyTexts = append(keyTexts, strings.TrimSpace(keyText))
+	}
+	ciphers := make([]*valueCipher, 0, len(keyTexts))
+	for _, keyText := range keyTexts {
+		if keyText == "" {
+			continue
+		}
+		cipher, err := newValueCipher(keyText)
+		if err != nil {
+			return nil, err
+		}
+		ciphers = append(ciphers, cipher)
+	}
+	return ciphers, nil
 }
 
 func (c *valueCipher) encrypt(value string) (string, error) {
@@ -162,6 +190,30 @@ func DecryptAuditValue(keyText, value string) (string, error) {
 	return c.decrypt(value)
 }
 
+// DecryptAuditValueWithKeyRing tries the current key followed by configured
+// historical keys. This keeps field recovery records readable during rotation.
+func DecryptAuditValueWithKeyRing(keyTexts []string, value string) (string, error) {
+	var lastErr error
+	for _, keyText := range keyTexts {
+		c, err := newValueCipher(keyText)
+		if err != nil {
+			return "", err
+		}
+		if c == nil {
+			continue
+		}
+		plain, err := c.decrypt(value)
+		if err == nil {
+			return plain, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		return "", fmt.Errorf("audit encryption key is required")
+	}
+	return "", fmt.Errorf("no configured audit key could decrypt the value: %w", lastErr)
+}
+
 func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("empty audit database DSN")
@@ -177,10 +229,14 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db.Close()
 		return nil, err
 	}
-	valueCrypt, err := newValueCipher(os.Getenv("JM_AUDIT_ENCRYPTION_KEY"))
+	valueCrypts, err := auditValueCiphersFromEnv()
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	var valueCrypt *valueCipher
+	if len(valueCrypts) != 0 {
+		valueCrypt = valueCrypts[0]
 	}
 	if valueCrypt == nil && os.Getenv("JM_AUDIT_REQUIRE_ENCRYPTION") == "1" {
 		db.Close()
@@ -267,7 +323,8 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db: db, queue: make(chan databaseEnvelope, 4096),
 		spoolQueue: make(chan databaseEnvelope, 131072),
 		done:       make(chan struct{}), spoolDone: make(chan struct{}),
-		cipher: valueCrypt, encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
+		cipher: valueCrypt, decryptCiphers: valueCrypts,
+		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention,
 	}
 	if encryptSQL {
@@ -782,10 +839,25 @@ func (w *DatabaseWriter) readSpool(path string) ([]databaseEnvelope, error) {
 		return nil, err
 	}
 	payload := string(data)
-	if w.cipher != nil {
-		payload, err = w.cipher.decrypt(payload)
-		if err != nil {
-			return nil, err
+	if strings.HasPrefix(payload, "enc:v1:") {
+		decryptCiphers := w.decryptCiphers
+		if len(decryptCiphers) == 0 && w.cipher != nil {
+			decryptCiphers = []*valueCipher{w.cipher}
+		}
+		var lastErr error
+		decrypted := false
+		for _, cipher := range decryptCiphers {
+			payload, lastErr = cipher.decrypt(payload)
+			if lastErr == nil {
+				decrypted = true
+				break
+			}
+		}
+		if !decrypted {
+			if lastErr == nil {
+				return nil, fmt.Errorf("audit spool is encrypted but no audit key is configured")
+			}
+			return nil, fmt.Errorf("decrypt audit spool: %w", lastErr)
 		}
 	}
 	var envelopes []databaseEnvelope

@@ -73,6 +73,16 @@ JM_AUDIT_SQL_ENCRYPTION=1
 
 启用后，`original_sql` 和 `executed_sql` 以 `enc:v1:` AES-GCM 密文保存，启动时自动加密历史存量。管理 API 在通过认证和权限检查后解密返回，数据库侧不再执行 SQL 子串搜索；页面仍可按用户、IP、进程、事务批次、数据库和操作类型检索。目标机 `192.168.0.34` 已启用该模式，94,551 条存量记录没有明文 SQL 残留。
 
+### 多版本密钥与轮换
+
+- 新记录始终使用 `JM_AUDIT_ENCRYPTION_KEY` 写入。
+- 管理端和代理读取 `JM_AUDIT_ENCRYPTION_OLD_KEYS` 中逗号分隔的历史密钥，因此轮换窗口内新旧记录都可读取。
+- `jm -mode rotate-audit-key` 会把 SQL 审计、字段加密审计和 `.spool` 补偿文件统一重加密到当前密钥。
+- `jm -mode decrypt-audit-value` 从标准输入读取单条 `enc:v1:` 字段密文并使用当前及历史密钥解密，避免把敏感密文暴露在进程命令行中。
+- 完整步骤、旧密钥退役时间和备份主密钥轮换见 [key-rotation-and-backup.md](key-rotation-and-backup.md)。
+
+补偿文件仍由当前密钥整文件加密。轮换命令必须在 `srun-jm.service` 停止时执行，防止扫描期间继续追加 `.spool` 文件。
+
 ## 字段加密审计与恢复
 
 `jm_encrypt_audit` 记录写入时生成的明文/密文对：
@@ -118,3 +128,5 @@ WHERE database_name = 'test'
 ```
 
 恢复前应先比对 `value_hash` 与当前数据库中的密文，确认记录未被篡改。恢复生产数据必须经过备份、审批和回滚校验。
+
+字段审计的 `plain_value`、`cipher_value` 和 SQL 文本均使用同一个审计密钥环。目标机已经部署 `jm_control`、`jm_backup`、`jm_audit` 三个独立账号；运行时写审计使用只拥有两张审计表权限的 `jm_audit`，DataSafe 管理端使用只访问 `ss_config` 的 `jm_control`。账号权限、口令文件位置和整体变更结果记录在 [change-log.md](change-log.md)。

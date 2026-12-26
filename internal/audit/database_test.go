@@ -120,6 +120,23 @@ func TestEncryptSQLAuditText(t *testing.T) {
 	}
 }
 
+func TestAuditKeyRingDecryptsHistoricalValue(t *testing.T) {
+	oldKey := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	newKey := "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
+	oldCipher, err := newValueCipher(oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := oldCipher.encrypt("13800138000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := DecryptAuditValueWithKeyRing([]string{newKey, oldKey}, encrypted)
+	if err != nil || plain != "13800138000" {
+		t.Fatalf("key-ring decrypt = %q, %v", plain, err)
+	}
+}
+
 func TestSQLAuditEncryptionConfiguration(t *testing.T) {
 	for value, want := range map[string]bool{"": false, "0": false, "true": true, "1": true, "invalid": false} {
 		t.Run(value, func(t *testing.T) {

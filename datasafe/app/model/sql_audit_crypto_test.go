@@ -59,3 +59,20 @@ func TestDecryptSQLAuditRowsRequiresKeyOnlyForCiphertext(t *testing.T) {
 		t.Fatal("encrypted row should require an encryption key")
 	}
 }
+
+func TestDecryptSQLAuditRowsSupportsKeyRotation(t *testing.T) {
+	oldKey := []byte("0123456789abcdef0123456789abcdef")
+	newKey := []byte("abcdef0123456789abcdef0123456789")
+	t.Setenv("JM_AUDIT_ENCRYPTION_KEY", hex.EncodeToString(newKey))
+	t.Setenv("JM_AUDIT_ENCRYPTION_OLD_KEYS", hex.EncodeToString(oldKey))
+	rows := []SQLAuditRecord{{
+		OriginalSQL: encryptSQLAuditTestValue(t, oldKey, "SELECT 1"),
+		ExecutedSQL: encryptSQLAuditTestValue(t, newKey, "SELECT 1"),
+	}}
+	if err := decryptSQLAuditRows(rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].OriginalSQL != "SELECT 1" || rows[0].ExecutedSQL != "SELECT 1" {
+		t.Fatalf("rotated key decryption failed: %+v", rows[0])
+	}
+}

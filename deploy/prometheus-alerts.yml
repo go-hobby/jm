@@ -1,0 +1,99 @@
+groups:
+  - name: jm-production
+    rules:
+      - alert: JmProxyNotReady
+        expr: probe_success{job="jm-readyz"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "jm proxy readiness check failed"
+          description: "The jm /readyz endpoint has failed for more than one minute."
+
+      - alert: JmErrorsObserved
+        expr: increase(jm_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jm proxy returned client-visible errors"
+          description: "Inspect jm service logs and SQL audit failed records."
+
+      - alert: JmReloadRejected
+        expr: increase(jm_reload_errors_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "jm rejected a configuration reload"
+          description: "The last valid configuration remains active. Inspect DataSafe and jm logs."
+
+      - alert: JmAuditDropDetected
+        expr: increase(jm_database_audit_dropped_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "jm database audit lost records"
+          description: "Audit persistence or the compensation disk is failing."
+
+      - alert: JmAuditSpoolGrowing
+        expr: jm_database_audit_spool_queue_depth > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jm audit compensation backlog is growing"
+          description: "Check audit database latency, disk capacity and spool directory."
+
+      - alert: JmConnectionPoolHigh
+        expr: jm_pool_used / on(database) jm_pool_max > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jm backend pool is near capacity"
+          description: "Backend connection pool utilization exceeds 85%."
+
+      - alert: JmMariaDBDown
+        expr: mysql_up{job="mariadb"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MariaDB is unavailable"
+          description: "The production MariaDB exporter reports the server is down."
+
+      - alert: JmRedisDown
+        expr: redis_up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis is unavailable"
+          description: "Cluster registration and configuration invalidation are degraded."
+
+      - alert: JmDiskSpaceLow
+        expr: node_filesystem_avail_bytes{mountpoint=~"/|/srun3"} / node_filesystem_size_bytes{mountpoint=~"/|/srun3"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk space below 15%"
+          description: "Audit spooling, backups and database writes may fail."
+
+      - alert: JmCertificateExpiring
+        expr: (x509_cert_not_after - time()) < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS certificate expires within 30 days"
+          description: "Renew the DataSafe, proxy or MariaDB TLS certificate."
+
+      - alert: JmBackupFailed
+        expr: jm_backup_last_success_timestamp_seconds < time() - 26 * 3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database backup is stale or failed"
+          description: "No successful scheduled backup was recorded in the last 26 hours."

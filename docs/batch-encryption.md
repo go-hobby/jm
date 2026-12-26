@@ -25,7 +25,7 @@ DataSafe 页面“全量加解密”中的任务由统一 `jm` 进程直接执�
 - 验证策略属于任务数据源、是启用的加密策略，并在当前内存配置中存在对应表、字段和算法。
 - 只读取所选策略字段及表主键，不触碰同一张表中未选择的其他字段。
 - 每批默认 200 行，通过事务更新物理列；可用 `JM_BATCH_SIZE` 调整。
-- 任务执行前把原值写入 `JM_MIGRATION_DIR/task-<task_id>.jsonl`，默认目录为 `/srun3/data/jm-migrations`，文件权限 `0600`。
+- 任务执行期间把原值写入 `JM_MIGRATION_DIR/task-<task_id>.jsonl`，默认目录为 `/srun3/data/jm-migrations`，文件权限 `0600`。生产环境启用 `JM_SEAL_MIGRATION_BACKUPS=1` 后，任务结束会立即转成认证加密的 `.jsonl.jmenc`，覆盖清除临时明文并删除原 JSONL。
 - 加密任务将明文转换为当前策略密文，并把实际修改数量累加到 `ss_count`、`ss_count_time` 和 `cnf_strategy.data_count`。
 - 解密任务把密文恢复为明文，清零对应策略的 `data_count`，成功后停用这些策略并写入代理热加载标记。
 - 任务进度、耗时、影响行数和错误汇总写入 `cnf_task`、`cnf_task_error_log`。
@@ -39,6 +39,15 @@ bin/jm -mode verify  -backup /srun3/data/jm-migrations/task-<task_id>.jsonl
 bin/jm -mode restore -backup /srun3/data/jm-migrations/task-<task_id>.jsonl
 ```
 
+生产启用备份封装后，`verify` 与 `restore` 的 `-backup` 参数改为 `.jsonl.jmenc`：
+
+```sh
+bin/jm -mode verify  -backup /srun3/data/jm-migrations/task-<task_id>.jsonl.jmenc
+bin/jm -mode restore -backup /srun3/data/jm-migrations/task-<task_id>.jsonl.jmenc
+```
+
+程序会校验认证密文，只在系统临时目录材料化一个 `0600` 明文文件，命令结束后自动删除。备份主密钥位置由 `JM_BACKUP_KEY_FILE` 指定，默认 `/etc/jm/backup.key`；主密钥轮换期间的旧密钥文件通过 `JM_BACKUP_OLD_KEY_FILES` 提供。没有主密钥无法恢复备份。
+
 - 加密备份回滚时把密文恢复成原明文。
 - 解密备份回滚时把明文恢复成原密文。
 - 回滚前默认校验当前值与任务完成后的值一致；发现并发变化会拒绝覆盖，人工确认后才使用 `-force`。
@@ -50,3 +59,4 @@ bin/jm -mode restore -backup /srun3/data/jm-migrations/task-<task_id>.jsonl
 - 先在小规模克隆库验证策略、应用兼容性和备份恢复，再对生产库执行。
 - 解密并停用策略前，确认所有应用已切换到兼容明文读取的版本；热加载完成后新连接不再对该字段加解密。
 - 长任务期间 `srun-jm.service` 重启会把进行中的任务标记为“执行有错误”，可通过重新执行继续。
+- 目标机已设置 `JM_SEAL_MIGRATION_BACKUPS=1`，并在 2026-12-26 把现有生产迁移 JSONL 转换为 `.jsonl.jmenc`；旧明文文件已覆盖清除并删除。

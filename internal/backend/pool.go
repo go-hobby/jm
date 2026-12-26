@@ -28,6 +28,7 @@ type Pool struct {
 
 func New(src config.Source) *Pool { return &Pool{src: src, slots: make(chan struct{}, src.Max)} }
 func (p *Pool) Used() int         { return len(p.slots) }
+func (p *Pool) Max() int          { return cap(p.slots) }
 func (p *Pool) Acquire(ctx context.Context) (*client.Conn, error) {
 	s := p.src
 	timeout := time.Duration(s.Timeout) * time.Millisecond

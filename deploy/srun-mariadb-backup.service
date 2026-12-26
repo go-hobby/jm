@@ -1,0 +1,12 @@
+[Unit]
+Description=Encrypted MariaDB physical backup for jm
+After=network-online.target srun-mariadb.service
+Requires=srun-mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jm-backup-mariadb-encrypted
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

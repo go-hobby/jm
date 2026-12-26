@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"sort"
@@ -231,6 +232,21 @@ func (s *session) connect() error {
 	s.stopBack = context.AfterFunc(s.ctx, func() { socket.Close() })
 	return nil
 }
+
+// configureDDLLockTimeout prevents schema changes from waiting indefinitely
+// behind long-lived application transactions and stalling client reads.
+func (s *session) configureDDLLockTimeout() error {
+	result, err := s.back.Execute(fmt.Sprintf("SET SESSION lock_wait_timeout = %d", ddlLockWaitTimeoutSeconds()))
+	if err != nil {
+		s.broken = true
+		return s.backendError(err)
+	}
+	if result != nil {
+		result.Close()
+	}
+	return nil
+}
+
 func (s *session) run(conn net.Conn, cfg *tls.Config) {
 	s.requireTLS = cfg != nil
 	s.ip, _, _ = net.SplitHostPort(conn.RemoteAddr().String())
@@ -437,6 +453,11 @@ func (s *session) handle(data []byte) error {
 		}
 		if err = s.connect(); err != nil {
 			return err
+		}
+		if p.DDL {
+			if err = s.configureDDLLockTimeout(); err != nil {
+				return err
+			}
 		}
 		if cmd == m.COM_STMT_PREPARE {
 			return s.prepare(p)

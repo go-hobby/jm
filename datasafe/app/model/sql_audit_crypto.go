@@ -62,25 +62,40 @@ func (c *sqlAuditValueCipher) decrypt(value string) (string, error) {
 }
 
 func decryptSQLAuditRows(rows []SQLAuditRecord) error {
-	var decryptor *sqlAuditValueCipher
-	if key := strings.TrimSpace(os.Getenv("JM_AUDIT_ENCRYPTION_KEY")); key != "" {
-		var err error
-		decryptor, err = newSQLAuditValueCipher(key)
+	keyTexts := make([]string, 0, 4)
+	keyTexts = append(keyTexts, strings.TrimSpace(os.Getenv("JM_AUDIT_ENCRYPTION_KEY")))
+	for _, key := range strings.Split(os.Getenv("JM_AUDIT_ENCRYPTION_OLD_KEYS"), ",") {
+		keyTexts = append(keyTexts, strings.TrimSpace(key))
+	}
+	decryptors := make([]*sqlAuditValueCipher, 0, len(keyTexts))
+	for _, key := range keyTexts {
+		if key == "" {
+			continue
+		}
+		decryptor, err := newSQLAuditValueCipher(key)
 		if err != nil {
 			return err
 		}
+		decryptors = append(decryptors, decryptor)
 	}
 	for index := range rows {
 		for _, field := range []*string{&rows[index].OriginalSQL, &rows[index].ExecutedSQL} {
 			if !strings.HasPrefix(*field, "enc:v1:") {
 				continue
 			}
-			if decryptor == nil {
+			if len(decryptors) == 0 {
 				return fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required to read encrypted SQL audit content")
 			}
-			plain, err := decryptor.decrypt(*field)
-			if err != nil {
-				return err
+			var plain string
+			var decryptErr error
+			for _, decryptor := range decryptors {
+				plain, decryptErr = decryptor.decrypt(*field)
+				if decryptErr == nil {
+					break
+				}
+			}
+			if decryptErr != nil {
+				return fmt.Errorf("no configured audit key could decrypt SQL content: %w", decryptErr)
 			}
 			*field = plain
 		}

@@ -115,6 +115,18 @@ func executeBatchTask(ctx context.Context, runtime *cluster.Runtime, spec taskru
 			_ = variable.GormDb.Model(new(dsmodel.CnfStrategyModel)).Where("id IN ?", ids).Update("data_count", 0).Error
 		}
 	}
+	if _, statErr := os.Stat(backupPath); statErr == nil {
+		sealed, sealErr := sealMigrationBackup(backupPath)
+		if sealErr != nil {
+			if err == nil {
+				err = fmt.Errorf("封装迁移备份失败: %w", sealErr)
+			} else {
+				log.Printf("batch task %s also failed to seal migration backup: %v", spec.TaskID, sealErr)
+			}
+		} else if sealed != backupPath {
+			log.Printf("batch task %s sealed migration backup at %s", spec.TaskID, sealed)
+		}
+	}
 	return int64(affected), err
 }
 

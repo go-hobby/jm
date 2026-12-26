@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 
 	jmassets "github.com/go-hobby/jm"
 	"github.com/go-hobby/jm/internal/audit"
+	"github.com/go-hobby/jm/internal/backupcrypto"
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
@@ -50,14 +52,17 @@ type options struct {
 	database       string
 	table          string
 	backup         string
+	backupKeyFile  string
+	backupOldKeys  string
+	input          string
+	output         string
 	batch          int
 	force          bool
 }
 
 func main() {
-	dsbootstrap.Initialize()
 	var opts options
-	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, or restore")
+	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, decrypt-audit-value, backup-encrypt, or backup-decrypt")
 	flag.StringVar(&opts.conf, "conf", "", "optional proxy bootstrap directory")
 	flag.StringVar(&opts.listen, "listen", "127.0.0.1:3307", "MySQL proxy address")
 	flag.StringVar(&opts.health, "health", "127.0.0.1:9307", "proxy health and metrics address")
@@ -71,19 +76,161 @@ func main() {
 	flag.StringVar(&opts.database, "database", "", "migration logical database filter")
 	flag.StringVar(&opts.table, "table", "", "migration table filter")
 	flag.StringVar(&opts.backup, "backup", "", "migration backup JSONL path")
+	flag.StringVar(&opts.backupKeyFile, "backup-key-file", envDefault("JM_BACKUP_KEY_FILE", "/etc/jm/backup.key"), "backup master key file")
+	flag.StringVar(&opts.backupOldKeys, "backup-old-key-files", envDefault("JM_BACKUP_OLD_KEY_FILES", ""), "comma-separated previous backup master key files")
+	flag.StringVar(&opts.input, "input", "-", "backup encryption input file, or - for stdin")
+	flag.StringVar(&opts.output, "output", "-", "backup encryption output file, or - for stdout")
 	flag.IntVar(&opts.batch, "batch", 200, "migration rows per transaction")
 	flag.BoolVar(&opts.force, "force", false, "force restore despite concurrent changes")
 	flag.Parse()
+	mode := strings.ToLower(opts.mode)
+	if mode != "backup-encrypt" && mode != "backup-decrypt" && mode != "decrypt-audit-value" {
+		dsbootstrap.Initialize()
+	}
 	var err error
-	switch strings.ToLower(opts.mode) {
+	switch mode {
 	case "plan", "migrate", "verify", "restore":
 		err = runMigration(opts)
+	case "backup-encrypt":
+		err = runBackupEncrypt(opts)
+	case "backup-decrypt":
+		err = runBackupDecrypt(opts)
+	case "rotate-audit-key":
+		err = runAuditKeyRotation()
+	case "decrypt-audit-value":
+		err = runDecryptAuditValue()
 	default:
 		err = runUnified(opts)
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func runDecryptAuditValue() error {
+	const maxValueBytes = 4 << 20
+	value, err := io.ReadAll(io.LimitReader(os.Stdin, maxValueBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(value) > maxValueBytes {
+		return fmt.Errorf("encrypted audit value exceeds %d bytes", maxValueBytes)
+	}
+	keyTexts := []string{strings.TrimSpace(os.Getenv("JM_AUDIT_ENCRYPTION_KEY"))}
+	for _, keyText := range strings.Split(os.Getenv("JM_AUDIT_ENCRYPTION_OLD_KEYS"), ",") {
+		keyTexts = append(keyTexts, strings.TrimSpace(keyText))
+	}
+	plain, err := audit.DecryptAuditValueWithKeyRing(keyTexts, strings.TrimSpace(string(value)))
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stdout, plain)
+	return err
+}
+
+func runBackupEncrypt(opts options) error {
+	masterKey, err := backupcrypto.LoadMasterKey(opts.backupKeyFile)
+	if err != nil {
+		return fmt.Errorf("load backup master key: %w", err)
+	}
+	src, closeSrc, err := openBackupInput(opts.input)
+	if err != nil {
+		return err
+	}
+	defer closeSrc()
+	dst, closeDst, err := openBackupOutput(opts.output)
+	if err != nil {
+		return err
+	}
+	if err := backupcrypto.Encrypt(dst, src, masterKey); err != nil {
+		_ = closeDst()
+		return err
+	}
+	return closeDst()
+}
+
+func runBackupDecrypt(opts options) error {
+	masterKeys := make([][]byte, 0, 4)
+	for _, path := range append([]string{opts.backupKeyFile}, strings.Split(opts.backupOldKeys, ",")...) {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		key, err := backupcrypto.LoadMasterKey(path)
+		if err != nil {
+			return fmt.Errorf("load backup master key %s: %w", path, err)
+		}
+		masterKeys = append(masterKeys, key)
+	}
+	if len(masterKeys) == 0 {
+		return errors.New("at least one backup master key is required")
+	}
+	src, closeSrc, err := openBackupInput(opts.input)
+	if err != nil {
+		return err
+	}
+	defer closeSrc()
+	dst, closeDst, err := openBackupOutput(opts.output)
+	if err != nil {
+		return err
+	}
+	if err := backupcrypto.Decrypt(dst, src, masterKeys); err != nil {
+		_ = closeDst()
+		return err
+	}
+	return closeDst()
+}
+
+func openBackupInput(path string) (io.Reader, func() error, error) {
+	if path == "-" {
+		return os.Stdin, func() error { return nil }, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, file.Close, nil
+}
+
+func openBackupOutput(path string) (io.Writer, func() error, error) {
+	if path == "-" {
+		return os.Stdout, func() error { return nil }, nil
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, func() error {
+		if err := file.Sync(); err != nil {
+			_ = file.Close()
+			return err
+		}
+		return file.Close()
+	}, nil
+}
+
+func runAuditKeyRotation() error {
+	if err := applyDataSafeDSN(); err != nil {
+		return err
+	}
+	dsn := strings.TrimSpace(os.Getenv("JM_SQL_AUDIT_DSN"))
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("JM_DATASAFE_DSN"))
+	}
+	if dsn == "" {
+		return errors.New("JM_SQL_AUDIT_DSN or JM_DATASAFE_DSN is required for audit key rotation")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	stats, err := audit.RotateAuditEncryption(
+		ctx, dsn, envDefault("JM_AUDIT_SPOOL_DIR", "/tmp/jm-audit-spool"),
+	)
+	if err != nil {
+		return fmt.Errorf("rotate audit encryption: %w", err)
+	}
+	log.Printf("audit key rotation complete: sql_rows=%d encryption_rows=%d spool_files=%d",
+		stats.SQLRecords, stats.EncryptionRecords, stats.SpoolFiles)
+	return nil
 }
 
 func runUnified(opts options) error {
@@ -338,13 +485,35 @@ func runMigration(opts options) error {
 	switch opts.mode {
 	case "plan", "migrate":
 		count, err := runner.Migrate(ctx, settings)
-		fmt.Printf("mode=%s rows=%d backup=%s\n", opts.mode, count, opts.backup)
+		backup := opts.backup
+		if _, statErr := os.Stat(opts.backup); statErr == nil {
+			if sealed, sealErr := sealMigrationBackup(opts.backup); sealErr != nil {
+				if err == nil {
+					err = fmt.Errorf("seal migration backup: %w", sealErr)
+				}
+			} else {
+				backup = sealed
+			}
+		}
+		fmt.Printf("mode=%s rows=%d backup=%s\n", opts.mode, count, backup)
 		return err
 	case "verify":
+		backup, cleanup, err := materializeMigrationBackup(opts.backup)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		settings.BackupPath = backup
 		count, err := runner.Verify(ctx, settings)
 		fmt.Printf("mode=verify rows=%d backup=%s\n", count, opts.backup)
 		return err
 	default:
+		backup, cleanup, err := materializeMigrationBackup(opts.backup)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		settings.BackupPath = backup
 		count, err := runner.Restore(ctx, settings)
 		fmt.Printf("mode=restore rows=%d backup=%s\n", count, opts.backup)
 		return err

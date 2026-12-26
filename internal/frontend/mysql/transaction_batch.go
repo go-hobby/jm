@@ -2,6 +2,9 @@ package mysql
 
 import (
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -15,6 +18,18 @@ const (
 )
 
 var auditTransactionSequence atomic.Uint64
+
+func ddlLockWaitTimeoutSeconds() int {
+	raw := strings.TrimSpace(os.Getenv("JM_DDL_LOCK_WAIT_TIMEOUT_SECONDS"))
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds <= 0 {
+		return 5
+	}
+	if seconds > 60 {
+		return 60
+	}
+	return seconds
+}
 
 func nextAuditTransactionID() string {
 	sequence := auditTransactionSequence.Add(1)

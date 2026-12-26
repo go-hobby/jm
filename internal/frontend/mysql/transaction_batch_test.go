@@ -32,6 +32,17 @@ func TestAuditTransactionIDsAreUnique(t *testing.T) {
 	}
 }
 
+func TestDDLLockWaitTimeoutConfiguration(t *testing.T) {
+	for value, want := range map[string]int{"": 5, "0": 5, "-1": 5, "12": 12, "61": 60, "invalid": 5} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("JM_DDL_LOCK_WAIT_TIMEOUT_SECONDS", value)
+			if got := ddlLockWaitTimeoutSeconds(); got != want {
+				t.Fatalf("timeout for %q = %d, want %d", value, got, want)
+			}
+		})
+	}
+}
+
 func TestTechnicalAuditStatements(t *testing.T) {
 	technical := []struct {
 		command string
