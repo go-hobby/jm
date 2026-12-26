@@ -251,3 +251,10 @@
 - 新增 `ENOSPC` 故障注入点 `openSpoolFile` 和 `TestSpoolDiskFullCountsDroppedWithoutPartialFile`。磁盘写满时丢弃计数正确增加、落盘成功计数不增加、目录中没有残留半文件；普通和竞态测试通过。
 - 包含该测试边界的正式程序已构建并部署，SHA-256 `f137b873e13e34d78accf31274efcf9ca37516edb6eba34ea410ca7f112d4bb0`，回滚目录 `/srun3/backup/jm-deploy-audit-fault-hook-20261227-000656/`。
 - 部署后 DataSafe HTTPS 返回 200，TLS 代理查询返回 43,790 个用户，24 小时隔离任务保持 active 且隔离代理 ready。
+
+### MariaDB 本机管理认证加固
+
+- 确认 MariaDB 11.3.2 的 `unix_socket` 插件为 ACTIVE。
+- 将 `root@localhost` 设置为 `unix_socket OR mysql_native_password` 双重认证，保留随机口令作为应急回退。
+- 操作系统 root 无需数据库口令即可通过 `/srun3/mysql/run/mysqld.sock` 登录，原随机口令回退路径同样验证成功。
+- 修改前认证摘要保存在 `/srun3/backup/mariadb-root-auth-20261227-000750/root-auth-before.txt`，权限 `0700/0600`，摘要已脱敏。

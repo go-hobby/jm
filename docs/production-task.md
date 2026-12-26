@@ -71,6 +71,7 @@
 - 物理 `icc` 登录已拒绝，代理逻辑账号 `icc` 仍能查询 `users` 43,790 行。
 - MariaDB 进程列表中业务连接只使用 `jm_backend`，`icc` 为 0。
 - MariaDB 和 16382 Redis 已恢复为由各自独立 systemd 服务托管，不再由 `srun3d` 启停。
+- 本机 `root@localhost` 已改为 `unix_socket OR mysql_native_password` 双重认证，操作系统 root 可无口令套接字登录，随机口令保留为受保护回退。
 
 ### T4 审计密钥真实轮换
 
