@@ -88,6 +88,7 @@
 - 轮换处理 `sql_rows=112895`、`encryption_rows=4`、`spool_files=0`。
 - 历史 SQL 和字段审计记录均已通过“只提供新密钥”解密验证。
 - 旧密钥保存在 Keychain 版本化条目 `jm.audit.encryption.192.168.0.34.20261226-pre-rotation`，新密钥更新到 `.current`。
+- 备份主密钥已完成独立轮换，旧文件保存在 `/etc/jm/backup-key-pre-rotation-20261226` 和 Keychain 版本化条目，新备份与旧归档均已完成密钥环恢复验证。
 
 ### T5 前端 TLS/mTLS
 
