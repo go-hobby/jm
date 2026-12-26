@@ -49,6 +49,13 @@ func ReportSignKey() string {
 	return dsapi.ReportSignKey
 }
 
+// ValidateLicense verifies the persisted license against the current machine
+// and wall clock. The underlying check is cached briefly and invalidated when
+// an administrator saves a new license code.
+func ValidateLicense() error {
+	return dscommon.ValidateCurrentLicense(dscommon.GetMachineid())
+}
+
 func SetProxyPort(listen string) {
 	if _, portText, err := net.SplitHostPort(listen); err == nil {
 		if port, parseErr := strconv.Atoi(portText); parseErr == nil {

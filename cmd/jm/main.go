@@ -86,7 +86,11 @@ func main() {
 	var err error
 	switch mode {
 	case "plan", "migrate", "verify", "restore":
-		err = runMigration(opts)
+		if licenseErr := dshost.ValidateLicense(); licenseErr != nil {
+			err = fmt.Errorf("license validation failed: %w", licenseErr)
+		} else {
+			err = runMigration(opts)
+		}
 	case "backup-encrypt":
 		err = runBackupEncrypt(opts)
 	case "backup-decrypt":
@@ -148,7 +152,10 @@ func runUnified(opts options) error {
 	if opts.check {
 		snapshot, err := loadConfiguration(opts.conf)
 		if err == nil {
-			log.Printf("configuration OK %s", snapshot.Version)
+			if licenseErr := dshost.ValidateLicense(); licenseErr != nil {
+				return fmt.Errorf("license validation failed: %w", licenseErr)
+			}
+			log.Printf("configuration and license OK %s", snapshot.Version)
 		}
 		return err
 	}
@@ -158,6 +165,12 @@ func runUnified(opts options) error {
 	runner := cluster.NewWithCluster(opts.conf, localCluster)
 	if err := runner.Reload(ctx); err != nil {
 		return err
+	}
+	runner.SetLicenseCheck(dshost.ValidateLicense)
+	if err := dshost.ValidateLicense(); err != nil {
+		log.Printf("license invalid: %v; MySQL proxy will reject connections until a valid license is configured", err)
+	} else {
+		log.Printf("license valid")
 	}
 	defer runner.Close()
 	listenAddress, err := resolveListenAddress(opts, runner)
@@ -222,7 +235,10 @@ func runUnified(opts options) error {
 		managementScheme = "https"
 	}
 	log.Printf("DataSafe %s://%s, MySQL %s, health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
-	err = (mysql.Frontend{Runtime: runner, Drain: opts.drain, TLS: security, AllowPlaintext: opts.tlsAllowPlain}).Serve(ctx, ln)
+	err = (mysql.Frontend{
+		Runtime: runner, Drain: opts.drain, TLS: security,
+		AllowPlaintext: opts.tlsAllowPlain, LicenseCheck: dshost.ValidateLicense,
+	}).Serve(ctx, ln)
 	stop()
 	<-pollDone
 	return err

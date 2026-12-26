@@ -73,7 +73,12 @@ func TestTwoNodes(t *testing.T) {
 		finished := make(chan struct{})
 		stopped := make(chan error, 1)
 		go func() { defer close(finished); r.Run(run) }()
-		go func() { stopped <- (mysql.Frontend{Runtime: r, Drain: 100 * time.Millisecond}).Serve(run, ln) }()
+		go func() {
+			stopped <- (mysql.Frontend{
+				Runtime: r, Drain: 100 * time.Millisecond,
+				LicenseCheck: func() error { return nil },
+			}).Serve(run, ln)
+		}()
 		t.Cleanup(func() { r.Drain(); cancel(); <-finished; check(t, <-stopped); r.Close() })
 		c, e := sql.Open("mysql", "demo:demo_local_only@tcp("+ln.Addr().String()+")/demo?timeout=3s&readTimeout=5s")
 		check(t, e)

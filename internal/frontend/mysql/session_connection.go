@@ -24,6 +24,10 @@ func (s *session) OnAuthSuccess(c *server.Conn) error {
 	if _, ok := c.Conn.Conn.(*tls.Conn); s.requireTLS && !ok {
 		return m.NewError(m.ER_ACCESS_DENIED_ERROR, "TLS required")
 	}
+	if err := s.validateLicense(); err != nil {
+		s.rt.LicenseRejected.Add(1)
+		return licenseAccessDenied(err)
+	}
 	s.front = c
 	c.SetStatus(m.SERVER_STATUS_AUTOCOMMIT)
 	names := s.names()
@@ -34,6 +38,17 @@ func (s *session) OnAuthSuccess(c *server.Conn) error {
 		s.pending = names[0]
 	}
 	return s.use(s.pending)
+}
+
+func (s *session) validateLicense() error {
+	if s.licenseCheck == nil {
+		return errors.New("license guard is not configured")
+	}
+	return s.licenseCheck()
+}
+
+func licenseAccessDenied(err error) error {
+	return m.NewError(m.ER_ACCESS_DENIED_ERROR, "license invalid: "+err.Error())
 }
 
 func (s *session) OnAuthFailure(*server.Conn, error) {}
@@ -92,6 +107,10 @@ func (s *session) use(name string) error {
 }
 
 func (s *session) refresh() error {
+	if err := s.validateLicense(); err != nil {
+		s.rt.LicenseRejected.Add(1)
+		return licenseAccessDenied(err)
+	}
 	next := s.rt.Current.Load()
 	if next == s.state {
 		return nil

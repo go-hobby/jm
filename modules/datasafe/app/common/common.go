@@ -142,9 +142,18 @@ type LicenseData struct {
 }
 
 const LicenseOnlineValidationInterval = 5 * time.Minute
+const licenseValidationCacheTTL = time.Second
 
 var (
-	licenseHTTPClient  = &http.Client{Timeout: 10 * time.Second}
+	licenseHTTPClient = &http.Client{Timeout: 10 * time.Second}
+	licenseState      = struct {
+		sync.RWMutex
+		code                string
+		validationCheckedAt time.Time
+		validationCode      string
+		validationMachineID string
+		validationErr       error
+	}{}
 	onlineLicenseCache = struct {
 		sync.Mutex
 		lastChecked time.Time
@@ -202,7 +211,9 @@ func HttpGet(baseURL string, keys map[string]string) (data Data, err error) {
 		data.ServerTime = result.Data.ServerTime
 		data.LicenseType = result.Data.LicenseType
 		data.LicenseCode = result.Data.LicenseCode
-		variable.LicenseCode = result.Data.LicenseCode
+		if strings.TrimSpace(result.Data.LicenseCode) != "" {
+			SetLicenseCode(result.Data.LicenseCode)
+		}
 		l := model.SsLicense{
 			LicenseCode: data.LicenseCode,
 			MachineId:   data.MachineId,
@@ -223,7 +234,8 @@ func LicenseOnline(maxAge time.Duration) (Data, error) {
 		time.Since(onlineLicenseCache.lastChecked) < maxAge {
 		return onlineLicenseCache.data, onlineLicenseCache.err
 	}
-	if strings.TrimSpace(variable.LicenseCode) == "" {
+	licenseCode := CurrentLicenseCode()
+	if licenseCode == "" {
 		return Data{}, errors.New("未授权")
 	}
 
@@ -231,7 +243,7 @@ func LicenseOnline(maxAge time.Duration) (Data, error) {
 	data, err := HttpGet(variable.LicenseUrl, map[string]string{
 		"machine_id":   GetMachineid(),
 		"project":      variable.Project,
-		"license_code": variable.LicenseCode,
+		"license_code": licenseCode,
 	})
 	onlineLicenseCache.lastChecked = checkedAt
 	onlineLicenseCache.data = data
@@ -245,6 +257,65 @@ func InvalidateLicenseOnlineCache() {
 	onlineLicenseCache.data = Data{}
 	onlineLicenseCache.err = nil
 	onlineLicenseCache.Unlock()
+}
+
+func SetLicenseCode(code string) {
+	code = strings.TrimSpace(code)
+	licenseState.Lock()
+	licenseState.code = code
+	variable.LicenseCode = code
+	licenseState.validationCheckedAt = time.Time{}
+	licenseState.validationCode = ""
+	licenseState.validationMachineID = ""
+	licenseState.validationErr = nil
+	licenseState.Unlock()
+}
+
+func CurrentLicenseCode() string {
+	licenseState.RLock()
+	code := licenseState.code
+	licenseState.RUnlock()
+	return code
+}
+
+func InvalidateLicenseValidationCache() {
+	licenseState.Lock()
+	licenseState.validationCheckedAt = time.Time{}
+	licenseState.validationCode = ""
+	licenseState.validationMachineID = ""
+	licenseState.validationErr = nil
+	licenseState.Unlock()
+}
+
+// ValidateCurrentLicense verifies the configured license code against the
+// current machine, project, signature and expiration date. A one-second cache
+// keeps per-command proxy enforcement cheap while code changes invalidate the
+// cache immediately.
+func ValidateCurrentLicense(machineID string) error {
+	now := time.Now()
+	licenseState.RLock()
+	code := licenseState.code
+	if licenseState.validationCode == code &&
+		licenseState.validationMachineID == machineID &&
+		!licenseState.validationCheckedAt.IsZero() &&
+		now.Sub(licenseState.validationCheckedAt) < licenseValidationCacheTTL {
+		err := licenseState.validationErr
+		licenseState.RUnlock()
+		return err
+	}
+	licenseState.RUnlock()
+
+	_, err := LicenseValidation(machineID, code)
+
+	licenseState.Lock()
+	if licenseState.code == code {
+		licenseState.validationCheckedAt = now
+		licenseState.validationCode = code
+		licenseState.validationMachineID = machineID
+		licenseState.validationErr = err
+	}
+	licenseState.Unlock()
+	return err
 }
 
 func StartLicenseOnlineValidation(interval time.Duration) {

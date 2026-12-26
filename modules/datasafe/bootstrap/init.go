@@ -105,8 +105,7 @@ func Initialize() {
 	}
 	license := new(model.SsLicense)
 	license.MachineIdFirst(common.GetMachineid())
-	//fmt.Println(license)
-	variable.LicenseCode = license.LicenseCode
+	common.SetLicenseCode(license.LicenseCode)
 
 }
 

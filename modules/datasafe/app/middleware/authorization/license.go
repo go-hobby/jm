@@ -2,7 +2,6 @@ package authorization
 
 import (
 	"data-safe/app/common"
-	"data-safe/app/global/variable"
 	"data-safe/utils/response"
 	"github.com/gin-gonic/gin"
 )
@@ -11,8 +10,7 @@ import (
 func LicenseAuth() gin.HandlerFunc {
 	return func(context *gin.Context) {
 		ID := common.GetMachineid()
-		var licenseCode = variable.LicenseCode
-		if _, err := common.LicenseValidation(ID, licenseCode); err != nil {
+		if err := common.ValidateCurrentLicense(ID); err != nil {
 			response.ErrorLicenseFail(context, err.Error())
 			return
 		}

@@ -25,6 +25,7 @@ type Frontend struct {
 	AllowPlaintext bool
 	Runtime        *cluster.Runtime
 	Drain          time.Duration
+	LicenseCheck   func() error
 }
 
 func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
@@ -65,6 +66,7 @@ func (f Frontend) Serve(ctx context.Context, ln net.Listener) error {
 			sess := &session{
 				rt: f.Runtime, state: f.Runtime.Current.Load(), ctx: sessions,
 				stmts: map[uint32]*prepared{}, clientProcess: clientProcess,
+				licenseCheck: f.LicenseCheck,
 			}
 			defer sess.release(false)
 			sess.run(conn, f.TLS, f.AllowPlaintext)
@@ -115,6 +117,7 @@ type session struct {
 	auditRows                   int64
 	auditPairs                  []engine.ValuePair
 	clientProcess               clientProcessInfo
+	licenseCheck                func() error
 	transactionID               string
 	transactionSeq              int
 	frontPacket                 []byte

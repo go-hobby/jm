@@ -39,6 +39,7 @@ type Runtime struct {
 	Epoch, Queries, Failures, Reloads, Rejected, Hits atomic.Uint64
 	Active                                            atomic.Int64
 	Latency                                           [6]atomic.Uint64
+	LicenseRejected                                   atomic.Uint64
 	Audit                                             *audit.Reporter
 	DBAudit                                           *audit.DatabaseWriter
 	dir                                               string
@@ -46,6 +47,7 @@ type Runtime struct {
 	localCluster                                      config.Cluster
 	remoteETag                                        string
 	reloadMu                                          sync.Mutex
+	licenseCheck                                      func() error
 }
 
 func New(dir string) *Runtime {
@@ -62,6 +64,17 @@ func (r *Runtime) Drain()        { r.draining.Store(true) }
 func (r *Runtime) Serving() bool { return r.Ready.Load() && !r.draining.Load() }
 func (r *Runtime) LocalConfigSource() string {
 	return r.localCluster.ConfigSource
+}
+
+func (r *Runtime) SetLicenseCheck(check func() error) {
+	r.licenseCheck = check
+}
+
+func (r *Runtime) licenseError() error {
+	if r.licenseCheck == nil {
+		return nil
+	}
+	return r.licenseCheck()
 }
 
 func (r *Runtime) RecordSQL(record audit.SQLRecord) {
@@ -385,11 +398,20 @@ func (r *Runtime) HTTP() http.Handler {
 			http.Error(w, "unavailable", 503)
 			return
 		}
+		if err := r.licenseError(); err != nil {
+			http.Error(w, "license invalid: "+err.Error(), 503)
+			return
+		}
 		fmt.Fprintln(w, "ready")
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		fmt.Fprintf(w, "jm_ddl_epoch %d\n", r.Epoch.Load())
+		licenseValid := 1
+		if err := r.licenseError(); err != nil {
+			licenseValid = 0
+		}
+		fmt.Fprintf(w, "jm_license_valid %d\njm_license_rejections_total %d\n", licenseValid, r.LicenseRejected.Load())
 		fmt.Fprintf(w, "jm_queries_total %d\njm_errors_total %d\njm_connections %d\njm_reloads_total %d\njm_reload_errors_total %d\njm_statement_hits_total %d\n", r.Queries.Load(), r.Failures.Load(), r.Active.Load(), r.Reloads.Load(), r.Rejected.Load(), r.Hits.Load())
 		if r.Audit != nil {
 			fmt.Fprintf(w, "jm_audit_dropped_total %d\n", r.Audit.Dropped.Load())

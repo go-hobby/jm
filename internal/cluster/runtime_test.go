@@ -2,9 +2,11 @@ package cluster
 
 import (
 	"bufio"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-hobby/jm/internal/audit"
@@ -70,5 +72,38 @@ func TestStatisticsReporterUsesEncryptedWritesOnly(t *testing.T) {
 	}
 	if len(counts) != 2 || counts["phone"] != "2" || counts["note"] != "1" {
 		t.Fatalf("reported write counts: %v", counts)
+	}
+}
+
+func TestReadyzAndMetricsReflectLicenseValidation(t *testing.T) {
+	runner := &Runtime{}
+	runner.Ready.Store(true)
+	runner.SetLicenseCheck(func() error { return errors.New("授权过期") })
+	runner.LicenseRejected.Store(3)
+
+	ready := httptest.NewRecorder()
+	runner.HTTP().ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if ready.Code != http.StatusServiceUnavailable || !strings.Contains(ready.Body.String(), "license invalid: 授权过期") {
+		t.Fatalf("invalid license readyz = %d %q", ready.Code, ready.Body.String())
+	}
+
+	metrics := httptest.NewRecorder()
+	runner.HTTP().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := metrics.Body.String()
+	if !strings.Contains(body, "jm_license_valid 0\n") ||
+		!strings.Contains(body, "jm_license_rejections_total 3\n") {
+		t.Fatalf("invalid license metrics missing: %s", body)
+	}
+
+	runner.SetLicenseCheck(func() error { return nil })
+	ready = httptest.NewRecorder()
+	runner.HTTP().ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if ready.Code != http.StatusOK || strings.TrimSpace(ready.Body.String()) != "ready" {
+		t.Fatalf("valid license readyz = %d %q", ready.Code, ready.Body.String())
+	}
+	metrics = httptest.NewRecorder()
+	runner.HTTP().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(metrics.Body.String(), "jm_license_valid 1\n") {
+		t.Fatalf("valid license metric missing: %s", metrics.Body.String())
 	}
 }

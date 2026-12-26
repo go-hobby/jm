@@ -28,7 +28,7 @@ func (*Machine) MachineId(c *gin.Context) {
 
 func (*Machine) License(c *gin.Context) {
 	ID := common.GetMachineid()
-	var licenseCode = variable.LicenseCode
+	licenseCode := common.CurrentLicenseCode()
 	var data common.Data
 	if onlineData, err := common.LicenseOnline(common.LicenseOnlineValidationInterval); err == nil {
 		data = onlineData
@@ -58,7 +58,7 @@ func (*Machine) LicenseValidation(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
 		return
 	}
-	variable.LicenseCode = licenseCode
+	common.SetLicenseCode(licenseCode)
 	ssLicense := model.SsLicense{
 		CreatedAt:   time.Now().Unix(),
 		LicenseCode: licenseCode,

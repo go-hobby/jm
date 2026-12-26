@@ -414,3 +414,19 @@
 - 生产二进制 SHA-256 `c464dd474ee39b1294ed6f63d999f7ee61f0beb36297b11bf23035d90e2ae6d9`，安装包 SHA-256 `9b333c02f6e3659712606a3f8f95a6a46d2657a4192dee3b78c2dfa89d7b58ed`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui3-20261227-021931/`。
 - 目标机部署后 `srun-jm.service` 为 `active`，`/readyz=ready`，生产页面入口为 `assets/index.9e4b80ad.js`，代理查询 `users=43,790`，错误、重载错误和审计丢弃计数均为 0；单机验收 `pass=26 fail=0`。
 - 详细记录见 [datasafe-frontend-commercialization-2026-12-27.md](datasafe-frontend-commercialization-2026-12-27.md)。
+
+### jm 与 MySQL 代理授权校验
+
+- 授权码状态改为并发安全的统一状态层，提供设置、读取、失效和当前有效性校验接口。
+- 启动阶段输出 `license valid` 或 `license invalid`；无效时保留 DataSafe 管理页面供管理员更新授权，但 `/readyz` 返回 503。
+- `-check`、`plan`、`migrate`、`verify` 和 `restore` 在运行前强制校验授权。
+- MySQL 代理在密码认证成功后检查授权，已建立会话在每条命令前复核。授权无效时返回 MySQL 1045 `license invalid` 并关闭连接。
+- 未配置授权检查函数时代理按 fail-closed 拒绝连接。
+- `/metrics` 新增 `jm_license_valid` 和 `jm_license_rejections_total`。
+- 本地授权校验缓存 1 秒，授权码变更立即清空缓存；远程在线查询仍为每 5 分钟后台执行，不进入命令热路径。
+- 缓存命中基准为 `47.68–54.70 ns/op`，中位数 `48.18 ns/op`，`0 B/op`、`0 allocs/op`。
+- 单机验收脚本新增 `license-valid` 检查，目标机结果 `pass=27 fail=0`。
+- 用户要求数据源配置不再兼容 TrustStore，编辑弹窗已移除 TrustStore 字段和提示，只保留 CA 证书路径与最低 TLS 版本。
+- 生产二进制 SHA-256 `4d36ee5ffaa12e0294d45ea45e54528c950a62f25c661ad0be1042e2e9b451f9`，安装包 SHA-256 `6a3648927ba44a4c9ff6424c2ce77b2bfb786e19870bcf28d354a0e1e88d3e64`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-license-20261227-022717/`。
+- 部署后 `jm_license_valid=1`、`/readyz=ready`，经代理查询 `users=43,790`，`jm_license_rejections_total=0`、`jm_errors_total=0`。
+- 详细记录见 [license-enforcement-2026-12-27.md](license-enforcement-2026-12-27.md)。

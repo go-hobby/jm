@@ -120,6 +120,12 @@ audit_dropped="$(
 )"
 check_equal "audit-dropped" "0" "$audit_dropped"
 
+license_valid="$(
+  curl -fsS --max-time 5 http://127.0.0.1:9307/metrics 2>/dev/null |
+    awk '/^jm_license_valid /{print $2}'
+)"
+check_equal "license-valid" "1" "$license_valid"
+
 unhealthy="$(
   docker ps -a --filter name=srun4-mgr-deploy --format '{{.Names}} {{.Status}}' 2>/dev/null |
     grep -E 'service-1|admin-bff|api-gateway|opening-orchestrator' |

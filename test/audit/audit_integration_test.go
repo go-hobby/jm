@@ -70,7 +70,10 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 	serveCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- (mysql.Frontend{Runtime: runner, Drain: 100 * time.Millisecond}).Serve(serveCtx, listener)
+		done <- (mysql.Frontend{
+			Runtime: runner, Drain: 100 * time.Millisecond,
+			LicenseCheck: func() error { return nil },
+		}).Serve(serveCtx, listener)
 	}()
 	defer func() {
 		cancel()

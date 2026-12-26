@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/crypto"
 	"github.com/go-hobby/jm/internal/engine"
+	gmclient "github.com/go-mysql-org/go-mysql/client"
 	driver "github.com/go-sql-driver/mysql"
 )
 
@@ -78,7 +82,10 @@ func TestTLSAndDrain(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- (Frontend{Runtime: r, TLS: &tls.Config{Certificates: fixture.TLS.Certificates, MinVersion: tls.VersionTLS12}, Drain: 20 * time.Millisecond}).Serve(ctx, ln)
+		done <- (Frontend{
+			Runtime: r, TLS: &tls.Config{Certificates: fixture.TLS.Certificates, MinVersion: tls.VersionTLS12},
+			Drain: 20 * time.Millisecond, LicenseCheck: func() error { return nil },
+		}).Serve(ctx, ln)
 	}()
 	for _, option := range []string{"false", "jmfixture"} {
 		db, err := sql.Open("mysql", "demo:demo_local_only@tcp("+ln.Addr().String()+")/demo?readTimeout=2s&tls="+option)
@@ -128,7 +135,8 @@ func TestTLSOptionalPlaintextDuringRollout(t *testing.T) {
 	go func() {
 		done <- (Frontend{
 			Runtime: runtime, AllowPlaintext: true, Drain: 20 * time.Millisecond,
-			TLS: &tls.Config{Certificates: fixture.TLS.Certificates, MinVersion: tls.VersionTLS12},
+			TLS:          &tls.Config{Certificates: fixture.TLS.Certificates, MinVersion: tls.VersionTLS12},
+			LicenseCheck: func() error { return nil },
 		}).Serve(ctx, listener)
 	}()
 	for _, option := range []string{"false", "jmoptionalfixture"} {
@@ -146,6 +154,103 @@ func TestTLSOptionalPlaintextDuringRollout(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil || runtime.Active.Load() != 0 {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("drain timeout")
+	}
+}
+
+func TestFrontendRequiresValidLicenseAtLoginAndForLaterCommands(t *testing.T) {
+	snapshot, err := config.Load("../../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := cluster.New("")
+	runtime.Current.Store(&cluster.State{Snapshot: snapshot})
+	runtime.Ready.Store(true)
+
+	var licensed atomic.Bool
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- (Frontend{
+			Runtime: runtime, Drain: 20 * time.Millisecond,
+			LicenseCheck: func() error {
+				if !licensed.Load() {
+					return errors.New("授权过期")
+				}
+				return nil
+			},
+		}).Serve(ctx, listener)
+	}()
+
+	if connection, err := gmclient.Connect(listener.Addr().String(), "demo", "demo_local_only", "demo"); err == nil {
+		_ = connection.Close()
+		t.Fatal("proxy accepted a connection without a valid license")
+	} else if !strings.Contains(err.Error(), "license invalid: 授权过期") {
+		t.Fatalf("unlicensed login error = %v", err)
+	}
+
+	licensed.Store(true)
+	connection, err := gmclient.Connect(listener.Addr().String(), "demo", "demo_local_only", "demo")
+	if err != nil {
+		t.Fatalf("licensed login failed: %v", err)
+	}
+	if err := connection.Ping(); err != nil {
+		t.Fatalf("licensed ping failed: %v", err)
+	}
+	licensed.Store(false)
+	if err := connection.Ping(); err == nil || !strings.Contains(err.Error(), "license invalid: 授权过期") {
+		t.Fatalf("expired session command was not rejected: %v", err)
+	}
+	_ = connection.Close()
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("drain timeout")
+	}
+	if runtime.LicenseRejected.Load() < 2 {
+		t.Fatalf("license rejections = %d, want at least 2", runtime.LicenseRejected.Load())
+	}
+}
+
+func TestFrontendFailsClosedWithoutLicenseGuard(t *testing.T) {
+	snapshot, err := config.Load("../../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := cluster.New("")
+	runtime.Current.Store(&cluster.State{Snapshot: snapshot})
+	runtime.Ready.Store(true)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- (Frontend{Runtime: runtime, Drain: 20 * time.Millisecond}).Serve(ctx, listener)
+	}()
+	if connection, err := gmclient.Connect(listener.Addr().String(), "demo", "demo_local_only", "demo"); err == nil {
+		_ = connection.Close()
+		t.Fatal("proxy accepted a connection without a configured license guard")
+	} else if !strings.Contains(err.Error(), "license guard is not configured") {
+		t.Fatalf("missing guard error = %v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(3 * time.Second):
