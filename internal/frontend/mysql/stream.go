@@ -13,17 +13,33 @@ func (s *session) status(status uint16) {
 	s.front.SetStatus(status)
 }
 func (s *session) send(data []byte) error {
+	if s.frontOut != nil && s.front.Compression == m.MYSQL_COMPRESS_NONE && len(data) < m.MaxPayloadLen {
+		length := len(data)
+		header := [4]byte{byte(length), byte(length >> 8), byte(length >> 16), s.front.Sequence}
+		if _, err := s.frontOut.Write(header[:]); err != nil {
+			return err
+		}
+		if _, err := s.frontOut.Write(data); err != nil {
+			return err
+		}
+		s.front.Sequence++
+		return nil
+	}
 	buf := append(s.frontPacket[:0], 0, 0, 0, 0)
 	buf = append(buf, data...)
 	s.frontPacket = buf
 	return s.front.WritePacket(buf)
 }
 func (s *session) read() ([]byte, error) {
-	d, err := s.back.ReadPacket()
-	if err == nil && len(d) == 0 {
+	d, err := s.back.ReadPacketReuseMem(s.backReadBuf[:0])
+	if err != nil {
+		return nil, err
+	}
+	if len(d) == 0 {
 		return nil, malformed
 	}
-	return d, err
+	s.backReadBuf = d
+	return d, nil
 }
 func eof(b []byte) bool { return len(b) >= 5 && len(b) < 9 && b[0] == m.EOF_HEADER }
 

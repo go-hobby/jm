@@ -120,6 +120,8 @@ type session struct {
 	frontPacket                 []byte
 	backPacket                  []byte
 	rowBuf                      []byte
+	backReadBuf                 []byte
+	frontOut                    *bufio.Writer
 }
 
 func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
@@ -143,6 +145,7 @@ func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
 	wire := front.Conn.Conn
 	b := &buffered{wire, bufio.NewWriterSize(wire, 64<<10)}
 	front.Conn.Conn = b
+	s.frontOut = b.out
 	for {
 		front.ResetSequence()
 		data, err := front.ReadPacket()

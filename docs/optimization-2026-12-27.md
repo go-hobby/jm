@@ -10,6 +10,9 @@
 - 复用每个会话的行输出缓冲区和前后端数据包缓冲区，减少逐行与逐包分配。
 - 复用每个预编译语句的输出、参数渲染和审计明细切片。
 - SM4 CBC 改为无模式对象分配的直接分块处理，并减少 padding 临时切片。
+- 后端响应改用 `ReadPacketReuseMem` 复用会话读取缓冲，避免每包重新分配结果切片。
+- 前端小包直接写入 64 KiB `bufio.Writer`，大包继续走协议库分片路径，减少一次整包复制。
+- `Codec.Encrypt` 对短字段使用栈缓冲区，并通过 `hex.AppendEncode`、`base64.AppendEncode` 直接写入结果缓冲。
 - DataSafe 路由中的 `pprof` 改为显式开关，默认关闭。设置 `JM_ENABLE_PPROF=1` 后才注册调试路由。
 - `jm-soak-24h.sh` 支持 `JM_BIN` 指定待测二进制，并在隔离审计库清空旧表后验证本次运行产生 SQL 审计与字段加密审计记录。
 
@@ -55,6 +58,21 @@ CPU 时间主要消耗在网络读写、系统调用和连接等待。Go 代理�
 
 这些改动保留用于减少无效工作、降低内存分配和便于后续性能定位。本轮实际可确认的交付收益是 `pprof` 默认关闭带来的攻击面收紧，以及审计条件构造和缓冲区复用后的代码路径简化。
 
+第二轮直接读包复用、前端直写和加密缓冲优化又进行了两组连续 A/B 测试。相对上一优化版分别得到 +2.7% 和 -2.9% 的 QPS 几何平均变化，方向相反且落在主机波动范围内，不能确认端到端吞吐提升。相关改动只减少拷贝和临时分配，不改变 SQL 语义和事务行为。
+
+## 加密微基准
+
+本机 Apple M1 Pro 上执行 3 次，使用 `go test -bench BenchmarkCodec -benchmem`。结果用于检查 CPU 热点和分配，不代表 `192.168.0.34` 上的绝对速度。
+
+| 操作 | 时间范围 | 分配 |
+| --- | ---: | ---: |
+| AES_LIKE 加密 | 83.16–85.14 ns/op | 128 B/op，2 allocs/op |
+| AES_LIKE 解密 | 84.28–86.43 ns/op | 40 B/op，2 allocs/op |
+| SM4 CBC 加密 | 404.9–448.9 ns/op | 176 B/op，4 allocs/op |
+| SM4 CBC 解密 | 401.2–404.6 ns/op | 88 B/op，4 allocs/op |
+
+基准位于 [internal/crypto/codec_bench_test.go](../internal/crypto/codec_bench_test.go)，后续修改加密路径时可直接复测。
+
 ## 审计与集成回归
 
 - 使用优化版运行 5 秒隔离加密审计冒烟，49 次操作、0 失败。
@@ -62,6 +80,17 @@ CPU 时间主要消耗在网络读写、系统调用和连接等待。Go 代理�
 - 审计指标 `jm_database_audit_dropped_total=0`，补偿文件计数和队列深度均为 0。
 - `./test/integration.sh` 使用 Docker 创建独立 MariaDB 和 Redis，执行 `go test -race -count=1 ./...`，全部通过。
 - `pprof` 默认关闭与显式开启均有单元测试。
+
+## 5 分钟加密审计稳定性回归
+
+使用第二版优化二进制在 `192.168.0.34` 启动独立 `jm-opt-soak-5m.service`，4 个 worker、每次操作间隔 100ms、持续 5 分钟，开启加密 SQL 审计、字段加密审计和阻塞背压。
+
+- 运行时长 4 分 59.918 秒，操作 11,773，失败 0。
+- QPS 39.3，P50 982 µs，P95 3,153 µs，P99 3,756 µs。
+- 本次清空隔离审计表后生成 25,926 条 SQL 审计和 12 条字段加密审计。
+- 每分钟采样中错误、配置重载错误、审计丢弃、落盘补偿、补偿队列深度均为 0。
+- 测试期间主机已用内存维持在 8,285–8,320 MiB，tmpfs 使用量从 2,447,896 KiB 缓慢增长至 2,475,604 KiB，没有持续泄漏特征。
+- 任务正常退出并删除了 `/dev/shm/jm-opt-soak-5m`。
 
 ## Go 1.27.5 工具链评估
 
@@ -87,10 +116,10 @@ CPU 时间主要消耗在网络读写、系统调用和连接等待。Go 代理�
 
 ## 部署结果
 
-- 优化版已部署到 `192.168.0.34`，`/srun3/bin/jm -version` 返回 `jm v2.0.0`。
-- 生产二进制 SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
-- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `d3c1afe61d0abae43cbaf7ff3445855f70bea9b19a898a6d7a3b3320fd440ca3`。
-- 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-opt-20261227-012103/jm`，回滚二进制 SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。
+- 最终优化版已部署到 `192.168.0.34`，`/srun3/bin/jm -version` 返回 `jm v2.0.0`。
+- 生产二进制 SHA-256 `a846b8ea44322beecc55296dbc7f4a74d8ba8d2d4df09d7e3eefa976908df55d`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `70c6bc2a73500840d1f1836359deba46890c2117f47ef8bb6529da6c0053c52f`。
+- 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/jm`，回滚二进制 SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
 - 升级后 `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行。
 - 管理端访问 `/debug/pprof/` 返回 404，确认生产默认关闭调试路由。
 - 单机自动验收返回 `pass=26 fail=0`，错误和审计丢弃计数为 0，24 小时隔离任务保持 `active`。

@@ -13,9 +13,9 @@
 
 ### 2026-12-27 内部路径优化部署
 
-- 当前部署二进制升级为优化后的同一 `v2.0.0`，SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
-- 最终安装包 SHA-256 `d3c1afe61d0abae43cbaf7ff3445855f70bea9b19a898a6d7a3b3320fd440ca3`。
-- 回滚副本 `/srun3/backup/jm-deploy-v2.0.0-opt-20261227-012103/jm`，SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。
+- 当前部署二轮优化后的同一 `v2.0.0`，SHA-256 `a846b8ea44322beecc55296dbc7f4a74d8ba8d2d4df09d7e3eefa976908df55d`。
+- 最终安装包 SHA-256 `70c6bc2a73500840d1f1836359deba46890c2117f47ef8bb6529da6c0053c52f`。
+- 回滚副本 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/jm`，SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
 - 管理端 `/debug/pprof/` 返回 404，默认不再暴露调试端点。
 - `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行，单机验收 26 项通过、0 失败。
 

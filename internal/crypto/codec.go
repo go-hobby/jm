@@ -104,9 +104,12 @@ func (c *Codec) Compatible(other *Codec) bool {
 }
 
 func (c *Codec) mask(s string) string {
+	out := c.appendMask(make([]byte, 0, len(s)*3), s)
+	return string(out)
+}
+
+func (c *Codec) appendMask(dst []byte, s string) []byte {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-	var b strings.Builder
-	b.Grow(len(s) * 3)
 	for _, r := range s {
 		var group int
 		switch {
@@ -120,17 +123,15 @@ func (c *Codec) mask(s string) string {
 		case r >= 0x400 && r <= 0x4ff:
 			group = 4
 		case r > 0xffff:
-			b.WriteRune(r)
+			dst = utf8.AppendRune(dst, r)
 			continue
 		default:
 			group = 5
 		}
 		x := r ^ c.masks[group]
-		b.WriteByte(alphabet[x>>12])
-		b.WriteByte(alphabet[(x>>6)&63])
-		b.WriteByte(alphabet[x&63])
+		dst = append(dst, alphabet[x>>12], alphabet[(x>>6)&63], alphabet[x&63])
 	}
-	return b.String()
+	return dst
 }
 
 func (c *Codec) Pattern(s string) (string, error) {
@@ -205,7 +206,17 @@ func (c *Codec) Encrypt(s string) string {
 	if s == "" && c.Type != "AES" {
 		return ""
 	}
-	b := make([]byte, len(s), len(s)+16)
+	var inputStack [64]byte
+	capacity := len(s)
+	if c.block != nil {
+		capacity += c.block.BlockSize()
+	}
+	var b []byte
+	if capacity <= len(inputStack) {
+		b = inputStack[:len(s)]
+	} else {
+		b = make([]byte, len(s), capacity)
+	}
 	copy(b, s)
 	if c.block != nil {
 		n := c.block.BlockSize() - len(b)%c.block.BlockSize()
@@ -214,16 +225,19 @@ func (c *Codec) Encrypt(s string) string {
 		}
 	}
 	c.crypt(b, true)
-	var out string
-	if c.hex {
-		out = hex.EncodeToString(b)
-	} else {
-		out = base64.StdEncoding.EncodeToString(b)
-	}
+	var outputStack [256]byte
+	out := outputStack[:0]
 	if c.Like {
-		out = c.mask(s) + sep + out
+		out = c.appendMask(out, s)
+		out = append(out, sep...)
 	}
-	return out + sep
+	if c.hex {
+		out = hex.AppendEncode(out, b)
+	} else {
+		out = base64.StdEncoding.AppendEncode(out, b)
+	}
+	out = append(out, sep...)
+	return string(out)
 }
 
 var invalid = errors.New("invalid stored ciphertext")
