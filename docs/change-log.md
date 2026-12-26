@@ -154,3 +154,15 @@
 ### 任务结构
 
 - 用户新增代码结构优化要求，已整理为 [production-task.md](production-task.md) 的 T9。先固化当前生产化基线，再分步拆分 `cmd/jm` 和审计模块，任何结构改动都必须保持 CLI、环境变量、配置、数据库结构和错误语义不变。
+
+### 第一阶段代码结构重构
+
+- 以提交 `ce27355` 和已部署程序 `97534c71...` 作为重构前基线。
+- 新增 `cmd/jm/runtime_support.go`、`maintenance_cli.go`、`migration_cli.go`，分别承载运行时支持、备份与密钥维护、迁移命令；`main.go` 缩减为参数分派和统一服务生命周期。
+- 新增 `internal/audit/crypto.go` 和 `schema.go`，把密钥算法与表结构迁移从 `database.go` 分离。
+- 新增 `internal/frontend/mysql/session_connection.go`，把认证、授权、配置刷新、数据库切换和后端连接从协议主循环分离。
+- 所有改动都是同包函数移动，没有修改函数体、参数、环境变量、数据库结构、HTTP 路径或错误语义。
+- 全量 Go 测试、关键包竞态检测和 `go vet` 通过。重构后 Linux amd64 构建 SHA-256 为 `06260b6c758416b4a7fe0ec571aabb47ca602f44cafa1f0476e001467fb8d169`。
+- 结构说明新增至 [code-structure.md](code-structure.md)。
+- 重构版本已部署到 `/srun3/bin/jm`，回滚副本位于 `/srun3/backup/jm-deploy-structure-refactor-20261226-234000/`。
+- 生产冒烟结果：明文和 TLS 客户端均查询到 43,790 个用户，仅新密钥可解密最新 SQL 审计，DataSafe HTTPS 返回 200，14 个容器健康、0 个异常，MariaDB、Redis 16382、`jm` 和 `srun3d` 均为 active。
