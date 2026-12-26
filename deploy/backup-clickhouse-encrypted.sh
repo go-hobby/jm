@@ -5,6 +5,7 @@ umask 077
 key_file="${JM_BACKUP_KEY_FILE:-/etc/jm/backup.key}"
 backup_root="${JM_CLICKHOUSE_BACKUP_ROOT:-/srun3/backup/clickhouse-encrypted}"
 backup_textfile_dir="${JM_BACKUP_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}"
+backup_reader_group="${JM_BACKUP_READER_GROUP:-jmbackup}"
 clickhouse_password_file="${JM_CLICKHOUSE_PASSWORD_FILE:-/etc/jm/clickhouse.password}"
 clickhouse_user="${JM_CLICKHOUSE_USER:-jm_audit}"
 clickhouse_database="${JM_CLICKHOUSE_DATABASE:-jm_audit}"
@@ -24,7 +25,12 @@ if [[ -s "$marker" ]]; then
   exit 1
 fi
 mkdir -p "$backup_root"
-chmod 700 "$backup_root"
+if getent group "$backup_reader_group" >/dev/null 2>&1; then
+  chgrp "$backup_reader_group" "$backup_root"
+  chmod 750 "$backup_root"
+else
+  chmod 700 "$backup_root"
+fi
 printf '%s\n' "$$" > "$marker"
 
 cleanup() {
@@ -56,7 +62,12 @@ CLICKHOUSE_PASSWORD="$password" clickhouse-client \
   -backup-key-file "$key_file"
 mv -- "$encrypted_work" "$encrypted"
 sha256sum "$encrypted" > "$checksum"
-chmod 600 "$encrypted" "$checksum"
+if getent group "$backup_reader_group" >/dev/null 2>&1; then
+  chgrp "$backup_reader_group" "$encrypted" "$checksum"
+  chmod 640 "$encrypted" "$checksum"
+else
+  chmod 600 "$encrypted" "$checksum"
+fi
 
 find "$backup_root" -maxdepth 1 -type f \
   \( -name 'clickhouse-sql-audit-*.native.zst.jmenc' \

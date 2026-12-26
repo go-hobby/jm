@@ -4,7 +4,7 @@
 
 部署边界：单台物理主机 `192.168.0.34`
 
-结果：**29 项通过，0 项失败**
+结果：**31 项通过，0 项失败**
 
 ## 执行方式
 
@@ -47,6 +47,8 @@
 - `jm_license_valid=1`
 - `clickhouse-server.service` 为 `active`
 - ClickHouse HTTP `/ping` 返回 200
+- `srun-clickhouse-backup.timer` 为 `active`
+- ClickHouse 最近 24 小时存在新的 `.jmenc` 备份且 SHA-256 校验通过
 - MariaDB 客户端连接使用 TLSv1.3
 - SQL 审计原始/实际执行文本明文残留为 0
 - 物理 `icc` 活动连接数为 0
@@ -86,3 +88,9 @@
 - 旧脚本备份到 `/srun3/backup/jm-single-node-acceptance-20261227-040205/jm-single-node-acceptance`。
 - 安装后的脚本 SHA-256 为 `19e96a637035ca7b00db2abbc4b8efe36264ab6c7ae09f7d0270149a077e9c44`。
 - 最终执行结果：`summary pass=29 fail=0`。
+
+## 2026-12-27 ClickHouse 备份验收更新
+
+- 新增 `srun-clickhouse-backup.timer` 和 `clickhouse-backup-recent-and-checksum` 检查。
+- 最新脚本 SHA-256 为 `a2567236d58aa1f80f1ebd53ba595ef4550fa88e73ed81f8d4ee399d781853d6`。
+- 最终执行结果：`summary pass=31 fail=0`。

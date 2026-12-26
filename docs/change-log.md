@@ -527,4 +527,6 @@
 - 使用 ClickHouse Native 导出、zstd 压缩和 `/etc/jm/backup.key` 信封加密，生成 `.native.zst.jmenc` 与 SHA-256，保留 7 天。
 - 首份备份约 59 MiB，完整恢复到临时表后原表与恢复表均为 289,459 行、115,058 条业务记录，最小最大 ID 一致，演练后清理临时表。
 - 新增 `jm_clickhouse_backup_last_success_timestamp_seconds` 文本指标和 `JmClickHouseBackupFailed` 告警，规则总数 15 条，`promtool` 检查与规则测试通过。
+- 扩展异地导出命令和本机拉取脚本，同时支持 MariaDB 与 ClickHouse 加密备份，ClickHouse 密文 61,281,758 字节已拉取并校验 SHA-256。
+- 备份目录调整为 `root:jmbackup` 只读权限，单机验收新增 ClickHouse 备份检查和定时器检查，结果 `pass=31 fail=0`。
 - 详细记录见 [clickhouse-backup-2026-12-27.md](clickhouse-backup-2026-12-27.md)。

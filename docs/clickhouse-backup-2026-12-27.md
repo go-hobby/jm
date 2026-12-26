@@ -69,6 +69,9 @@ CLICKHOUSE_PASSWORD="$(cat /etc/jm/clickhouse.password)" \
 
 ## 当前边界
 
-- 备份目前保存在目标机 `/srun3/backup/clickhouse-encrypted`，尚未接入独立异地拉取任务。
+- 备份已接入异地拉取：受限 `jmbackup` 导出命令支持 `clickhouse` 清单和导出，原 MariaDB 命令保持兼容。
+- 本机 `pull-latest-backup.sh` 依次拉取 MariaDB 和 ClickHouse 最新密文，校验 SHA-256 与大小后原子落盘到 `~/Desktop/work/加密/backups/offsite`。
+- ClickHouse 异地文件大小 `61,281,758` 字节，SHA-256 `542ebc372cbe3fec06a3ab42539359acfa2027bd7dd1dfff6e813db755eb370d`。
+- 备份目录和文件使用 `root:jmbackup` 权限，`jmbackup` 只读，不能修改或删除备份。
 - 备份使用与 MariaDB `.jmenc` 相同的备份主密钥，主密钥可通过已配置的 Keychain 版本恢复。
 - ClickHouse 备份包含当前表数据，不替代 ClickHouse 集群或主机级高可用。

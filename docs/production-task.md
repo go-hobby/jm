@@ -32,6 +32,7 @@
 - `deploy/pull-latest-backup.sh` 已完成实测，校验 SHA-256 和文件大小后原子落盘，默认保留 14 天。
 - 本机 LaunchAgent `com.go-hobby.jm-offsite-backup` 已加载，每日 03:15 拉取。
 - ClickHouse SQL 审计增加每日加密备份 `srun-clickhouse-backup.timer`，首次 289,459 行恢复演练一致，详见 [clickhouse-backup-2026-12-27.md](clickhouse-backup-2026-12-27.md)。
+- ClickHouse 最新加密备份已通过 `jmbackup` 受限导出拉到本机异地目录并校验 SHA-256，与 MariaDB 备份共用每日拉取任务。
 
 ### T2 加密备份完整恢复演练
 
