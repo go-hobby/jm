@@ -2,6 +2,16 @@
 
 日期：2026-12-25
 
+## 2026-12-27 新增字段下拉列表滚动修复部署
+
+- 修复“新增字段”弹窗字段下拉列表无法滚动的问题：将 `q-select` 的旧 `:menu-props` 改为 Quasar 2.16 支持的 `popup-content-class`、`popup-content-style`、`menu-anchor`、`menu-self`。
+- 生产二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`。
+- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`，已同步到目标机并完成校验。
+- 线上资源 `EnDeStrate.7c5c6ea9.js` 返回 HTTP 200，已不包含 `menu-props`，包含 `popup-content-class`、`field-select-scroll-menu`、`menu-anchor` 和 `menu-self`；`index.e848d2ee.css` 包含 `max-height:min(320px,50vh)!important` 与 `overflow-y:auto!important`。
+- `/usr/local/sbin/jm-single-node-acceptance` 结果 `summary pass=31 fail=0`。
+- 详细记录见 [field-select-scroll-fix-2026-12-27.md](field-select-scroll-fix-2026-12-27.md)。
+
 ## 2026-12-27 固定字段扩容与超过 512 确认部署
 
 - 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`。

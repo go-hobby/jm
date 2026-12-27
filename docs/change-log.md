@@ -737,3 +737,15 @@
 - 最终生产二进制 SHA-256 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`。
 - 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`，已同步目标机并通过 `sha256sum -c`。
 - 详细说明见 [column-expansion-confirmation-2026-12-27.md](column-expansion-confirmation-2026-12-27.md)。
+
+### 新增字段下拉列表无法滚动修复
+
+- 问题：新增字段弹窗中，字段较多时下拉列表超出弹窗且不能滚动。
+- 根因：`addDict.vue` 的 `q-select` 使用旧 `:menu-props` 写法，当前 Quasar `2.16.4` 的 `q-select` 不支持该属性，导致 `maxHeight`、`contentClass`、`anchor`、`self` 全部未生效。
+- 修复：改用 Quasar 2.16 支持的 `popup-content-class="field-select-scroll-menu"`、`:popup-content-style="{ maxHeight: 'min(320px, 50vh)' }"`、`menu-anchor="bottom left"`、`menu-self="top left"`。
+- 滚动样式：`.field-select-scroll-menu` 使用 `max-height: min(320px, 50vh) !important`、`overflow-y: auto !important`、`overscroll-behavior: contain`，与虚拟滚动项高度 `44px` 对齐。
+- 前端重新构建并嵌入 `modules/datasafe/web/dist`；线上资源 `EnDeStrate.7c5c6ea9.js` 与 `index.e848d2ee.css` 均返回 HTTP 200，包含新属性和滚动样式，确认不再包含 `menu-props`。
+- 根模块 `go test ./... -count=1` 全部通过；目标机单机验收 `summary pass=31 fail=0`。
+- 最终生产二进制 SHA-256 `cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`，已同步目标机并通过 `sha256sum -c`。
+- 详细说明见 [field-select-scroll-fix-2026-12-27.md](field-select-scroll-fix-2026-12-27.md)。

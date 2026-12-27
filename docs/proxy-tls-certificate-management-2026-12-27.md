@@ -117,9 +117,9 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 ### 生产部署验证
 
 - 已部署二进制：`/srun3/bin/jm`
-- 当前 SHA-256：`53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`（已包含后续固定扩容确认版本）
-- 当前安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`
-- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`
+- 当前 SHA-256：`cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`（已包含固定扩容确认和下拉滚动修复）
+- 当前安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`
+- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`
 - 本专题首次部署的中间版本 SHA-256 为 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`。
 - 迁移版本 `202612270022_add_proxy_tls_configuration` 已应用。
 - 早期灰度记录 `frontend-env-20261227` 和测试记录已删除；当前证书 `frontend-proxy-20261227` 由内部 CA 在页面生成，保存在 `/etc/jm/tls/managed/`。

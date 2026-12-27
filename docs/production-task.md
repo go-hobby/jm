@@ -234,6 +234,17 @@
 
 详细记录见 [column-expansion-confirmation-2026-12-27.md](column-expansion-confirmation-2026-12-27.md)。
 
+### T12 新增字段下拉列表滚动修复
+
+状态：已完成
+
+- [x] 定位 `addDict.vue` 使用旧 `menu-props` 在 Quasar 2.16.4 不生效的问题
+- [x] 改用 `popup-content-class`、`popup-content-style`、`menu-anchor`、`menu-self`
+- [x] 下拉列表限制为 `min(320px, 50vh)` 并开启纵向滚动，虚拟滚动项高度保持 `44px`
+- [x] 前端构建、资源核对、根模块测试、目标机单机验收和安装包校验全部通过
+
+详细记录见 [field-select-scroll-fix-2026-12-27.md](field-select-scroll-fix-2026-12-27.md)。
+
 ## 执行约束
 
 - 每次修改更新 [change-log.md](change-log.md)。
@@ -244,8 +255,8 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`
-- 当前安装包 SHA-256：`a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`
+- 当前部署最终版本 SHA-256：`cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`
+- 当前安装包 SHA-256：`90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

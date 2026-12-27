@@ -51,7 +51,7 @@
 
 ## 五、最终部署
 
-- 当前二进制 SHA-256：`53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`（包含后续恢复固定扩容规则与超过 512 二次确认）
-- 当前安装包 SHA-256：`a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`
-- 当前回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`
+- 当前二进制 SHA-256：`cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`（包含固定扩容确认与下拉滚动修复）
+- 当前安装包 SHA-256：`90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`
+- 当前回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`
 - 本节专题首次部署时二进制 SHA-256 为 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`。

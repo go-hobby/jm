@@ -83,8 +83,7 @@
 
 ## 五、部署
 
-- 生产二进制：`/srun3/bin/jm`，SHA-256 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`。
-- 回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`（包含部署前二进制、`jm.env`、systemd unit 和控制表导出）。
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`。
+- 本功能首次部署的生产二进制 SHA-256 为 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`。
+- 后续下拉列表滚动修复部署后，当前生产二进制 SHA-256 为 `cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`，当前安装包 SHA-256 为 `90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`。
 - 安装包已同步到目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
 - 前端重新构建并嵌入 `modules/datasafe/web/dist`；保存前预演使用 `dry_run`，超 512 时显示确认弹窗，支持中英文文案。
