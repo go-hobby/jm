@@ -782,6 +782,9 @@
 - Makefile 打包增加 `install.sh`，使用 `-buildvcs=false` 保证安装包二进制可复现；同步重写 `docs/INSTALL-AND-OPERATIONS.md` 为一键安装手册。
 - 隔离前缀全新安装与升级验证通过：自动创建测试控制库与账号、生成配置/密钥/证书、启动后创建 5 张核心表、DataSafe HTTPS 返回 200、管理员随机密码登录成功、升级后配置与管理员密码保持不变；测试结束后已清理临时库、账号和目录。
 - 根模块、竞态测试、DataSafe 模块测试全部通过。
-- 最终一键安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `d9031938777a748d6168b9eb923664992430d3b970b3321b987c394419fd88a2`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `c50351c1cee1fb08c482bdb19b32bbfbf637001022d236f84948eab8f703fe74`。
+- 兼容从 `pack-v1.4.3` 接管升级：自动识别 `srun4kEncryption`、`srun4kEncryptionCli`、`shardingsphere-proxy-bin`、`srun-datasafe.service`、`srun-shardingsphere.service` 和现有 `encrypt.conf`。
+- `pack-v1.4.3` 升级流程：备份旧二进制、旧 unit、`encrypt.conf` 和旧 SQL 审计宽表；保留 `ss_config` 中原有管理员、授权码、数据源、策略与应用；创建低权限 `jm_control`/`jm_audit`/`jm_backup` 账号并重写控制连接；保留原 `datasource_*` 与数据库 TLS 字段；停止并禁用旧 Java/DataSafe 服务，释放 `3307`/`8089`；迁移旧审计表后启动统一 `jm`。
+- `pack-v1.4.3` 隔离模拟升级验证通过：旧文件备份完整、原 `datasource_*` 配置保留、原 `ss_license` 授权继续有效、2 行旧审计宽表迁移为元数据+正文各 2 行、新服务 `livez=ok`、`readyz=ready`、DataSafe HTTPS 返回 200。
+- 最终一键安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `c0b62bd6e279ee39e6b0f7288f7226c875e6dbd870261f37bcaabbb2a243a4b7`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `3a6c833b64361179d537e30f70590e522e2ddcb52cb3e717dc02c971bd5c1ebe`。
 - 安装包已同步到目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
 - 一键安装手册见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md)。

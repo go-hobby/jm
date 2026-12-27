@@ -176,6 +176,37 @@ sudo ./install.sh --upgrade
 
 迁移失败时脚本会尝试重新启动旧服务，并保留旧二进制和数据库备份。
 
+### 从 pack-v1.4.3 接管升级
+
+安装脚本会自动识别原 `pack-v1.4.3` 环境中的以下内容：
+
+- `/srun3/bin/srun4kEncryption`
+- `/srun3/bin/srun4kEncryptionCli`
+- `/srun3/shardingsphere-proxy-bin`
+- `/srun3/etc/srun4k-encryption/encrypt.conf`
+- `srun-datasafe.service`、`srun-shardingsphere.service`
+
+执行：
+
+```sh
+cd jm-v2.0.0-linux-amd64
+sudo ./install.sh --upgrade
+```
+
+接管流程：
+
+1. 备份旧 `srun4kEncryption`、`srun4kEncryptionCli`、旧 systemd 单元和原 `encrypt.conf`。
+2. 保留原 `ss_config` 数据库中的管理员、授权码、数据源、策略、应用和业务配置。
+3. 创建或切换到低权限控制账号 `jm_control`、审计账号 `jm_audit` 和备份账号 `jm_backup`。
+4. 保留原 `encrypt.conf` 中的 `datasource_*`、数据库 TLS 设置等字段，更新控制连接账号和目录配置。
+5. 停止并禁用 `srun-shardingsphere.service`、`srun-datasafe.service`，释放 `3307`、`8089` 端口；旧 Java 目录保留不删除。
+6. 如果旧库已有宽表 `jm_sql_audit`，先备份并执行 SQL 审计拆分迁移。
+7. 安装 `srun-jm.service`、启动统一 `jm` 进程，并验证 `livez`、DataSafe 页面和 `readyz`。
+
+旧版本 `ss_license` 中已绑定的授权码和主机机器码保持不变，因此原授权通常可直接继续使用。若旧环境使用自定义数据库 TLS CA，安装脚本会在控制连接中保留 CA，并提示审计连接使用 `tls=skip-verify`；可在 `/etc/jm/jm.env` 中通过 `JM_SQL_AUDIT_TLS_PARAM` 调整为受信任 CA 策略。
+
+回滚到 `pack-v1.4.3` 时，从本次输出的 `/srun3/backup/jm-install-<时间戳>/` 恢复 `srun4kEncryption`、`srun4kEncryptionCli`、`srun-datasafe.service`、`srun-shardingsphere.service` 和 `encrypt.conf`，重新加载 systemd 并启动旧服务；若本次迁移了审计宽表，同时恢复 `jm_sql_audit-before-split.sql.zst`。
+
 ## 七、安装后验证
 
 ```sh

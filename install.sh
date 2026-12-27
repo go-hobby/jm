@@ -39,6 +39,7 @@ CONTROL_USER="${ACCOUNT_PREFIX}jm_control"
 AUDIT_USER="${ACCOUNT_PREFIX}jm_audit"
 BACKUP_USER="${ACCOUNT_PREFIX}jm_backup"
 EXISTING_INSTALL=0
+LEGACY_PACK=0
 FRESH_DATABASE=0
 STAGED_BINARY=""
 GENERATED_ADMIN_PASSWORD=""
@@ -94,14 +95,31 @@ fi
 if [[ -r "$CONF_DIR/jm.env" && -x "$TARGET_BINARY" ]]; then
   EXISTING_INSTALL=1
 fi
+if [[ -x "$INSTALL_BASE/bin/srun4kEncryption" || -x "$INSTALL_BASE/bin/srun4kEncryptionCli" \
+    || -d "$INSTALL_BASE/shardingsphere-proxy-bin" ]]; then
+  LEGACY_PACK=1
+fi
 if [[ "$MODE" == "auto" ]]; then
-  if [[ "$EXISTING_INSTALL" == "1" ]]; then MODE="upgrade"; else MODE="fresh"; fi
+  if [[ "$EXISTING_INSTALL" == "1" ]]; then
+    MODE="upgrade"
+  elif [[ "$LEGACY_PACK" == "1" ]]; then
+    MODE="legacy-upgrade"
+  else
+    MODE="fresh"
+  fi
 fi
 if [[ "$MODE" == "upgrade" && "$EXISTING_INSTALL" != "1" ]]; then
-  die "未检测到已安装环境（$ENV_FILE 与 $TARGET_BINARY），无法执行升级"
+  if [[ "$LEGACY_PACK" == "1" ]]; then
+    MODE="legacy-upgrade"
+  else
+    die "未检测到已安装环境（$ENV_FILE 与 $TARGET_BINARY），无法执行升级"
+  fi
 fi
-if [[ "$MODE" == "fresh" && -r "$ENV_FILE" && "${JM_INSTALL_FORCE_FRESH:-0}" != "1" ]]; then
-  die "已存在 $ENV_FILE，请使用升级模式（或设置 JM_INSTALL_FORCE_FRESH=1）"
+if [[ "$MODE" == "fresh" && ( -r "$ENV_FILE" || "$LEGACY_PACK" == "1" ) && "${JM_INSTALL_FORCE_FRESH:-0}" != "1" ]]; then
+  die "检测到已安装环境，请使用 --upgrade 升级（或设置 JM_INSTALL_FORCE_FRESH=1 强制全新安装）"
+fi
+if [[ "$MODE" == "legacy-upgrade" && ! -r "$ENCRYPT_CONF" ]]; then
+  die "检测到 pack-v1.4.3 文件，但缺少可读的 $ENCRYPT_CONF，无法接管原有配置"
 fi
 if [[ -n "$ROOT" || ! -d /run/systemd/system ]]; then
   SKIP_SYSTEMD=1
@@ -235,7 +253,7 @@ if [[ "$MODE" == "upgrade" ]]; then
 fi
 
 if ! discover_admin_db; then
-  if [[ "$MODE" == "upgrade" && -r "$ENCRYPT_CONF" ]]; then
+  if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -r "$ENCRYPT_CONF" ]]; then
     fallback_user="$(conf_value "$ENCRYPT_CONF" username)"
     fallback_password="$(conf_value "$ENCRYPT_CONF" password)"
     fallback_host="$(conf_value "$ENCRYPT_CONF" hostname)"
@@ -301,12 +319,18 @@ create_certificate() {
 install_base_dirs
 
 BACKUP_DIR="${BACKUP_ROOT}/jm-install-$(date +%Y%m%d-%H%M%S)"
-if [[ "$MODE" == "upgrade" ]]; then
+if [[ "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ]]; then
   install -d -m 0700 "$BACKUP_DIR"
   [[ -f "$TARGET_BINARY" ]] && cp -a "$TARGET_BINARY" "$BACKUP_DIR/jm"
   [[ -f "$ENV_FILE" ]] && cp -a "$ENV_FILE" "$BACKUP_DIR/jm.env"
   [[ -f "$ENCRYPT_CONF" ]] && cp -a "$ENCRYPT_CONF" "$BACKUP_DIR/encrypt.conf"
   [[ -f "${SYSTEMD_DIR}/srun-jm.service" ]] && cp -a "${SYSTEMD_DIR}/srun-jm.service" "$BACKUP_DIR/srun-jm.service"
+  if [[ "$MODE" == "legacy-upgrade" ]]; then
+    [[ -f "$INSTALL_BASE/bin/srun4kEncryption" ]] && cp -a "$INSTALL_BASE/bin/srun4kEncryption" "$BACKUP_DIR/srun4kEncryption"
+    [[ -f "$INSTALL_BASE/bin/srun4kEncryptionCli" ]] && cp -a "$INSTALL_BASE/bin/srun4kEncryptionCli" "$BACKUP_DIR/srun4kEncryptionCli"
+    [[ -f "${SYSTEMD_DIR}/srun-datasafe.service" ]] && cp -a "${SYSTEMD_DIR}/srun-datasafe.service" "$BACKUP_DIR/srun-datasafe.service"
+    [[ -f "${SYSTEMD_DIR}/srun-shardingsphere.service" ]] && cp -a "${SYSTEMD_DIR}/srun-shardingsphere.service" "$BACKUP_DIR/srun-shardingsphere.service"
+  fi
   for secret in "$CONF_DIR/audit.key" "$CONF_DIR/backup.key" "$CONF_DIR/admin-password"; do
     [[ -f "$secret" ]] && cp -a "$secret" "$BACKUP_DIR/"
   done
@@ -315,7 +339,18 @@ fi
 STAGED_BINARY="${BIN_DIR}/jm.next"
 install -m 0755 "$PACKAGE_ROOT/bin/jm" "$STAGED_BINARY"
 
-if [[ "$MODE" == "fresh" ]]; then
+if [[ "$MODE" == "fresh" || "$MODE" == "legacy-upgrade" ]]; then
+  legacy_datasource_lines=""
+  legacy_tls_ca=""
+  legacy_tls_version=""
+  legacy_serverip=""
+  if [[ "$MODE" == "legacy-upgrade" ]]; then
+    log "检测到 pack-v1.4.3，接管已有 DataSafe/ShardingSphere 环境..."
+    legacy_datasource_lines="$(grep -E '^[[:space:]]*datasource_[A-Za-z0-9_]+[[:space:]]*=' "$ENCRYPT_CONF" 2>/dev/null || true)"
+    legacy_tls_ca="$(conf_value "$ENCRYPT_CONF" mysql_tls_ca_file || true)"
+    legacy_tls_version="$(conf_value "$ENCRYPT_CONF" mysql_tls_version || true)"
+    legacy_serverip="$(conf_value "$ENCRYPT_CONF" serverip || true)"
+  fi
   CONTROL_PASSWORD="$(read_secret "${DB_CRED_DIR}/${CONTROL_USER}.password")"
   [[ -n "$CONTROL_PASSWORD" ]] || CONTROL_PASSWORD="$(gen_hex 32)"
   AUDIT_PASSWORD="$(read_secret "${DB_CRED_DIR}/${AUDIT_USER}.password")"
@@ -334,19 +369,21 @@ if [[ "$MODE" == "fresh" ]]; then
   if [[ -n "${JM_ADMIN_PASSWORD:-}" ]]; then
     ADMIN_PASSWORD="$JM_ADMIN_PASSWORD"
     write_secret "${CONF_DIR}/admin-password" "$ADMIN_PASSWORD"
-  elif [[ -s "${CONF_DIR}/admin-password" ]]; then
-    ADMIN_PASSWORD="$(read_secret "${CONF_DIR}/admin-password")"
-  else
-    ADMIN_PASSWORD="$(gen_hex 16)"
-    write_secret "${CONF_DIR}/admin-password" "$ADMIN_PASSWORD"
-    SHOW_ADMIN_PASSWORD=1
+  elif [[ "$MODE" == "fresh" ]]; then
+    if [[ -s "${CONF_DIR}/admin-password" ]]; then
+      ADMIN_PASSWORD="$(read_secret "${CONF_DIR}/admin-password")"
+    else
+      ADMIN_PASSWORD="$(gen_hex 16)"
+      write_secret "${CONF_DIR}/admin-password" "$ADMIN_PASSWORD"
+      SHOW_ADMIN_PASSWORD=1
+    fi
   fi
   if [[ ! -s "${CONF_DIR}/backup.key" ]]; then
     write_secret "${CONF_DIR}/backup.key" "$(gen_hex 32)"
   fi
 
-  DB_TLS_CA="${JM_DATABASE_TLS_CA:-}"
-  DB_TLS_VERSION="${JM_DATABASE_TLS_VERSION:-}"
+  DB_TLS_CA="${JM_DATABASE_TLS_CA:-${legacy_tls_ca:-}}"
+  DB_TLS_VERSION="${JM_DATABASE_TLS_VERSION:-${legacy_tls_version:-}}"
   # encrypt.conf is parsed as key="value" by the DataSafe bootstrap.
   {
     printf 'username="%s"\n' "$CONTROL_USER"
@@ -362,8 +399,11 @@ if [[ "$MODE" == "fresh" ]]; then
       printf 'mysql_tls_version=""\n'
     fi
     printf 'encryptDir="%s/generated/"\n' "$ENCRYPT_DIR"
-    printf 'serverip=""\n'
+    printf 'serverip="%s"\n' "$legacy_serverip"
     printf 'dir="%s/"\n' "$INSTALL_BASE"
+    if [[ -n "$legacy_datasource_lines" ]]; then
+      printf '%s\n' "$legacy_datasource_lines"
+    fi
   } > "$ENCRYPT_CONF"
   chmod 600 "$ENCRYPT_CONF"
 
@@ -380,8 +420,13 @@ if [[ "$MODE" == "fresh" ]]; then
   fi
 
   AUDIT_DSN="${AUDIT_USER}:${AUDIT_PASSWORD}@tcp(${DB_HOST}:${DB_PORT})/${DB_NAME}?charset=utf8mb4&parseTime=true&loc=Local&timeout=5s&readTimeout=5s&writeTimeout=5s"
-  if [[ -n "${JM_SQL_AUDIT_TLS_PARAM:-}" ]]; then
-    AUDIT_DSN="${AUDIT_DSN}&tls=${JM_SQL_AUDIT_TLS_PARAM}"
+  audit_tls_param="${JM_SQL_AUDIT_TLS_PARAM:-}"
+  if [[ -z "$audit_tls_param" && "$MODE" == "legacy-upgrade" && -n "$DB_TLS_CA" ]]; then
+    audit_tls_param="skip-verify"
+    warn "旧版数据库启用了 TLS，审计连接默认使用 tls=skip-verify；建议配置受信任 CA 后调整 JM_SQL_AUDIT_TLS_PARAM"
+  fi
+  if [[ -n "$audit_tls_param" ]]; then
+    AUDIT_DSN="${AUDIT_DSN}&tls=${audit_tls_param}"
   fi
   {
     printf 'SRUN4K_ENCRYPT_CONF="%s"\n' "$ENCRYPT_CONF"
@@ -423,8 +468,35 @@ else
   log "检测到已有安装，保留现有配置、密钥和管理员口令"
 fi
 
+if [[ "$MODE" == "legacy-upgrade" ]]; then
+  if [[ "$SKIP_SYSTEMD" != "1" ]]; then
+    log "停止并禁用 pack-v1.4.3 旧服务..."
+    systemctl stop srun-shardingsphere.service srun-datasafe.service 2>/dev/null || true
+    systemctl disable srun-shardingsphere.service srun-datasafe.service 2>/dev/null || true
+    if [[ -x "$INSTALL_BASE/bin/srun4kEncryption.sh" ]]; then
+      "$INSTALL_BASE/bin/srun4kEncryption.sh" stop >/dev/null 2>&1 || true
+    fi
+    if [[ -x "$INSTALL_BASE/shardingsphere-proxy-bin/bin/stop.sh" ]]; then
+      "$INSTALL_BASE/shardingsphere-proxy-bin/bin/stop.sh" >/dev/null 2>&1 || true
+    fi
+    for port in 3307 8089; do
+      port_free=0
+      for _ in $(seq 1 15); do
+        if ! (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null || true) | awk '{print $4}' | grep -Eq "[:.]${port}$"; then
+          port_free=1
+          break
+        fi
+        sleep 1
+      done
+      if [[ "$port_free" != "1" ]]; then
+        die "端口 ${port} 仍被旧服务占用，请停止旧服务后重新执行 ./install.sh --upgrade"
+      fi
+    done
+  fi
+fi
+
 # Upgrade path: migrate the legacy SQL audit table before starting the new binary.
-if [[ "$MODE" == "upgrade" && -n "$DB_TRANSPORT" ]]; then
+if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -n "$DB_TRANSPORT" ]]; then
   legacy_columns="$(admin_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='jm_sql_audit' AND COLUMN_NAME IN ('original_sql','executed_sql')" || true)"
   if [[ "${legacy_columns:-0}" != "0" && -n "${legacy_columns:-}" ]]; then
     log "检测到旧版 SQL 审计宽表，迁移前停止服务..."
@@ -576,7 +648,7 @@ start_and_verify
 
 if [[ "$NO_START" != "1" && "$SKIP_SYSTEMD" != "1" && -n "$DB_TRANSPORT" ]]; then
   current_hash="$(admin_query "SELECT password FROM \`${DB_NAME}\`.\`ss_user\` WHERE username='admin' LIMIT 1" || true)"
-  if [[ "$FRESH_DATABASE" == "1" || "$current_hash" == "e10adc3949ba59abbe56e057f20f883e" ]]; then
+  if [[ "$FRESH_DATABASE" == "1" || "$current_hash" == "e10adc3949ba59abbe56e057f20f883e" || -n "${JM_ADMIN_PASSWORD:-}" ]]; then
     if [[ -n "${JM_ADMIN_PASSWORD:-}" ]]; then
       ADMIN_PASSWORD="$JM_ADMIN_PASSWORD"
       write_secret "${CONF_DIR}/admin-password" "$ADMIN_PASSWORD"
@@ -626,7 +698,11 @@ printf 'encrypt_conf=%s\n' "$ENCRYPT_CONF"
 printf 'datasafe_url=%s://%s:8089/\n' "$management_scheme" "$host_addr"
 printf 'mysql_proxy=%s:3307\n' "$host_addr"
 printf 'admin_user=admin\n'
-printf 'admin_password_file=%s\n' "${CONF_DIR}/admin-password"
+if [[ -s "${CONF_DIR}/admin-password" ]]; then
+  printf 'admin_password_file=%s\n' "${CONF_DIR}/admin-password"
+else
+  printf 'admin_password_file=未创建（保留升级前管理员密码）\n'
+fi
 if [[ "$SHOW_ADMIN_PASSWORD" == "1" ]]; then
   printf 'initial_admin_password=%s\n' "$ADMIN_PASSWORD"
 fi
