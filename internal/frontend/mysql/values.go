@@ -391,15 +391,17 @@ func renderPreparedSQL(template string, arguments []string) string {
 }
 
 type field struct {
-	kind     byte
-	unsigned bool
-	col      *config.Column
-	show     *config.Table
-	create   bool
-	meta     metaRole
-	db       *config.Database
-	table    *config.Table
-	primary  int
+	kind        byte
+	unsigned    bool
+	col         *config.Column
+	show        *config.Table
+	create      bool
+	meta        metaRole
+	db          *config.Database
+	table       *config.Table
+	primary     int
+	skipDecrypt bool
+	skipMask    bool
 }
 
 type metaRole uint8
@@ -430,7 +432,10 @@ func metadataRole(f *m.Field) metaRole {
 }
 
 func describe(db *config.Database, p *engine.Plan, f *m.Field, i int) (field, bool) {
-	d := field{kind: f.Type, unsigned: f.Flag&m.UNSIGNED_FLAG != 0, primary: -1}
+	d := field{
+		kind: f.Type, unsigned: f.Flag&m.UNSIGNED_FLAG != 0, primary: -1,
+		skipDecrypt: p.SkipEncrypt, skipMask: p.SkipMask,
+	}
 	if p.Info {
 		d.db = db
 		d.meta = metadataRole(f)
@@ -607,14 +612,14 @@ func (f field) decorate(v string) (string, error) {
 		return v, nil
 	}
 	c := f.col
-	if c.Codec != nil {
+	if c.Codec != nil && !f.skipDecrypt {
 		var err error
 		v, err = c.Codec.Decrypt(v)
 		if err != nil {
 			return "", err
 		}
 	}
-	if c.Mask != nil {
+	if c.Mask != nil && !f.skipMask {
 		v = c.Mask(v)
 	}
 	return v, nil
@@ -672,7 +677,7 @@ func row(data []byte, fields []field, bin bool, pairs *[]engine.ValuePair, out [
 			if err != nil {
 				return nil, err
 			}
-			if pairs != nil && f.col != nil && f.col.Codec != nil {
+			if pairs != nil && f.col != nil && f.col.Codec != nil && !f.skipDecrypt {
 				plain := val
 				if f.col.Mask != nil {
 					plain, err = f.col.Codec.Decrypt(cipherValue)

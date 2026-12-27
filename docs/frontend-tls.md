@@ -6,10 +6,8 @@
 
 ## 当前入口
 
-- 代理配置：
-  - `JM_FRONTEND_TLS_CERT=/etc/jm/tls/frontend.crt`
-  - `JM_FRONTEND_TLS_KEY=/etc/jm/tls/frontend.key`
-  - `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`
+- 代理 `3307` TLS 由 DataSafe“证书与 TLS”页面托管，不再读取 `JM_FRONTEND_TLS_CERT`、`JM_FRONTEND_TLS_KEY` 或 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT`，也不再使用固定文件 `/etc/jm/tls/frontend.crt`。
+- 页面当前证书采用内部 CA 签发并保存在 `/etc/jm/tls/managed/`，明文灰度、最低 TLS 版本和证书切换均在页面配置。
 - 证书 SAN：`jm`、`localhost`、`localhost.localdomain`、`127.0.0.1`、`192.168.0.34`
 - 内部 CA 系统路径：`/etc/pki/ca-trust/source/anchors/jm-internal-ca.crt`
 - 明文和 TLS 客户端当前均可连接，命令行实测两者都能查询 43,790 个用户。
@@ -61,7 +59,7 @@ PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true,
 3. 启动时 CA 文件存在和主机名校验失败时的明确错误。
 4. 镜像构建、逐服务灰度、健康检查和回滚。
 
-在源码级改造被排除的情况下，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1` 必须保留。该限制不能通过修改 `jm` 或监控配置消除。
+在源码级改造被排除的情况下，页面的“同时允许明文连接”保持启用。该限制不能通过修改 `jm` 或监控配置消除。
 
 ## 原生服务
 
@@ -69,7 +67,7 @@ PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true,
 
 ## 强制 TLS 条件
 
-以下条件全部满足前，`JM_FRONTEND_TLS_ALLOW_PLAINTEXT` 必须保持 `1`：
+以下条件全部满足前，页面必须保持允许明文连接：
 
 - Go 微服务若未来纳入 TLS 改造，必须全部使用 TLS DSN。
 - PHP 项目完成持续流量观察。

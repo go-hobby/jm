@@ -49,6 +49,8 @@ type Plan struct {
 	Insert                                              bool
 	XA                                                  bool
 	MultiResult                                         bool
+	SkipEncrypt                                         bool
+	SkipMask                                            bool
 	Params                                              int
 	Bindings                                            map[int]Binding
 	PrimaryParams                                       map[int]int
@@ -161,17 +163,31 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	if strings.Contains(q, "/*!") || strings.Contains(strings.ToLower(q), "/*m!") {
+	cleanSQL, hint, err := extractSQLHint(q)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(cleanSQL, "/*!") || strings.Contains(strings.ToLower(cleanSQL), "/*m!") {
 		return nil, unsupported
 	}
-	if isXAStatement(q) {
-		return &Plan{Original: q, SQL: q, Operation: "CONTROL", XA: true}, nil
+	if isXAStatement(cleanSQL) {
+		return &Plan{
+			Original: q, SQL: cleanSQL, Operation: "CONTROL", XA: true,
+			SkipEncrypt: hint.SkipEncrypt, SkipMask: hint.SkipMask,
+		}, nil
 	}
-	stmt, err := d.Parse(q)
+	stmt, err := d.Parse(cleanSQL)
 	if err != nil {
 		return nil, errors.New("invalid or unsupported SQL")
 	}
-	p := &planner{Plan: &Plan{Original: q, SQL: q, Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{}}, dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{}}
+	p := &planner{
+		Plan: &Plan{
+			Original: q, SQL: cleanSQL,
+			SkipEncrypt: hint.SkipEncrypt, SkipMask: hint.SkipMask,
+			Bindings: map[int]Binding{}, PrimaryParams: map[int]int{}, PrimaryLiterals: map[int]string{},
+		},
+		dialect: d, allowed: map[*ast.ColumnName]bool{}, database: db, sources: map[string]*config.Table{},
+	}
 	tables := 0
 	var tableName string
 	schema := func(s *ast.CIStr) error {
@@ -335,30 +351,32 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		} else {
 			p.Operation = "ENCRYPT"
 		}
-		if p.table != nil && multipleTables {
-			err = p.dmlSelect(stmt)
-		} else if p.table != nil {
-			if ins, ok := stmt.(*ast.InsertStmt); ok && ins.Select == nil && len(ins.Columns) == 0 && columns != nil {
-				names, err := columns(tableName)
-				if err != nil {
-					return nil, err
-				}
-				for _, name := range names {
-					key := strings.ToLower(name)
-					if c := p.table.Physical[key]; c != nil {
-						name = c.Name
-					} else if p.table.Columns[key] != nil {
-						return nil, unsupported
+		if !p.SkipEncrypt {
+			if p.table != nil && multipleTables {
+				err = p.dmlSelect(stmt)
+			} else if p.table != nil {
+				if ins, ok := stmt.(*ast.InsertStmt); ok && ins.Select == nil && len(ins.Columns) == 0 && columns != nil {
+					names, err := columns(tableName)
+					if err != nil {
+						return nil, err
 					}
-					ins.Columns = append(ins.Columns, &ast.ColumnName{Name: ast.NewCIStr(name)})
+					for _, name := range names {
+						key := strings.ToLower(name)
+						if c := p.table.Physical[key]; c != nil {
+							name = c.Name
+						} else if p.table.Columns[key] != nil {
+							return nil, unsupported
+						}
+						ins.Columns = append(ins.Columns, &ast.ColumnName{Name: ast.NewCIStr(name)})
+					}
+					p.changed = true
 				}
-				p.changed = true
+				err = p.dml(stmt)
 			}
-			err = p.dml(stmt)
 		}
 	case *ast.CreateTableStmt, *ast.AlterTableStmt, *ast.RenameTableStmt, *ast.DropTableStmt, *ast.TruncateTableStmt, *ast.CreateIndexStmt, *ast.DropIndexStmt:
 		p.DDL = true
-		if p.table != nil {
+		if p.table != nil && !p.SkipEncrypt {
 			err = p.ddl(stmt)
 		}
 	default:

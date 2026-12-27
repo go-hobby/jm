@@ -440,7 +440,7 @@ func (s *session) handle(data []byte) error {
 		s.auditCommand = "COM_STMT_EXECUTE"
 		s.auditOriginal = st.plan.Original
 		s.auditExecuted = st.plan.SQL
-		needPairs := s.rt.EncryptionAuditEnabled() && st.plan.Operation == "ENCRYPT"
+		needPairs := s.rt.EncryptionAuditEnabled() && st.plan.Operation == "ENCRYPT" && !st.plan.SkipEncrypt
 		body, executedSQL, pairs, err := st.execute(data, needSQLAudit, needPairs)
 		if err != nil {
 			return err

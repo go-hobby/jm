@@ -166,7 +166,7 @@ func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate audit deduplication index: %w", err)
 		}
 	}
-	return nil
+	return applyAuditColumnComments(ctx, db)
 }
 
 func dropAuditIndex(ctx context.Context, db *sql.DB, table, indexName string) error {

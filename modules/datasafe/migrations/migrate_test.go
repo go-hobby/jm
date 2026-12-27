@@ -129,6 +129,13 @@ func TestRunWithSQLite(t *testing.T) {
 		}
 	}
 	assertRowCount(t, db, &cnfTLSSetting{}, 1)
+	var tlsSetting cnfTLSSetting
+	if err := db.Where("id = ?", 1).First(&tlsSetting).Error; err != nil {
+		t.Fatalf("load TLS setting: %v", err)
+	}
+	if tlsSetting.FrontendConfigured != 1 {
+		t.Fatalf("TLS setting must be page managed after migration: %#v", tlsSetting)
+	}
 }
 
 func TestRunNormalizesLegacyProxyVersionSuffix(t *testing.T) {

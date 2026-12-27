@@ -214,6 +214,20 @@ var registeredMigrations = []migration{
 		description: "add MySQL proxy TLS certificate storage, runtime settings and menu permissions",
 		up:          seedProxyTLSConfiguration,
 	},
+	{
+		version:     "202612270023_enforce_page_managed_proxy_tls",
+		description: "make the page the only source for MySQL proxy 3307 TLS settings",
+		up: func(db *gorm.DB) error {
+			return db.Model(&cnfTLSSetting{}).
+				Where("id = ?", 1).
+				UpdateColumn("frontend_configured", 1).Error
+		},
+	},
+	{
+		version:     "202612270024_add_schema_column_comments",
+		description: "add Chinese remarks to every column in DataSafe-created tables",
+		up:          applyAllSchemaColumnComments,
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

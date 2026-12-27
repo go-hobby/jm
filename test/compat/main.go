@@ -74,6 +74,12 @@ func main() {
 		{"prepared_statement", true, func(ctx context.Context) (string, error) {
 			return preparedSelect(ctx, db)
 		}},
+		{"hint_skip_encrypt", true, func(ctx context.Context) (string, error) {
+			return hintSkipEncrypt(ctx, db)
+		}},
+		{"hint_skip_mask", true, func(ctx context.Context) (string, error) {
+			return hintSkipMask(ctx, db)
+		}},
 		{"savepoint_rollback", true, func(ctx context.Context) (string, error) {
 			return savepointRollback(ctx, db)
 		}},
@@ -229,6 +235,35 @@ func preparedSelect(ctx context.Context, db *sql.DB) (string, error) {
 		return "", fmt.Errorf("unexpected decrypted values %q/%q", phone, note)
 	}
 	return "prepared select decrypted", nil
+}
+
+func hintSkipEncrypt(ctx context.Context, db *sql.DB) (string, error) {
+	var value string
+	if err := db.QueryRowContext(ctx,
+		"/* SHARDINGSPHERE_HINT: ENCRYPT=false, MASK=false */ SELECT phone FROM jm_people WHERE id=1",
+	).Scan(&value); err != nil {
+		return "", err
+	}
+	if value == phoneForID(1) || !strings.Contains(value, "|^|") {
+		return "", fmt.Errorf("encrypt=false returned %q instead of stored ciphertext", value)
+	}
+	return "encrypt=false returned raw ciphertext", nil
+}
+
+func hintSkipMask(ctx context.Context, db *sql.DB) (string, error) {
+	var normal, hinted string
+	if err := db.QueryRowContext(ctx, "SELECT email FROM jm_people WHERE id=1").Scan(&normal); err != nil {
+		return "", err
+	}
+	if err := db.QueryRowContext(ctx,
+		"/* ShardingSphere hint: mask=false */ SELECT email FROM jm_people WHERE id=1",
+	).Scan(&hinted); err != nil {
+		return "", err
+	}
+	if normal != "**@example.org" || hinted != "u1@example.org" {
+		return "", fmt.Errorf("mask hint returned normal=%q hinted=%q", normal, hinted)
+	}
+	return "mask=false returned unmasked email", nil
 }
 
 func savepointRollback(ctx context.Context, db *sql.DB) (string, error) {

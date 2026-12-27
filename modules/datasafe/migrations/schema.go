@@ -206,7 +206,7 @@ func (*cnfTLSCertificate) TableName() string { return "cnf_tls_certificate" }
 
 type cnfTLSSetting struct {
 	ID                     int64  `gorm:"column:id;primaryKey"`
-	FrontendConfigured     int8   `gorm:"column:frontend_configured;not null;default:0"`
+	FrontendConfigured     int8   `gorm:"column:frontend_configured;not null;default:1"`
 	FrontendCertificateID  int64  `gorm:"column:frontend_certificate_id;not null;default:0"`
 	FrontendAllowPlaintext int8   `gorm:"column:frontend_allow_plaintext;not null;default:0"`
 	FrontendMinVersion     string `gorm:"column:frontend_min_version;size:16;not null;default:'TLSv1.2'"`
@@ -329,7 +329,7 @@ func createTableIfMissing(db *gorm.DB, model any) error {
 	if err := db.Migrator().CreateTable(model); err != nil {
 		return fmt.Errorf("create table %T: %w", model, err)
 	}
-	return nil
+	return applyModelColumnComments(db, model)
 }
 
 func addColumnIfMissing(db *gorm.DB, model any, field string) error {

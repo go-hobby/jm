@@ -88,21 +88,30 @@ audit_plain="$(
 )"
 check_equal "audit-plaintext-residual" "0" "$audit_plain"
 
-icc_connections="$(
-  /srun3/mysql/bin/mariadb --protocol=socket --socket=/srun3/mysql/run/mysqld.sock -uroot \
-    -NBe "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER='icc'" 2>/dev/null
-)"
-check_equal "physical-icc-connections" "0" "$icc_connections"
-
 icc_lock="$(
   /srun3/mysql/bin/mariadb --protocol=socket --socket=/srun3/mysql/run/mysqld.sock -uroot \
     -NBe "SHOW CREATE USER 'icc'@'%'" 2>/dev/null | grep -ci 'ACCOUNT LOCK' || true
 )"
-check_equal "physical-icc-account-locked" "1" "$icc_lock"
+check_equal "icc-account-unlocked" "0" "$icc_lock"
+
+icc_any_host="$(
+  /srun3/mysql/bin/mariadb --protocol=socket --socket=/srun3/mysql/run/mysqld.sock -uroot \
+    -NBe "SELECT COUNT(*) FROM mysql.user WHERE user='icc' AND host='%'" 2>/dev/null
+)"
+check_equal "icc-any-host" "1" "$icc_any_host"
 
 check_equal "srun-conf-permission" "640" "$(stat -c %a /srun3/etc/srun.conf)"
 
-for certificate in /etc/jm/tls/frontend.crt /etc/jm/tls/datasafe.crt /etc/jm/tls/mariadb.crt; do
+active_frontend_cert="$(
+  /srun3/mysql/bin/mariadb --protocol=socket --socket=/srun3/mysql/run/mysqld.sock -uroot \
+    -NBe "SELECT c.cert_path FROM ss_config.cnf_tls_setting s JOIN ss_config.cnf_tls_certificate c ON c.id=s.frontend_certificate_id WHERE s.id=1" \
+    2>/dev/null | head -1
+)"
+certificates=(/etc/jm/tls/datasafe.crt /etc/jm/tls/mariadb.crt)
+if [[ -n "$active_frontend_cert" ]]; then
+  certificates=("$active_frontend_cert" "${certificates[@]}")
+fi
+for certificate in "${certificates[@]}"; do
   if openssl x509 -in "$certificate" -noout -checkend 2592000 >/dev/null 2>&1; then
     record PASS "certificate-30d:$certificate"
   else

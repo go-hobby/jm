@@ -153,7 +153,7 @@ func (s *session) executeQueryPlan(p *engine.Plan, cmd byte, forceMore bool) err
 	if p.Params != 0 {
 		return malformed
 	}
-	needPairs := s.rt.EncryptionAuditEnabled() && p.Operation == "ENCRYPT"
+	needPairs := s.rt.EncryptionAuditEnabled() && p.Operation == "ENCRYPT" && !p.SkipEncrypt
 	if needPairs {
 		s.auditPairs = append(s.auditPairs, p.Pairs...)
 	}

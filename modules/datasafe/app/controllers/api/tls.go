@@ -18,7 +18,6 @@ const maxTLSFileBytes = 128 << 10
 type TLS struct{}
 
 type tlsSettingRequest struct {
-	FrontendConfigured     bool   `json:"frontend_configured"`
 	FrontendCertificateID  int64  `json:"frontend_certificate_id"`
 	FrontendAllowPlaintext bool   `json:"frontend_allow_plaintext"`
 	FrontendMinVersion     string `json:"frontend_min_version"`
@@ -44,21 +43,15 @@ func (*TLS) Overview(c *gin.Context) {
 			"subject": cert.Subject, "issuer": cert.Issuer, "sans": cert.SANs,
 			"fingerprint": cert.Fingerprint, "not_before": cert.NotBefore, "not_after": cert.NotAfter,
 			"created_at": cert.CreatedAt, "expired": cert.NotAfter > 0 && cert.NotAfter < now,
-			"active_frontend": setting.FrontendConfigured != 0 && setting.FrontendCertificateID == cert.ID,
+			"active_frontend": setting.FrontendCertificateID == cert.ID,
 		})
 	}
 	response.Success(c, consts.CurdStatusOkMsg, gin.H{
 		"list": list,
 		"settings": gin.H{
-			"frontend_configured":      setting.FrontendConfigured != 0,
 			"frontend_certificate_id":  setting.FrontendCertificateID,
 			"frontend_allow_plaintext": setting.FrontendAllowPlaintext != 0,
 			"frontend_min_version":     setting.FrontendMinVersion,
-		},
-		"env": gin.H{
-			"frontend_cert":            strings.TrimSpace(os.Getenv("JM_FRONTEND_TLS_CERT")),
-			"frontend_allow_plaintext": parseEnvBool(os.Getenv("JM_FRONTEND_TLS_ALLOW_PLAINTEXT")),
-			"managed_dir":              tlsmanager.ManagedDir(),
 		},
 	})
 }
@@ -158,7 +151,7 @@ func (*TLS) SaveSettings(c *gin.Context) {
 		return
 	}
 	setting := model.CnfTLSSettingModel{
-		FrontendConfigured:     boolToInt8(req.FrontendConfigured),
+		FrontendConfigured:     1,
 		FrontendCertificateID:  req.FrontendCertificateID,
 		FrontendAllowPlaintext: boolToInt8(req.FrontendAllowPlaintext),
 		FrontendMinVersion:     model.NormalizeTLSVersion(req.FrontendMinVersion),
@@ -190,7 +183,7 @@ func (*TLS) DeleteCertificate(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "读取 TLS 配置失败："+err.Error(), "")
 		return
 	}
-	if setting.FrontendConfigured != 0 && setting.FrontendCertificateID == cert.ID {
+	if setting.FrontendCertificateID == cert.ID {
 		response.Fail(c, consts.ServerOccurredErrorCode, "该证书正在用于 MySQL 代理 TLS，请先切换证书", "")
 		return
 	}
@@ -240,13 +233,4 @@ func boolToInt8(value bool) int8 {
 		return 1
 	}
 	return 0
-}
-
-func parseEnvBool(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }

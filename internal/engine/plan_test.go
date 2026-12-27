@@ -111,6 +111,49 @@ func TestUserVariableSetPassesThrough(t *testing.T) {
 	}
 }
 
+func TestSQLHintControlsStatementTransforms(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+
+	plan, err := Build(db, "/* SHARDINGSPHERE_HINT: ENCRYPT=false, MASK=false */ SELECT phone, email FROM jm_people WHERE phone='13800138000'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.SkipEncrypt || !plan.SkipMask || len(plan.Bindings) != 0 {
+		t.Fatalf("encrypt=false plan = %+v", plan)
+	}
+	if strings.Contains(plan.SQL, "SHARDINGSPHERE_HINT") ||
+		strings.Contains(plan.SQL, "phone_cipher") ||
+		!strings.Contains(plan.SQL, "'13800138000'") {
+		t.Fatalf("encrypt=false SQL was rewritten or kept hint: %s", plan.SQL)
+	}
+
+	plan, err = Build(db, "/* ShardingSphere hint: mask=false, encrypt=true */ SELECT phone FROM jm_people WHERE phone='13800138000'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.SkipEncrypt || !plan.SkipMask ||
+		!strings.Contains(plan.SQL, "phone_cipher") || strings.Contains(plan.SQL, "13800138000") ||
+		strings.Contains(plan.SQL, "ShardingSphere hint") {
+		t.Fatalf("mask=false plan = %+v", plan)
+	}
+
+	plan, err = Build(db, "SELECT '/* SHARDINGSPHERE_HINT: ENCRYPT=false */' AS note FROM jm_people")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.SkipEncrypt || plan.SkipMask || !strings.Contains(plan.SQL, "SHARDINGSPHERE_HINT") {
+		t.Fatalf("hint inside a string literal was removed: %+v", plan)
+	}
+
+	if _, err := Build(db, "/* SHARDINGSPHERE_HINT: ENCRYPT=maybe */ SELECT 1"); err == nil {
+		t.Fatal("invalid boolean hint was accepted")
+	}
+}
+
 func TestInsertEncryptedAndMaskedColumns(t *testing.T) {
 	snapshot, err := config.Load("../../example")
 	if err != nil {

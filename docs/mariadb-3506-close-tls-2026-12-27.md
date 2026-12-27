@@ -47,7 +47,7 @@ initialize SQL audit writer: TLS requested but server does not support TLS
 ## 四、安全边界
 
 - 本次关闭的是 `3506` MariaDB 数据库端口 TLS。
-- `3307` MySQL 代理前端 TLS 仍由页面管理，当前证书为 `/etc/jm/tls/frontend.crt`。
+- `3307` MySQL 代理前端 TLS 仍由页面管理，当前证书为内部 CA 签发的 `/etc/jm/tls/managed/frontend-proxy-20261227-*.crt`。
 - `8089` DataSafe 管理端 HTTPS 继续使用 `/etc/jm/tls/datasafe.crt` 和 `/etc/jm/tls/datasafe.key`。
 - `3506` 当前仍监听 `0.0.0.0`，传输内容不再加密。应通过主机防火墙或安全组限制仅允许可信主机访问 `3506`，业务客户端继续统一连接 `3307`。
 

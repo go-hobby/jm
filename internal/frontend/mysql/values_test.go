@@ -74,6 +74,40 @@ func TestRowCapturesAuditPairsWhenRequested(t *testing.T) {
 	}
 }
 
+func TestRowHintBypassesDecryptAndMaskIndependently(t *testing.T) {
+	codec := testCodec(t)
+	column := &config.Column{
+		Name: "phone", Physical: "phone_cipher", Codec: codec,
+		Mask: func(string) string { return "***" },
+	}
+	cipher := codec.Encrypt("13800138000")
+	wire := appendLengthEncodedString(nil, cipher)
+
+	unmasked, err := row(wire, []field{{kind: m.MYSQL_TYPE_VAR_STRING, col: column, skipMask: true}}, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := split(unmasked, m.MYSQL_TYPE_STRING)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "13800138000" {
+		t.Fatalf("mask=false value = %q", raw)
+	}
+
+	rawCipher, err := row(wire, []field{{kind: m.MYSQL_TYPE_VAR_STRING, col: column, skipDecrypt: true, skipMask: true}}, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err = split(rawCipher, m.MYSQL_TYPE_STRING)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != cipher {
+		t.Fatalf("encrypt=false value = %q, want cipher %q", raw, cipher)
+	}
+}
+
 func TestPreparedExecuteBuildsAuditOnlyWhenNeeded(t *testing.T) {
 	codec := testCodec(t)
 	column := &config.Column{Name: "phone", Physical: "phone_cipher", Codec: codec}

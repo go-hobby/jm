@@ -15,6 +15,7 @@
 
 - MariaDB 版本 11.3.2。2026-12-27 按用户要求关闭 `3506` TLS，当前 `have_ssl=DISABLED`、`require_secure_transport=0`，证书文件和 `3307`/`8089` TLS 保持不变。
 - `jm_control`、`jm_audit`、`jm_backup`、`jm_backend`、`jm_monitor` 已改为 `REQUIRE NONE`，`encrypt.conf`、`JM_SQL_AUDIT_DSN` 和 `srun4k` 数据源已切为明文连接，详见 [mariadb-3506-close-tls-2026-12-27.md](mariadb-3506-close-tls-2026-12-27.md)。
+- 2026-12-27 按用户要求重新解锁`icc@%`并允许任意地址访问 `3506`；该账号保留全局高权限，形成与 `9307/3307` 代理并行的直连入口，应通过主机防火墙限制来源。原“物理 icc 锁定”要求已被本次用户指令覆盖。
 - 运行时物理库账号已从全权限 `icc` 替换为 `jm_backend`：
   - 只授予 `srun4k.*` 上运行所需的读写、临时表、锁表、执行、视图、索引、创建和修改权限；
   - 不授予全局 SUPER、FILE、PROCESS、GRANT 或 DROP；

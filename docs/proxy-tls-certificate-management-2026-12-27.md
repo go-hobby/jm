@@ -30,7 +30,7 @@
 新增表：
 
 - `ss_config.cnf_tls_certificate`：证书名称、来源、证书/私钥/CA 路径、主题、签发者、SAN、SHA-256 指纹和有效期。
-- `ss_config.cnf_tls_setting`：只包含 3307 代理设置 `frontend_configured`、`frontend_certificate_id`、`frontend_allow_plaintext`、`frontend_min_version`。
+- `ss_config.cnf_tls_setting`：保存 3307 代理设置 `frontend_certificate_id`、`frontend_allow_plaintext`、`frontend_min_version`。历史列 `frontend_configured` 始终归一化为 1。
 
 新增根菜单和子权限：
 
@@ -60,15 +60,15 @@
 
 `modules/datasafe/host/tls.go` 只解析 3307 页面设置：
 
-- 页面未勾选“由页面管理 3307 TLS”时，继续使用 `JM_FRONTEND_TLS_CERT`、`JM_FRONTEND_TLS_KEY` 和 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT`。
-- 页面勾选后，启动时读取选中的证书文件并校验匹配关系和有效期，然后覆盖 3307 的证书、最低版本和明文开关。
+- 3307 始终由页面托管，不读取 `JM_FRONTEND_TLS_CERT`、`JM_FRONTEND_TLS_KEY`、`JM_FRONTEND_TLS_ALLOW_PLAINTEXT`，也不使用固定文件 `/etc/jm/tls/frontend.crt`。
+- 启动时读取页面选中的证书文件并校验匹配关系和有效期，然后设置 3307 的证书、最低版本和明文开关。
 - 页面配置为空证书时，3307 关闭 TLS 并允许明文客户端连接。
 - 修改证书或设置后需要重启统一服务进程，启动时自动加载，不新增后台证书热加载机制。
 - `8089` 始终由 `cmd/jm/runtime_support.go` 读取 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY`，页面设置不影响管理端监听。
 
 ### API
 
-- `GET /admin/tls`：返回证书列表、3307 设置和环境变量回退信息。
+- `GET /admin/tls`：返回证书列表和 3307 设置，不返回环境变量回退信息。
 - `POST /admin/tls/certificates`：`action=generate|upload|path`。
 - `PUT /admin/tls/settings`：保存 3307 的启用状态、当前证书、明文开关和最低 TLS 版本。
 - `DELETE /admin/tls/certificates?id=...`：删除未使用的证书。
@@ -107,7 +107,7 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 
 - 页面生成证书后保存配置并重启，3307 握手证书指纹切到新证书。
 - 最低版本设为 `TLSv1.3` 后，TLS 1.2 握手被拒绝，TLS 1.3 握手成功。
-- 再切换到 `/etc/jm/tls/frontend.crt`，3307 证书指纹随之切换。
+- 隔离测试中验证了在页面证书与指定路径证书之间切换。
 - 8089 在整个过程中始终使用 `/etc/jm/tls/datasafe.crt` 的指纹。
 - `GET /admin/tls` 不包含 management 字段。
 - 证书详情不包含私钥。
@@ -117,17 +117,18 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 ### 生产部署验证
 
 - 已部署二进制：`/srun3/bin/jm`
-- SHA-256：`6c5896cb5ef9136f541ec609a1aa776e4742f0e070167f9e3deb85aded946ce6`
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7a47b674aeedfb7a14eb087435c856d85a92d762b9d19930d8f7f032f6ea7795`
-- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-121335/`
+- SHA-256：`808e08415507f2e886265a0464a9fbeda38f83c3e43e5b5a22e7658a080ea273`
+- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `acd0f7b4c93cf850b2a19f573baa91d161d7be67aba24f6143aea3122e4528ab`
+- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-125039/`
 - 迁移版本 `202612270022_add_proxy_tls_configuration` 已应用。
-- 初始页面登记 `frontend-env-20261227`，来源为 `path`，路径为 `/etc/jm/tls/frontend.crt`，私钥为 `/etc/jm/tls/frontend.key`，CA 为 `/etc/jm/tls/ca.crt`。
-- 页面设置为 `frontend_configured=1`、`frontend_certificate_id=1`、`frontend_allow_plaintext=1`、`frontend_min_version=TLSv1.2`，与原环境行为一致。
+- 早期灰度记录 `frontend-env-20261227` 和测试记录已删除；当前证书 `frontend-proxy-20261227` 由内部 CA 在页面生成，保存在 `/etc/jm/tls/managed/`。
+- 当前页面设置为 `frontend_certificate_id=3`（升级后的实际自增 ID）、`frontend_allow_plaintext=1`、`frontend_min_version=TLSv1.2`。
 - 通过页面保存并调用服务重启接口，主进程 PID 从 `1273816` 变为 `1275741`。
-- 重启后 3307 证书指纹与 `/etc/jm/tls/frontend.crt` 一致，8089 证书指纹与 `/etc/jm/tls/datasafe.crt` 一致。
+- 重启后 3307 证书指纹与页面生成的证书一致，8089 证书指纹与 `/etc/jm/tls/datasafe.crt` 一致。
 - 嵌入前端资源 `TlsCertificates.abc1aaec.js` 返回 HTTP 200，页面已移除 8089 和 `/etc/jm/jm.env` 相关说明文案。
 - `/usr/local/sbin/jm-single-node-acceptance` 结果为 `summary pass=31 fail=0`。
 - `/srun3/bin/jm -check` 通过；启动校验模式会同时验证页面托管 3307 证书的匹配关系、有效期和最低 TLS 版本。
+- 3307 运行链路已移除 `JM_FRONTEND_TLS_*` 环境变量和 `/etc/jm/tls/frontend.crt` 文件，旧文件归档在 `/srun3/backup/jm-frontend-cert-retire-20261227-123138/`。
 
 ### 生产部署中额外修正
 
@@ -140,9 +141,6 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `JM_FRONTEND_TLS_CERT` | 空 | 页面未接管 3307 TLS 时的证书路径 |
-| `JM_FRONTEND_TLS_KEY` | 空 | 页面未接管 3307 TLS 时的私钥路径 |
-| `JM_FRONTEND_TLS_ALLOW_PLAINTEXT` | `false` | 页面未接管时的明文灰度开关 |
 | `JM_TLS_MANAGED_DIR` | `/etc/jm/tls/managed` | 页面生成或上传证书的保存目录 |
 | `JM_TLS_CA_CERT` | `/etc/jm/tls/ca.crt` | 页面生成证书使用的内部 CA 证书 |
 | `JM_TLS_CA_KEY` | `/etc/jm/tls/ca.key` | 页面生成证书使用的内部 CA 私钥 |

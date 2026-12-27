@@ -98,7 +98,7 @@ func TestProxyTLSAPICertificateLifecycle(t *testing.T) {
 	}
 
 	save, status := callTLSAPI(t, http.MethodPut, "/admin/tls/settings", map[string]any{
-		"frontend_configured": true, "frontend_certificate_id": first.ID,
+		"frontend_certificate_id":  first.ID,
 		"frontend_allow_plaintext": false, "frontend_min_version": "1.3",
 	}, handler.SaveSettings)
 	if status != http.StatusOK || save.Code != 200 {
@@ -136,8 +136,12 @@ func TestProxyTLSAPICertificateLifecycle(t *testing.T) {
 	if overviewData.List[0].KeyPath != "" || strings.Contains(string(overview.Data), "key_path") {
 		t.Fatalf("overview exposed private key path: %s", overview.Data)
 	}
-	if len(overviewData.Settings) != 4 {
+	if len(overviewData.Settings) != 3 {
 		t.Fatalf("overview settings should contain only MySQL proxy TLS fields: %#v", overviewData.Settings)
+	}
+	if strings.Contains(string(overview.Data), `"env"`) ||
+		strings.Contains(string(overview.Data), "JM_FRONTEND_TLS") {
+		t.Fatalf("overview still exposes environment fallback settings: %s", overview.Data)
 	}
 	if strings.Contains(strings.ToLower(string(overview.Data)), "management") {
 		t.Fatalf("overview contains DataSafe management listener settings: %s", overview.Data)
@@ -219,7 +223,7 @@ func TestProxyTLSAPICertificateLifecycle(t *testing.T) {
 	}
 
 	switchSave, status := callTLSAPI(t, http.MethodPut, "/admin/tls/settings", map[string]any{
-		"frontend_configured": true, "frontend_certificate_id": uploaded.ID,
+		"frontend_certificate_id":  uploaded.ID,
 		"frontend_allow_plaintext": true, "frontend_min_version": "TLSv1.2",
 	}, handler.SaveSettings)
 	if status != http.StatusOK || switchSave.Code != 200 {
@@ -259,7 +263,7 @@ func TestProxyTLSAPIRejectsInvalidInputs(t *testing.T) {
 	}
 
 	invalidVersion, status := callTLSAPI(t, http.MethodPut, "/admin/tls/settings", map[string]any{
-		"frontend_configured": true, "frontend_certificate_id": 0,
+		"frontend_certificate_id":  0,
 		"frontend_allow_plaintext": false, "frontend_min_version": "TLSv1.0",
 	}, handler.SaveSettings)
 	if status != http.StatusOK || invalidVersion.Code != 200 {

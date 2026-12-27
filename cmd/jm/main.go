@@ -64,9 +64,9 @@ func main() {
 	flag.StringVar(&opts.dataSafeKey, "datasafe-tls-key", envDefault("JM_DATASAFE_TLS_KEY", ""), "DataSafe management TLS private key")
 	flag.DurationVar(&opts.drain, "drain", 30*time.Second, "connection drain timeout")
 	flag.BoolVar(&opts.check, "check", false, "validate configuration and exit")
-	flag.StringVar(&opts.cert, "tls-cert", envDefault("JM_FRONTEND_TLS_CERT", ""), "frontend TLS certificate chain")
-	flag.StringVar(&opts.key, "tls-key", envDefault("JM_FRONTEND_TLS_KEY", ""), "frontend TLS private key")
-	flag.BoolVar(&opts.tlsAllowPlain, "tls-allow-plaintext", envBool("JM_FRONTEND_TLS_ALLOW_PLAINTEXT", false), "allow plaintext clients during frontend TLS rollout")
+	flag.StringVar(&opts.cert, "tls-cert", "", "deprecated; 3307 TLS certificate is configured in DataSafe")
+	flag.StringVar(&opts.key, "tls-key", "", "deprecated; 3307 TLS private key is configured in DataSafe")
+	flag.BoolVar(&opts.tlsAllowPlain, "tls-allow-plaintext", false, "deprecated; 3307 plaintext policy is configured in DataSafe")
 	flag.StringVar(&opts.database, "database", "", "migration logical database filter")
 	flag.StringVar(&opts.table, "table", "", "migration table filter")
 	flag.StringVar(&opts.backup, "backup", "", "migration backup JSONL path")
@@ -155,13 +155,11 @@ func runUnified(opts options) error {
 		return err
 	}
 	opts.frontendMinTLS = tlsSettings.FrontendMinVersion
-	if tlsSettings.FrontendManaged {
-		opts.cert = tlsSettings.FrontendCert
-		opts.key = tlsSettings.FrontendKey
-		opts.tlsAllowPlain = tlsSettings.FrontendAllowPlaintext
-		if opts.cert == "" {
-			opts.tlsAllowPlain = true
-		}
+	opts.cert = tlsSettings.FrontendCert
+	opts.key = tlsSettings.FrontendKey
+	opts.tlsAllowPlain = tlsSettings.FrontendAllowPlaintext
+	if opts.cert == "" {
+		opts.tlsAllowPlain = true
 	}
 	var security *tls.Config
 	if opts.cert != "" || opts.key != "" {

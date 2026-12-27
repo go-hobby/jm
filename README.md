@@ -77,8 +77,9 @@ bin/jm -mode restore -backup backup.jsonl
 - 启动、管理接口、代理认证和会话命令均校验授权码的机器绑定、签名与有效期。授权无效时管理端仍可用于更新授权码，代理拒绝连接，`/readyz` 返回 503，`/metrics` 暴露 `jm_license_valid` 和 `jm_license_rejections_total`。远程在线授权已关闭，不访问外部授权服务，命令热路径读取 5 秒本地校验缓存。
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。
 - 代理监听端口保存在 `ss_config.cnf_proxy_setting.proxy_port`，默认 `3307`，下次启动后生效。显式 `-listen host:port` 会覆盖配置端口，`-listen-host` 用于指定未设置 `-listen` 时的监听地址，systemd 默认使用 `0.0.0.0` 加配置端口。
-- MySQL 代理 `3307` 的 TLS 证书可在 DataSafe“证书与 TLS”页面生成、上传、指定服务器已有路径、切换、下载和配置最低 TLS 版本。修改后点击“保存并重启服务”生效。DataSafe 管理端 `8089` 不提供页面证书管理，继续只读取 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY`。详细说明见 [3307 代理 TLS 证书页面管理](docs/proxy-tls-certificate-management-2026-12-27.md)。
+- MySQL 代理 `3307` 的 TLS 完全由 DataSafe“证书与 TLS”页面托管，可生成、上传、指定服务器已有路径、切换、下载和配置最低 TLS 版本。修改后点击“保存并重启服务”生效。3307 不读取 `JM_FRONTEND_TLS_*`，也不使用固定证书 `/etc/jm/tls/frontend.crt`。DataSafe 管理端 `8089` 不提供页面证书管理，继续只读取 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY`。详细说明见 [3307 代理 TLS 证书页面管理](docs/proxy-tls-certificate-management-2026-12-27.md)。
 - MySQL 8.4 客户端兼容可通过 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 启用前端的 `caching_sha2_password` 握手，默认仍为 `mysql_native_password`。XA、服务端游标、多语句、多结果和存储过程已加入协议能力和矩阵测试，跨库语句与部分复杂聚合仍明确拒绝，见 [MySQL 8.4 与协议兼容性验证](docs/mysql84-compatibility-matrix-2026-12-27.md)。
+- 支持 ShardingSphere 风格 SQL HINT，例如 `/* SHARDINGSPHERE_HINT: ENCRYPT=false, MASK=false */ SELECT ...`，可按单条语句跳过加密改写或查询脱敏；预处理语句和多语句分别保存各自 HINT，详见 [SQL HINT](docs/sql-hint.md)。
 
 ## 请求与状态
 

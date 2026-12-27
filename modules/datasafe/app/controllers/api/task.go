@@ -10,8 +10,6 @@ import (
 	"data-safe/utils/gorm"
 	"data-safe/utils/response"
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -136,7 +134,6 @@ func (*Task) Details(c *gin.Context) {
 		StatusStr string `json:"status_str"`
 		Status    int8   `json:"status"`
 		CreatedAt int64  `json:"created_at"`
-		Sh        string `json:"sh"`
 		Address   string `json:"address"`
 	}
 	type Data struct {
@@ -154,13 +151,6 @@ func (*Task) Details(c *gin.Context) {
 	data.Errors = model.ListTaskErrors(task.TaskId)
 	if sourceErr == nil {
 		data.Task.Address = fmt.Sprintf("jdbc:%s://%s:%v/%s", cnfDataSource.Type, cnfDataSource.Ip, cnfDataSource.Port, cnfDataSource.Dbname)
-	}
-	if task.Type == 1 || task.Type == 2 {
-		if taskrunner.Available() {
-			data.Task.Sh = "由统一 jm 进程分批执行，无需外部 CLI"
-		} else {
-			data.Task.Sh = fmt.Sprintf("cd "+variable.Dir+"; ./srun4kEncryptionCli encryption --taskid %s", task.TaskId)
-		}
 	}
 	response.Success(c, consts.CurdStatusOkMsg, data)
 	return
@@ -239,62 +229,35 @@ func (*Task) Exec(c *gin.Context) {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源连接失败，错误已记录到任务日志", "")
 		return
 	}
-	if taskrunner.Available() {
-		now := time.Now().Unix()
-		result := variable.GormDb.Model(new(model.CnfTaskModel)).
-			Where("id = ? AND status IN ?", data.ID, []int8{model.TaskStatusPending, model.TaskStatusError}).
-			UpdateColumns(map[string]any{
-				"status": model.TaskStatusRunning, "prop": "0.00", "duration": 0, "updated_at": now,
-			})
-		if result.Error != nil || result.RowsAffected != 1 {
-			response.Fail(c, consts.ServerOccurredErrorCode, "任务状态已变化，无法启动", "")
-			return
-		}
-		spec := taskrunner.Spec{
-			ID: data.ID, TaskID: data.TaskId, Type: data.Type, DataSourceID: data.DataSourceId,
-			DataSourceName: cnfDataSource.Name, StrategyIDs: data.StrategyIds,
-		}
-		go runUnifiedBatchTask(data, spec)
-		response.Success(c, consts.CurdStatusOkMsg, nil)
-		return
-	}
-	cliPath := filepath.Join(variable.Dir, "srun4kEncryptionCli")
-	cmd := exec.Command(cliPath, "encryption", "--taskid", data.TaskId)
-	if err := cmd.Start(); err != nil {
+	if !taskrunner.Available() {
 		_ = model.RecordTaskError(
 			data.TaskId,
-			"任务进程",
-			"启动 srun4kEncryptionCli",
+			"任务执行器",
+			"启动统一任务执行器",
 			"",
-			err,
+			fmt.Errorf("统一任务执行器不可用"),
 		)
 		variable.GormDb.Model(new(model.CnfTaskModel)).
 			Where("id = ?", data.ID).
 			UpdateColumns(map[string]any{"status": model.TaskStatusError, "updated_at": time.Now().Unix()})
-		response.Fail(c, consts.ServerOccurredErrorCode, "任务执行程序启动失败，错误已记录到任务日志", "")
+		response.Fail(c, consts.ServerOccurredErrorCode, "统一任务执行器不可用，错误已记录到任务日志", "")
 		return
 	}
-	go func() {
-		if err := cmd.Wait(); err != nil {
-			var current model.CnfTaskModel
-			if variable.GormDb.First(&current, data.ID).Error == nil &&
-				current.Status == model.TaskStatusRunning {
-				_ = model.RecordTaskError(
-					data.TaskId,
-					"任务进程",
-					"执行 srun4kEncryptionCli",
-					"",
-					err,
-				)
-				variable.GormDb.Model(new(model.CnfTaskModel)).
-					Where("id = ? AND status = ?", data.ID, model.TaskStatusRunning).
-					UpdateColumns(map[string]any{
-						"status":     model.TaskStatusError,
-						"updated_at": time.Now().Unix(),
-					})
-			}
-		}
-	}()
+	now := time.Now().Unix()
+	result := variable.GormDb.Model(new(model.CnfTaskModel)).
+		Where("id = ? AND status IN ?", data.ID, []int8{model.TaskStatusPending, model.TaskStatusError}).
+		UpdateColumns(map[string]any{
+			"status": model.TaskStatusRunning, "prop": "0.00", "duration": 0, "updated_at": now,
+		})
+	if result.Error != nil || result.RowsAffected != 1 {
+		response.Fail(c, consts.ServerOccurredErrorCode, "任务状态已变化，无法启动", "")
+		return
+	}
+	spec := taskrunner.Spec{
+		ID: data.ID, TaskID: data.TaskId, Type: data.Type, DataSourceID: data.DataSourceId,
+		DataSourceName: cnfDataSource.Name, StrategyIDs: data.StrategyIds,
+	}
+	go runUnifiedBatchTask(data, spec)
 	response.Success(c, consts.CurdStatusOkMsg, nil)
 	return
 }

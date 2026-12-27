@@ -8,11 +8,9 @@ import (
 	"data-safe/app/tlsmanager"
 )
 
-// TLSRuntimeSettings is the runtime TLS configuration resolved from the page
-// settings. Managed=false means the legacy environment/CLI settings remain in
-// effect.
+// TLSRuntimeSettings is the runtime TLS configuration resolved from the page.
+// The MySQL proxy never falls back to process-level certificate variables.
 type TLSRuntimeSettings struct {
-	FrontendManaged        bool
 	FrontendCert           string
 	FrontendKey            string
 	FrontendAllowPlaintext bool
@@ -30,26 +28,23 @@ func LoadTLSRuntimeSettings() (TLSRuntimeSettings, error) {
 	result := TLSRuntimeSettings{
 		FrontendMinVersion: setting.FrontendMinVersion,
 	}
-	if setting.FrontendConfigured != 0 {
-		result.FrontendManaged = true
-		if setting.FrontendCertificateID > 0 {
-			cert, err := model.FindTLSCertificate(setting.FrontendCertificateID)
-			if err != nil {
-				return TLSRuntimeSettings{}, fmt.Errorf("load frontend TLS certificate: %w", err)
-			}
-			info, err := tlsmanager.ValidateFiles(cert.CertPath, cert.KeyPath, cert.CAPath)
-			if err != nil {
-				return TLSRuntimeSettings{}, fmt.Errorf("validate frontend TLS certificate %q: %w", cert.Name, err)
-			}
-			if tlsmanager.IsExpired(info) {
-				return TLSRuntimeSettings{}, fmt.Errorf("frontend TLS certificate %q is expired", cert.Name)
-			}
-			result.FrontendCert = cert.CertPath
-			result.FrontendKey = cert.KeyPath
-			result.FrontendAllowPlaintext = setting.FrontendAllowPlaintext != 0
-		} else {
-			result.FrontendAllowPlaintext = true
+	if setting.FrontendCertificateID > 0 {
+		cert, err := model.FindTLSCertificate(setting.FrontendCertificateID)
+		if err != nil {
+			return TLSRuntimeSettings{}, fmt.Errorf("load frontend TLS certificate: %w", err)
 		}
+		info, err := tlsmanager.ValidateFiles(cert.CertPath, cert.KeyPath, cert.CAPath)
+		if err != nil {
+			return TLSRuntimeSettings{}, fmt.Errorf("validate frontend TLS certificate %q: %w", cert.Name, err)
+		}
+		if tlsmanager.IsExpired(info) {
+			return TLSRuntimeSettings{}, fmt.Errorf("frontend TLS certificate %q is expired", cert.Name)
+		}
+		result.FrontendCert = cert.CertPath
+		result.FrontendKey = cert.KeyPath
+		result.FrontendAllowPlaintext = setting.FrontendAllowPlaintext != 0
+	} else {
+		result.FrontendAllowPlaintext = true
 	}
 	return result, nil
 }

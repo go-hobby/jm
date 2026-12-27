@@ -658,3 +658,33 @@
 - 更新 `deploy/single-node-acceptance.sh`，根据 `encrypt.conf` 自动验证 TLS 或 `DISABLED:0` 明文状态。
 - 最终检查：`@@have_ssl=DISABLED`、`@@require_secure_transport=0`、`Ssl_version` 为空、五个账号 `ssl_type` 为空；`srun-mariadb`、`srun-jm`、`srun3d`、`jm-mysqld-exporter` 均 `active`，`mysql_up 1`，`jm_errors_total=0`，单机验收 `summary pass=31 fail=0`。
 - `3506` 关闭 TLS 的回滚材料位于 `/srun3/backup/jm-mariadb-tls-off-20261227-121434/`，详细步骤见 [mariadb-3506-close-tls-2026-12-27.md](mariadb-3506-close-tls-2026-12-27.md)。
+
+### 3307 TLS 页面独占、icc 解锁、任务页与字段备注
+
+- 3307 TLS 改为页面唯一配置入口：`LoadTLSRuntimeSettings` 始终读取 `cnf_tls_setting` 与 `cnf_tls_certificate`，不读取 `JM_FRONTEND_TLS_CERT`、`JM_FRONTEND_TLS_KEY`、`JM_FRONTEND_TLS_ALLOW_PLAINTEXT`。
+- 前端删除“由页面管理”开关与环境变量回退面板，API 不再返回 `env` 字段；新增迁移 `202612270023_enforce_page_managed_proxy_tls`。
+- 在页面生成新证书 `frontend-proxy-20261227`（内部 CA 签发，SAN 包含 `192.168.0.34`、`127.0.0.1`、`localhost`、`jm`），切换到该证书并删除旧 `frontend-env-20261227` 与 `test` 记录。
+- `/etc/jm/jm.env` 移除全部 `JM_FRONTEND_TLS_*`，删除 `/etc/jm/tls/frontend.crt`、私钥、CSR 和扩展文件；归档目录 `/srun3/backup/jm-frontend-cert-retire-20261227-123138/`。重启和 `jm -check` 均确认不依赖旧环境变量或文件。
+- 8089 管理端继续只使用 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT`、`JM_DATASAFE_TLS_KEY`，证书指纹保持不变。
+- 按用户明确要求解锁物理 `icc@%`，主机范围为 `%`，实测可经 `192.168.0.34:3506` 明文登录；该账号保留全局高权限，形成直连入口，安全风险已记录到 production-hardening。
+- 单机验收脚本更新为验证 `icc` 未锁定且存在 `icc@%`，并动态读取当前 3307 页面证书检查 30 天有效期。
+- 优化任务详情页：移除 shell 脚本字段和“无需外部 CLI”实现文案，改为状态卡、进度百分比、任务 ID、创建时间、数据源与字段详情布局；修复进度值 0–100 到进度条 0–1 的显示换算。
+- 任务详情 API 不再返回 `sh`，`Task.Exec` 移除 `srun4kEncryptionCli` 外部 CLI 回退，统一任务执行器不可用时直接记录错误并返回。
+- 新增迁移 `202612270024_add_schema_column_comments`，集中为 22 张自建表全部字段补充中文备注；`createTableIfMissing` 对新表自动应用备注，审计表由 `ensureAuditColumns` 补齐。
+- 生产检查 `information_schema.COLUMNS`：22 张表所有字段 `COLUMN_COMMENT` 非空，缺失备注字段数为 0。
+- 更新 `deploy/backup-mariadb-encrypted.sh`、`deploy/single-node-acceptance.sh` 和监控 exporter 配置，适配 3506 明文、动态 3307 证书及 icc 开放策略。
+- 该次生产二进制 SHA-256 `ac4ce19a735c3a1b97336ec5af1d0c4080186da12116597c90d8f0cf179f0bca`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-124250/`。
+- 该次安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `ed951bf3da2d0304ef64be8165fae0daaddfb54dbbbb45dbef3a35cbea7e6da0`，已同步目标机并通过外层校验。
+- 新增文档：[schema-column-comments-2026-12-27.md](schema-column-comments-2026-12-27.md)。
+
+### SQL HINT 按语句控制加密与脱敏
+
+- 新增 `internal/engine/hint.go`，解析并移除 `/* SHARDINGSPHERE_HINT: ... */` 及 Java 别名 `/* ShardingSphere hint: ... */`，原 SQL 审计保留 HINT，发送后端 SQL 移除控制注释。
+- 支持 `ENCRYPT=true|false`、`MASK=true|false`、`ENCRYPT_ENABLED`、`MASK_ENABLED` 和 Java 兼容的 `SKIP_SQL_REWRITE=true`；非法布尔值直接拒绝。
+- HINT 只作用于当前语句；多语句逐条解析，预处理语句在 prepare 时保存策略，服务端游标复用预处理字段标志。
+- `ENCRYPT=false` 跳过当前语句的密码改写、密文列映射和加密审计值配对；`MASK=false` 跳过结果脱敏并保留解密。支持 `ENCRYPT=false, MASK=false` 组合原样访问物理列。
+- 新增引擎/行转换单测，覆盖默认行为、两类关闭开关、Java 别名、字符串内伪 HINT 和非法值。
+- 兼容矩阵新增 `hint_skip_encrypt`、`hint_skip_mask`；真实隔离代理结果均为 `pass=1 limit=0 fail=0`，确认分别返回物理密文和未脱敏邮箱。
+- 最终生产二进制 SHA-256 `808e08415507f2e886265a0464a9fbeda38f83c3e43e5b5a22e7658a080ea273`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-125039/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `acd0f7b4c93cf850b2a19f573baa91d161d7be67aba24f6143aea3122e4528ab`，已同步目标机并通过校验。
+- 使用说明见 [sql-hint.md](sql-hint.md)。

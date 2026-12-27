@@ -340,7 +340,7 @@ func seedProxyTLSConfiguration(db *gorm.DB) error {
 	}
 	if settingCount == 0 {
 		if err := db.Create(&cnfTLSSetting{
-			ID: 1, FrontendMinVersion: "TLSv1.2",
+			ID: 1, FrontendConfigured: 1, FrontendMinVersion: "TLSv1.2",
 			UpdatedAt: time.Now().Unix(),
 		}).Error; err != nil {
 			return fmt.Errorf("create default TLS setting: %w", err)

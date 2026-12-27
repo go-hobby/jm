@@ -37,7 +37,7 @@ func (*CnfTLSCertificateModel) TableName() string { return "cnf_tls_certificate"
 
 type CnfTLSSettingModel struct {
 	ID                     int64  `json:"id" gorm:"column:id;primaryKey"`
-	FrontendConfigured     int8   `json:"frontend_configured" gorm:"column:frontend_configured;not null;default:0"`
+	FrontendConfigured     int8   `json:"frontend_configured" gorm:"column:frontend_configured;not null;default:1"`
 	FrontendCertificateID  int64  `json:"frontend_certificate_id" gorm:"column:frontend_certificate_id;not null;default:0"`
 	FrontendAllowPlaintext int8   `json:"frontend_allow_plaintext" gorm:"column:frontend_allow_plaintext;not null;default:0"`
 	FrontendMinVersion     string `json:"frontend_min_version" gorm:"column:frontend_min_version;size:16;not null;default:'TLSv1.2'"`
@@ -49,6 +49,7 @@ func (*CnfTLSSettingModel) TableName() string { return "cnf_tls_setting" }
 func DefaultTLSSetting() CnfTLSSettingModel {
 	return CnfTLSSettingModel{
 		ID:                 1,
+		FrontendConfigured: 1,
 		FrontendMinVersion: DefaultTLSMinVersion,
 	}
 }
@@ -74,9 +75,9 @@ func LoadTLSSetting() (CnfTLSSettingModel, error) {
 	if err != nil {
 		return result, err
 	}
-	if stored.FrontendConfigured != 0 {
-		stored.FrontendConfigured = 1
-	}
+	// 3307 TLS is always managed by the page. Keep the legacy column at 1 so
+	// upgraded installations never fall back to process-level certificate paths.
+	stored.FrontendConfigured = 1
 	if stored.FrontendAllowPlaintext != 0 {
 		stored.FrontendAllowPlaintext = 1
 	}
@@ -86,14 +87,12 @@ func LoadTLSSetting() (CnfTLSSettingModel, error) {
 
 func SaveTLSSetting(setting CnfTLSSettingModel) error {
 	setting.ID = 1
-	if setting.FrontendConfigured != 0 {
-		setting.FrontendConfigured = 1
-	}
+	setting.FrontendConfigured = 1
 	if setting.FrontendAllowPlaintext != 0 {
 		setting.FrontendAllowPlaintext = 1
 	}
 	setting.FrontendMinVersion = NormalizeTLSVersion(setting.FrontendMinVersion)
-	if setting.FrontendConfigured != 0 && setting.FrontendCertificateID > 0 {
+	if setting.FrontendCertificateID > 0 {
 		cert, err := FindTLSCertificate(setting.FrontendCertificateID)
 		if err != nil {
 			return errors.New("前端 TLS 证书不存在")
@@ -102,7 +101,7 @@ func SaveTLSSetting(setting CnfTLSSettingModel) error {
 			return errors.New("前端 TLS 证书已过期")
 		}
 	}
-	if setting.FrontendConfigured != 0 && setting.FrontendCertificateID == 0 {
+	if setting.FrontendCertificateID == 0 {
 		setting.FrontendAllowPlaintext = 1
 	}
 	setting.UpdatedAt = time.Now().Unix()

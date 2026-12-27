@@ -119,7 +119,7 @@ MySQL 代理默认地址：`服务器地址:3307`。
 
 ### 3307 代理 TLS 证书管理
 
-“审计与运行 → 证书与 TLS”只管理 MySQL 代理 `3307` 的传输证书。DataSafe 管理端 `8089` 的证书继续由 `/etc/jm/jm.env` 和 systemd 启动参数控制，页面不会修改 8089。
+“审计与运行 → 证书与 TLS”是 MySQL 代理 `3307` 传输证书的唯一配置入口，不读取 `JM_FRONTEND_TLS_*`，也不使用固定文件 `/etc/jm/tls/frontend.crt`。DataSafe 管理端 `8089` 的证书继续由 `/etc/jm/jm.env` 和 systemd 启动参数控制，页面不会修改 8089。
 
 可执行操作：
 
@@ -247,9 +247,6 @@ curl -v http://127.0.0.1:9307/readyz
 | `JM_TLS_CA_CERT` | `/etc/jm/tls/ca.crt` | 页面生成 3307 证书使用的内部 CA 证书 |
 | `JM_TLS_CA_KEY` | `/etc/jm/tls/ca.key` | 页面生成 3307 证书使用的内部 CA 私钥 |
 | `JM_FRONTEND_AUTH_PLUGIN` | `mysql_native_password` | 设为 `caching_sha2` 时启用前端 `caching_sha2_password` 握手 |
-| `JM_FRONTEND_TLS_CERT` | 空 | 页面未接管 3307 TLS 时的证书路径 |
-| `JM_FRONTEND_TLS_KEY` | 空 | 页面未接管 3307 TLS 时的私钥路径 |
-| `JM_FRONTEND_TLS_ALLOW_PLAINTEXT` | `false` | 页面未接管 3307 TLS 时是否允许明文 |
 | `JM_DATASAFE_TLS_CERT` | 空 | 8089 管理端证书，仅由 `/etc/jm/jm.env` 或启动参数控制 |
 | `JM_DATASAFE_TLS_KEY` | 空 | 8089 管理端私钥，仅由 `/etc/jm/jm.env` 或启动参数控制 |
 | `JM_PPROF_MUTEX_FRACTION` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的互斥锁采样率 |

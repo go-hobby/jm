@@ -60,19 +60,21 @@
 
 ### T3 清理遗留 `icc` 与直连配置
 
-状态：进行中，物理账号已锁定，等待稳定观察后删除
+状态：按用户要求重新开放物理 `icc@%` 任意地址访问
 
 - [x] 扫描 `/srun3`、`/opt/srun4-mgr-microservice` 和容器实际环境中的 `3506`、`icc`
 - [x] 把仍生效的控制面、备份、脚本和容器连接切换到 `3307` 或独立低权限账号
 - [x] 证明所有业务连接均进入 `jm`
 - [x] 锁定物理库 `icc`，观察并确认可回滚
-- [ ] 在稳定观察后删除物理库 `icc`
+- [x] 2026-12-27 按用户要求解锁 `icc@%`，允许任意地址直连 `3506`
+- [ ] 删除物理库 `icc`（用户要求保留任意地址直连，暂不执行）
 
 验收证据：
 
 - 13 个微服务容器已重建，实际 `DATABASE__PRIMARY__PORT` 全部为 `3307`，全部业务容器健康。
 - WebCron 和接口服务 XML 已改用代理端口及代理认证账号。
-- 物理 `icc` 登录已拒绝，代理逻辑账号 `icc` 仍能查询 `users` 43,790 行。
+- 物理 `icc@%` 曾锁定观察；2026-12-27 按用户要求解锁，主机范围为 `%`，已实测可通过 `192.168.0.34:3506` 明文登录。
+- 代理逻辑账号 `icc` 仍通过 `3307` 使用，两套入口当前同时可用；物理 `icc@%` 为高权限账号，应通过防火墙控制来源。
 - MariaDB 进程列表中业务连接只使用 `jm_backend`，`icc` 为 0。
 - MariaDB 和 16382 Redis 已恢复为由各自独立 systemd 服务托管，不再由 `srun3d` 启停。
 - 本机 `root@localhost` 已改为 `unix_socket OR mysql_native_password` 双重认证，操作系统 root 可无口令套接字登录，随机口令保留为受保护回退。
@@ -107,6 +109,7 @@
 - [ ] 原生服务待厂商或源码支持后启用客户端 TLS
 - [x] 验证证书校验、主机名校验和 PHP 运行时错误场景
 - [x] 3307 代理 TLS 支持页面生成、上传、指定路径、切换证书、最低版本和明文灰度
+- [x] 3307 不再读取 `JM_FRONTEND_TLS_*`，也不使用 `/etc/jm/tls/frontend.crt`；页面是唯一配置入口
 - [x] 8089 管理端证书只保留 `/etc/jm/jm.env` 和启动参数控制，页面不接管
 - [ ] 全部迁移后切换为强制 TLS/mTLS
 
@@ -118,7 +121,7 @@
 - 全部客户端迁移前保持 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`。
 - Go 微服务源码已由用户明确排除出本轮检查、修改和测试范围。现有部署继续以运行态健康、3307 连接和监控验证；由于二进制仍使用明文 DSN，当前不能强制全量前端 TLS。
 - 原生 `srun3d` 二进制没有发现客户端 TLS 参数，仍需源码或厂商支持。
-- 3307 页面管理已在生产启用并登记 `/etc/jm/tls/frontend.crt`，8089 证书指纹在页面切换和重启后保持不变。详见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md)。
+- 3307 页面当前使用内部 CA 新签发的 `frontend-proxy-20261227`，保存在 `/etc/jm/tls/managed/`；旧 `frontend-env-20261227` 与固定文件 `/etc/jm/tls/frontend.crt` 已退役。8089 证书指纹在页面切换和重启后保持不变。详见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md)。
 - 详细客户端矩阵和后续改造要求见 [frontend-tls.md](frontend-tls.md)。
 
 ### T6 监控与真实告警
@@ -225,7 +228,7 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`6c5896cb5ef9136f541ec609a1aa776e4742f0e070167f9e3deb85aded946ce6`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-121335/`
+- 当前部署最终版本 SHA-256：`808e08415507f2e886265a0464a9fbeda38f83c3e43e5b5a22e7658a080ea273`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-125039/`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
