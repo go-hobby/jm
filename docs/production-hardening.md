@@ -13,15 +13,12 @@
 
 ## 数据库 TLS 与最小权限
 
-- MariaDB 版本 11.3.2，启用 `/etc/jm/tls/mariadb.crt` 服务端证书。
-- `have_ssl=YES`，客户端实测 `Ssl_version=TLSv1.3`。
-- `require_secure_transport=ON`，非 TLS 连接返回 `ERROR 3159`。
-- DataSafe 配置库 `encrypt.conf` 已配置 `mysql_tls_ca_file` 和 `mysql_tls_version`。
-- DataSafe 数据源 `srun4k` 的 `ca_path` 已配置为 `/etc/jm/tls/ca.crt`，`mysql_tls_version=TLSv1.2`。
+- MariaDB 版本 11.3.2。2026-12-27 按用户要求关闭 `3506` TLS，当前 `have_ssl=DISABLED`、`require_secure_transport=0`，证书文件和 `3307`/`8089` TLS 保持不变。
+- `jm_control`、`jm_audit`、`jm_backup`、`jm_backend`、`jm_monitor` 已改为 `REQUIRE NONE`，`encrypt.conf`、`JM_SQL_AUDIT_DSN` 和 `srun4k` 数据源已切为明文连接，详见 [mariadb-3506-close-tls-2026-12-27.md](mariadb-3506-close-tls-2026-12-27.md)。
 - 运行时物理库账号已从全权限 `icc` 替换为 `jm_backend`：
   - 只授予 `srun4k.*` 上运行所需的读写、临时表、锁表、执行、视图、索引、创建和修改权限；
   - 不授予全局 SUPER、FILE、PROCESS、GRANT 或 DROP；
-  - 账号配置为 `REQUIRE SSL`。
+  - 账号当前为 `REQUIRE NONE`，恢复 TLS 时需按回滚步骤重新启用 `REQUIRE SSL`。
 - `icc` 继续保留给 DataSafe 控制库迁移和运维备份使用，密码只保存在受保护配置文件和控制库中。
 - `srun-mariadb.service` 与 `srun-jm.service` 均由 systemd 托管并开机启动，分别配置失败自动重启。
 

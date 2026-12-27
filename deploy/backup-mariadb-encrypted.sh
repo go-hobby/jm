@@ -55,15 +55,21 @@ checksum="$encrypted.sha256"
 
 backup_password="$(<"$backup_password_file")"
 export MYSQL_PWD="$backup_password"
+backup_tls_args=()
+if [[ -n "${mysql_tls_ca_file:-}" ]]; then
+  backup_tls_args+=(
+    --ssl
+    "--ssl-ca=${mysql_tls_ca_file}"
+    --ssl-verify-server-cert
+  )
+fi
 /srun3/mysql/bin/mariabackup --backup \
   --target-dir="$physical_dir" \
   --host="$hostname" \
   --port="$port" \
   --protocol=tcp \
   --user="$backup_user" \
-  --ssl \
-  --ssl-ca=/etc/jm/tls/ca.crt \
-  --ssl-verify-server-cert \
+  "${backup_tls_args[@]}" \
   --parallel=4 >/dev/null 2>&1
 /srun3/mysql/bin/mariabackup --prepare --target-dir="$physical_dir" >/dev/null 2>&1
 

@@ -51,18 +51,38 @@ check_equal "datasafe-https" "200" "$(
 )"
 
 control_password="$(cat /etc/jm/db-accounts/jm_control.password)"
-tls_version="$(
-  MYSQL_PWD="$control_password" /srun3/mysql/bin/mariadb \
-    --protocol=tcp -h127.0.0.1 -P3506 -ujm_control \
-    --ssl --ssl-ca=/etc/jm/tls/ca.crt --ssl-verify-server-cert \
-    -NBe "SHOW STATUS LIKE 'Ssl_version'" 2>/dev/null | awk '{print $2}'
-)"
-check_equal "mariadb-tls" "TLSv1.3" "$tls_version"
+encrypt_conf="${JM_ENCRYPT_CONF:-/srun3/etc/srun4k-encryption/encrypt.conf}"
+mysql_tls_ca_file="$(sed -n 's/^[[:space:]]*mysql_tls_ca_file="\([^"]*\)".*/\1/p' "$encrypt_conf" 2>/dev/null | tail -1 || true)"
+control_tls_args=(--skip-ssl)
+if [[ -n "$mysql_tls_ca_file" ]]; then
+  control_tls_args=(
+    --ssl
+    "--ssl-ca=$mysql_tls_ca_file"
+    --ssl-verify-server-cert
+  )
+fi
+if [[ -n "$mysql_tls_ca_file" ]]; then
+  tls_version="$(
+    MYSQL_PWD="$control_password" /srun3/mysql/bin/mariadb \
+      --protocol=tcp -h127.0.0.1 -P3506 -ujm_control \
+      "${control_tls_args[@]}" \
+      -NBe "SHOW STATUS LIKE 'Ssl_version'" 2>/dev/null | awk '{print $2}'
+  )"
+  check_equal "mariadb-tls" "TLSv1.3" "$tls_version"
+else
+  tls_state="$(
+    MYSQL_PWD="$control_password" /srun3/mysql/bin/mariadb \
+      --protocol=tcp -h127.0.0.1 -P3506 -ujm_control \
+      "${control_tls_args[@]}" \
+      -NBe "SELECT CONCAT(@@have_ssl,':',IF(@@require_secure_transport=0,'0','1'))" 2>/dev/null
+  )"
+  check_equal "mariadb-tls" "DISABLED:0" "$tls_state"
+fi
 
 audit_plain="$(
   MYSQL_PWD="$control_password" /srun3/mysql/bin/mariadb \
     --protocol=tcp -h127.0.0.1 -P3506 -ujm_control \
-    --ssl --ssl-ca=/etc/jm/tls/ca.crt --ssl-verify-server-cert \
+    "${control_tls_args[@]}" \
     -NBe "SELECT COALESCE(SUM(original_sql<>'' AND original_sql NOT LIKE 'enc:v1:%'),0)+COALESCE(SUM(executed_sql<>'' AND executed_sql NOT LIKE 'enc:v1:%'),0) FROM ss_config.jm_sql_audit" \
     2>/dev/null
 )"

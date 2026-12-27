@@ -645,3 +645,16 @@
 - 目标机部署新二进制 SHA-256 `f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`。
 - 部署后 `TlsCertificates.abc1aaec.js` 返回 HTTP 200，资源中确认不包含 `8089` 和 `/etc/jm/jm.env`，服务为 `active` 且 `/readyz=ready`。
 - 安装包更新为 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`，已同步到目标机并完成外层校验。
+
+### 证书导航图标修复与 3506 关闭 TLS
+
+- “证书与 TLS”导航图标原使用不存在的 `ion-lock-closed`，已改为 Ionicons v4 支持的 `ion-lock`。
+- 重新构建前端并部署新二进制，SHA-256 `6c5896cb5ef9136f541ec609a1aa776e4742f0e070167f9e3deb85aded946ce6`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-121335/`。
+- 同步安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7a47b674aeedfb7a14eb087435c856d85a92d762b9d19930d8f7f032f6ea7795`。
+- 按用户要求关闭 `192.168.0.34:3506` 的 MariaDB TLS：注释服务端证书项、`require-secure-transport=OFF`，五个运行账号改为 `REQUIRE NONE`。
+- `/srun3/etc/srun4k-encryption/encrypt.conf` 和 `ss_config.cnf_data_source` 已清除 TLS 配置；`/etc/jm/jm.env` 的 `JM_SQL_AUDIT_DSN` 移除 `tls=true`。
+- 首次关闭后 `jm` 因审计 DSN 仍带 `tls=true` 启动失败，移除该参数后恢复；`mysqld_exporter` 的 `tls=false` 仍被识别为请求 TLS，最终删除 `tls` 项并保留空 `[client]` 节后恢复 `mysql_up 1`。
+- 更新 `deploy/backup-mariadb-encrypted.sh`，根据 `encrypt.conf` 是否配置 CA 自动选择 `mariabackup` 的 TLS 或明文参数；临时加密备份实测成功并通过 SHA-256 校验。
+- 更新 `deploy/single-node-acceptance.sh`，根据 `encrypt.conf` 自动验证 TLS 或 `DISABLED:0` 明文状态。
+- 最终检查：`@@have_ssl=DISABLED`、`@@require_secure_transport=0`、`Ssl_version` 为空、五个账号 `ssl_type` 为空；`srun-mariadb`、`srun-jm`、`srun3d`、`jm-mysqld-exporter` 均 `active`，`mysql_up 1`，`jm_errors_total=0`，单机验收 `summary pass=31 fail=0`。
+- `3506` 关闭 TLS 的回滚材料位于 `/srun3/backup/jm-mariadb-tls-off-20261227-121434/`，详细步骤见 [mariadb-3506-close-tls-2026-12-27.md](mariadb-3506-close-tls-2026-12-27.md)。

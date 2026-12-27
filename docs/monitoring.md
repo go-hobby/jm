@@ -23,7 +23,7 @@ Prometheus:9090 -> Alertmanager:9093 -> 受限 SSH 轮询 -> macOS 通知
 | Alertmanager | 0.26.0 | 告警分组、抑制和活动告警 API |
 | node_exporter | 1.7.0 | CPU、内存、磁盘、文件系统和文本指标 |
 | blackbox_exporter | 0.24.0 | `/readyz`、DataSafe HTTPS 和证书到期探测 |
-| mysqld_exporter | 0.17.1 | MariaDB 状态与连接探测，强制 TLS |
+| mysqld_exporter | 0.17.1 | MariaDB 状态与连接探测，当前跟随 `3506` 明文配置 |
 | redis_exporter | 1.67.0 | Redis 16382 状态探测 |
 
 MariaDB exporter 使用独立 `jm_monitor` 账号，只拥有 `PROCESS`、`REPLICATION CLIENT` 和 `performance_schema.*` 查询权限，密码通过 systemd 环境文件提供。

@@ -117,9 +117,9 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 ### 生产部署验证
 
 - 已部署二进制：`/srun3/bin/jm`
-- SHA-256：`f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`
-- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`
+- SHA-256：`6c5896cb5ef9136f541ec609a1aa776e4742f0e070167f9e3deb85aded946ce6`
+- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7a47b674aeedfb7a14eb087435c856d85a92d762b9d19930d8f7f032f6ea7795`
+- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-121335/`
 - 迁移版本 `202612270022_add_proxy_tls_configuration` 已应用。
 - 初始页面登记 `frontend-env-20261227`，来源为 `path`，路径为 `/etc/jm/tls/frontend.crt`，私钥为 `/etc/jm/tls/frontend.key`，CA 为 `/etc/jm/tls/ca.crt`。
 - 页面设置为 `frontend_configured=1`、`frontend_certificate_id=1`、`frontend_allow_plaintext=1`、`frontend_min_version=TLSv1.2`，与原环境行为一致。
