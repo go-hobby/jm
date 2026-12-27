@@ -2,6 +2,19 @@
 
 日期：2026-12-25
 
+## 2026-12-27 SQL 审计表结构拆分与查询优化部署
+
+- 解决 SQL 审计 72 万余行宽表搜索 `192` 导致 30 秒超时、页面持续转圈的问题。
+- 将 `jm_sql_audit` 拆为元数据表与 `jm_sql_audit_content` 正文表；元数据表平均行宽从约 578 字节降到 218 字节，搜索改走覆盖索引。
+- 生产迁移使用受保护 root socket 维护连接执行 `-mode migrate-audit-schema`，耗时 116 秒；首次因 `jm_audit` 缺少新表 CREATE 权限失败并已恢复旧服务，旧表未改动。
+- 备份目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/` 包含旧二进制、`jm.env`、原表结构、152 MB 压缩 `jm_sql_audit` 备份。
+- 迁移后已为 `jm_audit` 授予 `jm_sql_audit_content` 表级运行权限，并更新 `/usr/local/sbin/jm-single-node-acceptance` 查询正文表。
+- 生产 API 实测：默认列表 `2.731 s → 0.131 s`，搜索 `192` `30.007 s 超时 → 0.526 s`，成功率筛选 `6.520 s → 0.125 s`，操作筛选 `1.834 s → 0.087 s`。
+- 生产二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `5b668fd216818c41cf278c1e5fbc4dd152354aee56481e51fc77805fa398bb54`，已同步目标机并完成校验。
+- 单机验收 `summary pass=31 fail=0`；错误 0、审计丢弃 0、补偿文件 0。
+- 详细记录见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。
+
 ## 2026-12-27 新增字段下拉列表滚动修复部署
 
 - 修复“新增字段”弹窗字段下拉列表无法滚动的问题：将 `q-select` 的旧 `:menu-props` 改为 Quasar 2.16 支持的 `popup-content-class`、`popup-content-style`、`menu-anchor`、`menu-self`。

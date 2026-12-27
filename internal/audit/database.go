@@ -31,6 +31,7 @@ const maxAuditWriteTimeout = 5 * time.Minute
 var openSpoolFile = os.OpenFile
 
 type SQLRecord struct {
+	RecordID       int64 `json:"record_id,omitempty"`
 	Timestamp      time.Time
 	Username       string
 	ClientIP       string
@@ -104,6 +105,7 @@ type DatabaseWriter struct {
 	spoolMu          sync.Mutex
 	clickHouse       *clickhouse.Client
 	clickHouseLastID atomic.Uint64
+	sqlAuditLastID   atomic.Int64
 	writers          int
 	writeTimeout     time.Duration
 }
@@ -154,58 +156,9 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db.Close()
 		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_REQUIRE_ENCRYPTION=1")
 	}
-	for _, statement := range []string{
-		`CREATE TABLE IF NOT EXISTS jm_sql_audit (
-			id BIGINT AUTO_INCREMENT PRIMARY KEY,
-			created_at DATETIME(6) NOT NULL,
-			username VARCHAR(128) NOT NULL,
-			client_ip VARCHAR(64) NOT NULL,
-			transaction_id VARCHAR(64) NOT NULL DEFAULT '',
-			transaction_seq INT NOT NULL DEFAULT 0,
-			database_name VARCHAR(128) NOT NULL,
-			command VARCHAR(32) NOT NULL,
-			operation VARCHAR(16) NOT NULL DEFAULT '',
-			technical TINYINT(1) NOT NULL DEFAULT 0,
-			original_sql MEDIUMTEXT NOT NULL,
-			executed_sql MEDIUMTEXT NOT NULL,
-			success TINYINT(1) NOT NULL,
-			error_message VARCHAR(512) NOT NULL DEFAULT '',
-			duration_us BIGINT NOT NULL,
-			affected_rows BIGINT NOT NULL DEFAULT 0,
-			result_rows BIGINT NOT NULL DEFAULT 0,
-			process_pid BIGINT NOT NULL DEFAULT 0,
-			process_name VARCHAR(128) NOT NULL DEFAULT '',
-			process_exe VARCHAR(512) NOT NULL DEFAULT '',
-			process_command VARCHAR(1024) NOT NULL DEFAULT '',
-			KEY idx_jm_sql_audit_time (created_at),
-			KEY idx_jm_sql_audit_transaction (transaction_id, transaction_seq)
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-		`CREATE TABLE IF NOT EXISTS jm_encrypt_audit (
-			id BIGINT AUTO_INCREMENT PRIMARY KEY,
-			created_at DATETIME(6) NOT NULL,
-			username VARCHAR(128) NOT NULL,
-			client_ip VARCHAR(64) NOT NULL,
-			database_name VARCHAR(128) NOT NULL,
-			schema_name VARCHAR(128) NOT NULL,
-			table_name VARCHAR(128) NOT NULL,
-			logical_column VARCHAR(128) NOT NULL,
-			physical_column VARCHAR(128) NOT NULL,
-			algorithm VARCHAR(64) NOT NULL,
-			algorithm_id VARCHAR(64) NOT NULL,
-			operation VARCHAR(16) NOT NULL,
-			value_count BIGINT NOT NULL,
-			primary_key TEXT NOT NULL,
-			plain_value LONGTEXT NOT NULL,
-			cipher_value LONGTEXT NOT NULL,
-			value_hash CHAR(64) NOT NULL,
-			UNIQUE KEY uniq_jm_encrypt_audit_value (database_name(64), table_name(64), primary_key(128), logical_column(64), algorithm_id(32), value_hash),
-			KEY idx_jm_encrypt_audit_time (created_at)
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("create audit table: %w", err)
-		}
+	if err := ensureAuditTables(ctx, db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if err := ensureAuditColumns(ctx, db); err != nil {
 		db.Close()
@@ -245,6 +198,14 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention, writers: writers, writeTimeout: writeTimeout,
 	}
+	if clickHouseClient == nil {
+		var maxID int64
+		if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM jm_sql_audit").Scan(&maxID); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("read current SQL audit id: %w", err)
+		}
+		writer.sqlAuditLastID.Store(maxID)
+	}
 	if clickHouseClient != nil {
 		writer.clickHouse = clickHouseClient
 		if err := ensureClickHouseSQLAuditTable(ctx, clickHouseClient, auditRetentionDaysFromEnv()); err != nil {
@@ -267,6 +228,29 @@ func (w *DatabaseWriter) encryptSQLText(value string) (string, error) {
 		return value, nil
 	}
 	return w.cipher.encrypt(value)
+}
+
+// nextSQLAuditID assigns a time-ordered monotonic id in the MySQL writer so the
+// metadata row and SQL content row can be written in one transaction without
+// relying on auto-increment values being contiguous across concurrent writers.
+func (w *DatabaseWriter) nextSQLAuditID(timestamp time.Time) int64 {
+	if timestamp.IsZero() {
+		timestamp = time.Now().UTC()
+	}
+	base := timestamp.UTC().UnixMicro()
+	if base <= 0 {
+		base = time.Now().UTC().UnixMicro()
+	}
+	for {
+		last := w.sqlAuditLastID.Load()
+		candidate := base
+		if candidate <= last {
+			candidate = last + 1
+		}
+		if w.sqlAuditLastID.CompareAndSwap(last, candidate) {
+			return candidate
+		}
+	}
 }
 
 func auditRetentionFromEnv() time.Duration {
@@ -301,6 +285,8 @@ func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
 	}
 	if w.clickHouse != nil && record.ClickHouseID == 0 {
 		record.ClickHouseID = w.nextClickHouseID(record.Timestamp)
+	} else if w.clickHouse == nil && record.RecordID == 0 {
+		record.RecordID = w.nextSQLAuditID(record.Timestamp)
 	}
 	select {
 	case w.queue <- databaseEnvelope{SQL: &record}:
@@ -474,7 +460,14 @@ func (w *DatabaseWriter) runCleanup(stop <-chan struct{}) {
 	if w.retention <= 0 || w.db == nil {
 		return
 	}
-	w.cleanupExpired()
+	initial := time.NewTimer(time.Second)
+	defer initial.Stop()
+	select {
+	case <-stop:
+		return
+	case <-initial.C:
+		w.cleanupExpired()
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -489,25 +482,68 @@ func (w *DatabaseWriter) runCleanup(stop <-chan struct{}) {
 
 func (w *DatabaseWriter) cleanupExpired() {
 	cutoff := time.Now().UTC().Add(-w.retention)
-	tables := map[string]string{
-		"jm_sql_audit":     "idx_jm_sql_audit_time",
-		"jm_encrypt_audit": "idx_jm_encrypt_audit_time",
+	if w.clickHouse == nil {
+		w.cleanupExpiredSQLAudit(cutoff)
 	}
-	if w.clickHouse != nil {
-		delete(tables, "jm_sql_audit")
+	statement := "DELETE t FROM jm_encrypt_audit t JOIN (SELECT id FROM jm_encrypt_audit" +
+		" FORCE INDEX (idx_jm_encrypt_audit_time) WHERE created_at < ? LIMIT ?) e ON e.id=t.id"
+	for batch := 0; batch < auditCleanupMaxBatches; batch++ {
+		result, err := w.db.ExecContext(context.Background(), statement, cutoff, auditCleanupBatchSize)
+		if err != nil {
+			break
+		}
+		deleted, _ := result.RowsAffected()
+		if deleted < auditCleanupBatchSize {
+			break
+		}
 	}
-	for table, indexName := range tables {
-		statement := "DELETE t FROM " + table + " t JOIN (SELECT id FROM " + table +
-			" FORCE INDEX (" + indexName + ") WHERE created_at < ? LIMIT ?) e ON e.id=t.id"
-		for batch := 0; batch < auditCleanupMaxBatches; batch++ {
-			result, err := w.db.ExecContext(context.Background(), statement, cutoff, auditCleanupBatchSize)
-			if err != nil {
-				break
+}
+
+func (w *DatabaseWriter) cleanupExpiredSQLAudit(cutoff time.Time) {
+	for batch := 0; batch < auditCleanupMaxBatches; batch++ {
+		rows, err := w.db.QueryContext(context.Background(),
+			"SELECT id FROM jm_sql_audit FORCE INDEX (idx_jm_sql_audit_time) WHERE created_at < ? LIMIT ?",
+			cutoff, auditCleanupBatchSize)
+		if err != nil {
+			return
+		}
+		ids := make([]int64, 0, auditCleanupBatchSize)
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return
 			}
-			deleted, _ := result.RowsAffected()
-			if deleted < auditCleanupBatchSize {
-				break
-			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if len(ids) == 0 {
+			return
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		args := make([]any, len(ids))
+		for index, id := range ids {
+			args[index] = id
+		}
+		tx, err := w.db.BeginTx(context.Background(), nil)
+		if err != nil {
+			return
+		}
+		if _, err := tx.ExecContext(context.Background(),
+			"DELETE FROM jm_sql_audit_content WHERE audit_id IN ("+placeholders+")", args...); err != nil {
+			_ = tx.Rollback()
+			return
+		}
+		if _, err := tx.ExecContext(context.Background(),
+			"DELETE FROM jm_sql_audit WHERE id IN ("+placeholders+")", args...); err != nil {
+			_ = tx.Rollback()
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			return
+		}
+		if len(ids) < auditCleanupBatchSize {
+			return
 		}
 	}
 }
@@ -816,14 +852,21 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 	if w.clickHouse != nil {
 		return w.insertSQLClickHouse(records)
 	}
-	var query strings.Builder
-	query.WriteString("INSERT INTO jm_sql_audit(created_at,username,client_ip,transaction_id,transaction_seq,database_name,command,operation,technical,original_sql,executed_sql,success,error_message,duration_us,affected_rows,result_rows,process_pid,process_name,process_exe,process_command) VALUES ")
-	args := make([]any, 0, len(records)*20)
+	var metadataQuery, contentQuery strings.Builder
+	metadataQuery.WriteString("INSERT INTO jm_sql_audit(id,created_at,username,client_ip,transaction_id,transaction_seq,database_name,command,operation,technical,success,error_message,duration_us,affected_rows,result_rows,process_pid,process_name,process_exe,process_command) VALUES ")
+	contentQuery.WriteString("INSERT INTO jm_sql_audit_content(audit_id,original_sql,executed_sql) VALUES ")
+	metadataArgs := make([]any, 0, len(records)*19)
+	contentArgs := make([]any, 0, len(records)*3)
 	for i, record := range records {
-		if i != 0 {
-			query.WriteByte(',')
+		if record.RecordID == 0 {
+			record.RecordID = w.nextSQLAuditID(record.Timestamp)
 		}
-		query.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+		if i != 0 {
+			metadataQuery.WriteByte(',')
+			contentQuery.WriteByte(',')
+		}
+		metadataQuery.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+		contentQuery.WriteString("(?,?,?)")
 		originalSQL, err := w.encryptSQLText(truncateSQL(record.OriginalSQL))
 		if err != nil {
 			return err
@@ -832,19 +875,29 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 		if err != nil {
 			return err
 		}
-		args = append(args, record.Timestamp, record.Username, record.ClientIP,
+		metadataArgs = append(metadataArgs, record.RecordID, record.Timestamp, record.Username, record.ClientIP,
 			truncateText(record.TransactionID, 64), record.TransactionSeq, record.DatabaseName,
 			record.Command, truncateText(record.Operation, 16), record.Technical,
-			originalSQL, executedSQL,
 			record.Success, truncateText(record.ErrorMessage, 512), record.DurationMicros,
 			record.AffectedRows, record.ResultRows, record.ProcessPID,
 			truncateText(record.ProcessName, 128), truncateText(record.ProcessExe, 512),
 			truncateText(record.ProcessCommand, 1024))
+		contentArgs = append(contentArgs, record.RecordID, originalSQL, executedSQL)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
-	_, err := w.db.ExecContext(ctx, query.String(), args...)
-	return err
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, metadataQuery.String(), metadataArgs...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, contentQuery.String(), contentArgs...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (w *DatabaseWriter) insertEncryption(records []EncryptionRecord) error {

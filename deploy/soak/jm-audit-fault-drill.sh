@@ -123,6 +123,7 @@ audit_key="$(openssl rand -hex 32)"
   printf "GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX ON ss_config.* TO 'jm_fault_audit'@'%%';\n"
   printf "GRANT ALL PRIVILEGES ON ss_config.* TO 'jm_fault_control'@'%%';\n"
   printf "TRUNCATE TABLE ss_config.jm_sql_audit;\n"
+  printf "TRUNCATE TABLE ss_config.jm_sql_audit_content;\n"
   printf "TRUNCATE TABLE ss_config.jm_encrypt_audit;\n"
   printf "FLUSH PRIVILEGES;\n"
 } | MYSQL_PWD="$root_password" /srun3/mysql/bin/mariadb \

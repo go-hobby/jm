@@ -39,9 +39,10 @@ type auditRecoveryConn struct{}
 func (*auditRecoveryConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("prepare is not implemented")
 }
-func (*auditRecoveryConn) Close() error { return nil }
-func (*auditRecoveryConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("begin is not implemented")
+func (*auditRecoveryConn) Close() error              { return nil }
+func (*auditRecoveryConn) Begin() (driver.Tx, error) { return auditNoopTx{}, nil }
+func (*auditRecoveryConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return auditNoopTx{}, nil
 }
 
 func (*auditRecoveryConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {

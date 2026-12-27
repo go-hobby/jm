@@ -139,3 +139,23 @@ func runAuditKeyRotation() error {
 		stats.SQLRecords, stats.EncryptionRecords, stats.SpoolFiles)
 	return nil
 }
+
+func runMigrateAuditSchema() error {
+	if err := applyDataSafeDSN(); err != nil {
+		return err
+	}
+	dsn := strings.TrimSpace(os.Getenv("JM_SQL_AUDIT_DSN"))
+	if dsn == "" {
+		dsn = strings.TrimSpace(os.Getenv("JM_DATASAFE_DSN"))
+	}
+	if dsn == "" {
+		return errors.New("JM_SQL_AUDIT_DSN or JM_DATASAFE_DSN is required for audit schema migration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := audit.MigrateAuditSchema(ctx, dsn); err != nil {
+		return fmt.Errorf("migrate audit schema: %w", err)
+	}
+	log.Printf("audit schema migration complete")
+	return nil
+}

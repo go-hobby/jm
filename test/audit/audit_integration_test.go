@@ -152,14 +152,14 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 	}
 	defer auditDB.Close()
 	var sqlCount int
-	if err := auditDB.QueryRow("SELECT COUNT(*) FROM jm_sql_audit WHERE original_sql LIKE '%jm_audit_people%' AND executed_sql LIKE '%jm_audit_people%'").Scan(&sqlCount); err != nil {
+	if err := auditDB.QueryRow("SELECT COUNT(*) FROM jm_sql_audit a JOIN jm_sql_audit_content c ON c.audit_id=a.id WHERE c.original_sql LIKE '%jm_audit_people%' AND c.executed_sql LIKE '%jm_audit_people%'").Scan(&sqlCount); err != nil {
 		t.Fatal(err)
 	}
 	if sqlCount < 5 {
 		t.Fatalf("sql audit records: %d", sqlCount)
 	}
 	var executed string
-	if err := auditDB.QueryRow("SELECT executed_sql FROM jm_sql_audit WHERE command='COM_STMT_EXECUTE' AND original_sql LIKE 'INSERT INTO jm_audit_people%' ORDER BY id LIMIT 1").Scan(&executed); err != nil {
+	if err := auditDB.QueryRow("SELECT c.executed_sql FROM jm_sql_audit a JOIN jm_sql_audit_content c ON c.audit_id=a.id WHERE a.command='COM_STMT_EXECUTE' AND c.original_sql LIKE 'INSERT INTO jm_audit_people%' ORDER BY a.id LIMIT 1").Scan(&executed); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(executed, "?") || !strings.Contains(executed, "42042") || !strings.Contains(executed, "|^|") {
@@ -207,7 +207,7 @@ func TestSQLAndEncryptionAudit(t *testing.T) {
 			details = append(details, primary+":"+operation+":"+hash)
 		}
 		rows.Close()
-		sqlRows, _ := auditDB.Query("SELECT original_sql,executed_sql,success,error_message FROM jm_sql_audit WHERE original_sql LIKE '%jm_audit_auto%' ORDER BY id")
+		sqlRows, _ := auditDB.Query("SELECT c.original_sql,c.executed_sql,a.success,a.error_message FROM jm_sql_audit a JOIN jm_sql_audit_content c ON c.audit_id=a.id WHERE c.original_sql LIKE '%jm_audit_auto%' ORDER BY a.id")
 		defer sqlRows.Close()
 		var statements []string
 		for sqlRows.Next() {

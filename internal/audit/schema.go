@@ -86,9 +86,19 @@ func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("backfill SQL audit technical records: %w", err)
 		}
 	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS jm_sql_audit_content (
+		audit_id BIGINT NOT NULL PRIMARY KEY,
+		original_sql MEDIUMTEXT NOT NULL,
+		executed_sql MEDIUMTEXT NOT NULL
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`); err != nil {
+		return fmt.Errorf("create SQL audit content table: %w", err)
+	}
+	if err := migrateSQLAuditContent(ctx, db); err != nil {
+		return err
+	}
 	for indexName, columns := range map[string]string{
 		"idx_jm_sql_audit_technical_operation_status": "technical, operation, success",
-		"idx_jm_sql_audit_technical_status_operation": "technical, success, operation",
+		"idx_jm_sql_audit_search":                     "technical, success, username, client_ip, process_name, transaction_id, database_name, operation",
 	} {
 		var count int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND INDEX_NAME=?", indexName).Scan(&count); err != nil {
@@ -105,6 +115,7 @@ func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
 		"idx_jm_sql_audit_database",
 		"idx_jm_sql_audit_operation_time",
 		"idx_jm_sql_audit_technical_time",
+		"idx_jm_sql_audit_technical_status_operation",
 	} {
 		if err := dropAuditIndex(ctx, db, "jm_sql_audit", indexName); err != nil {
 			return err
@@ -167,6 +178,67 @@ func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return applyAuditColumnComments(ctx, db)
+}
+
+func auditTableHasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?", table, column).Scan(&count); err != nil {
+		return false, err
+	}
+	return count != 0, nil
+}
+
+// migrateSQLAuditContent moves SQL text out of the wide metadata table in
+// resumable id ranges, verifies every metadata row has a content row, and only
+// then drops the legacy MEDIUMTEXT columns.
+func migrateSQLAuditContent(ctx context.Context, db *sql.DB) error {
+	originalExists, err := auditTableHasColumn(ctx, db, "jm_sql_audit", "original_sql")
+	if err != nil {
+		return err
+	}
+	executedExists, err := auditTableHasColumn(ctx, db, "jm_sql_audit", "executed_sql")
+	if err != nil {
+		return err
+	}
+	if !originalExists && !executedExists {
+		return nil
+	}
+	if originalExists != executedExists {
+		return fmt.Errorf("jm_sql_audit has only one legacy SQL text column")
+	}
+	var minID, maxID int64
+	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MIN(id),0), COALESCE(MAX(id),0) FROM jm_sql_audit").Scan(&minID, &maxID); err != nil {
+		return fmt.Errorf("read SQL audit id range: %w", err)
+	}
+	const batchSpan int64 = 5000
+	if maxID > 0 {
+		for start := minID; start <= maxID; start += batchSpan {
+			end := start + batchSpan
+			if _, err := db.ExecContext(ctx, `INSERT IGNORE INTO jm_sql_audit_content (audit_id, original_sql, executed_sql)
+				SELECT id, original_sql, executed_sql FROM jm_sql_audit WHERE id >= ? AND id < ?`, start, end); err != nil {
+				return fmt.Errorf("migrate SQL audit content [%d,%d): %w", start, end, err)
+			}
+		}
+	}
+	var metadataRows, contentRows int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM jm_sql_audit").Scan(&metadataRows); err != nil {
+		return fmt.Errorf("count SQL audit metadata rows: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM jm_sql_audit_content").Scan(&contentRows); err != nil {
+		return fmt.Errorf("count SQL audit content rows: %w", err)
+	}
+	if metadataRows != contentRows {
+		return fmt.Errorf("SQL audit content migration verification failed: metadata=%d content=%d", metadataRows, contentRows)
+	}
+	if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit DROP COLUMN original_sql, DROP COLUMN executed_sql"); err != nil {
+		return fmt.Errorf("drop legacy SQL audit SQL columns: %w", err)
+	}
+	// MariaDB may use instant DROP COLUMN and leave the old wide row images in
+	// place. Rebuild once so metadata pages actually shrink for page queries.
+	if _, err := db.ExecContext(ctx, "ALTER TABLE jm_sql_audit FORCE"); err != nil {
+		return fmt.Errorf("compact SQL audit metadata table: %w", err)
+	}
+	return nil
 }
 
 func dropAuditIndex(ctx context.Context, db *sql.DB, table, indexName string) error {

@@ -34,9 +34,18 @@ func TestAuditRetentionCleanup(t *testing.T) {
 		time time.Time
 		sql  string
 	}{{oldTime, "jm_retention_old"}, {newTime, "jm_retention_new"}} {
-		if _, err := db.Exec(`INSERT INTO jm_sql_audit
-			(created_at,username,client_ip,database_name,command,original_sql,executed_sql,success,duration_us)
-			VALUES(?,?,?,?,?,?,?,?,?)`, row.time, "retention-test", "127.0.0.1", "test", "COM_QUERY", row.sql, row.sql, true, 1); err != nil {
+		result, err := db.Exec(`INSERT INTO jm_sql_audit
+			(created_at,username,client_ip,database_name,command,success,duration_us)
+			VALUES(?,?,?,?,?,?,?)`, row.time, "retention-test", "127.0.0.1", "test", "COM_QUERY", true, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auditID, err := result.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO jm_sql_audit_content
+			(audit_id,original_sql,executed_sql) VALUES(?,?,?)`, auditID, row.sql, row.sql); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(`INSERT INTO jm_encrypt_audit
@@ -48,14 +57,14 @@ func TestAuditRetentionCleanup(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var oldSQL, oldField, newSQL, newField int
-		if err := db.QueryRow("SELECT COUNT(*) FROM jm_sql_audit WHERE original_sql='jm_retention_old'").Scan(&oldSQL); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM jm_sql_audit_content WHERE original_sql='jm_retention_old'").Scan(&oldSQL); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.QueryRow("SELECT COUNT(*) FROM jm_encrypt_audit WHERE plain_value='jm_retention_old'").Scan(&oldField); err != nil {
 			t.Fatal(err)
 		}
 		if oldSQL == 0 && oldField == 0 {
-			if err := db.QueryRow("SELECT COUNT(*) FROM jm_sql_audit WHERE original_sql='jm_retention_new'").Scan(&newSQL); err != nil {
+			if err := db.QueryRow("SELECT COUNT(*) FROM jm_sql_audit_content WHERE original_sql='jm_retention_new'").Scan(&newSQL); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.QueryRow("SELECT COUNT(*) FROM jm_encrypt_audit WHERE plain_value='jm_retention_new'").Scan(&newField); err != nil {
@@ -70,6 +79,7 @@ func TestAuditRetentionCleanup(t *testing.T) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
+	_, _ = db.Exec("DELETE c FROM jm_sql_audit_content c JOIN jm_sql_audit a ON a.id=c.audit_id WHERE a.username='retention-test'")
 	_, _ = db.Exec("DELETE FROM jm_sql_audit WHERE username='retention-test'")
 	_, _ = db.Exec("DELETE FROM jm_encrypt_audit WHERE username='retention-test'")
 }

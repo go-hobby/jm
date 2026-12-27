@@ -12,10 +12,13 @@ var auditColumnComments = map[string]map[string]string{
 		"id": "主键ID", "created_at": "审计时间", "username": "代理用户",
 		"client_ip": "客户端IP", "transaction_id": "事务ID", "transaction_seq": "事务内序号",
 		"database_name": "逻辑库名", "command": "MySQL命令", "operation": "SQL操作类型",
-		"technical": "是否技术控制SQL", "original_sql": "原始SQL", "executed_sql": "实际执行SQL",
-		"success": "是否执行成功", "error_message": "错误信息", "duration_us": "执行耗时（微秒）",
+		"technical": "是否技术控制SQL", "success": "是否执行成功",
+		"error_message": "错误信息", "duration_us": "执行耗时（微秒）",
 		"affected_rows": "影响行数", "result_rows": "返回行数", "process_pid": "调用进程PID",
 		"process_name": "调用进程名", "process_exe": "调用程序路径", "process_command": "调用命令",
+	},
+	"jm_sql_audit_content": {
+		"audit_id": "SQL审计主键ID", "original_sql": "原始SQL", "executed_sql": "实际执行SQL",
 	},
 	"jm_encrypt_audit": {
 		"id": "主键ID", "created_at": "审计时间", "username": "代理用户",

@@ -7,7 +7,7 @@ import (
 
 func TestSQLAuditListFiltersAndPaginates(t *testing.T) {
 	db := openReportControllerTestDB(t)
-	if err := db.AutoMigrate(&model.SQLAuditRecord{}); err != nil {
+	if err := db.AutoMigrate(&model.SQLAuditRecord{}, &model.SQLAuditContentRecord{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := []model.SQLAuditRecord{
@@ -19,6 +19,11 @@ func TestSQLAuditListFiltersAndPaginates(t *testing.T) {
 	}
 	for _, row := range rows {
 		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.SQLAuditContentRecord{
+			AuditID: row.ID, OriginalSQL: row.OriginalSQL, ExecutedSQL: row.ExecutedSQL,
+		}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

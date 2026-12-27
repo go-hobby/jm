@@ -10,17 +10,19 @@ SQL 执行记录可以存储在 MariaDB 或 ClickHouse。默认仍是 MariaDB，
 export JM_SQL_AUDIT_DSN='user:password@tcp(db-host:3306)/ss_config?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4'
 ```
 
-代理启动时自动创建或迁移 `jm_sql_audit`、`jm_encrypt_audit`。审计只异步写库；如果数据库不可用，查询继续服务，`jm_database_audit_dropped_total` 增加。
+代理启动时自动创建或迁移 `jm_sql_audit`、`jm_sql_audit_content`、`jm_encrypt_audit`。审计只异步写库；如果数据库不可用，查询继续服务，`jm_database_audit_dropped_total` 增加。表结构拆分和迁移说明见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。
 
 ## 保留期限与清理
 
 - SQL 审计和字段加密审计默认只保留最近 **7 天**。
 - 可用 `JM_AUDIT_RETENTION_DAYS=7` 显式设置，设置为 `0` 可关闭自动清理。
-- 后台每分钟按 `created_at` 索引清理过期记录，每次最多执行 10 个 5000 行批次，避免长事务影响业务库。
-- 服务启动并连上审计库后会立即执行一次清理，之后按分钟继续处理历史积压。
+- 后台按 `created_at` 索引清理过期记录，每次最多执行 10 个 1000 行批次，并同时清理 SQL 正文表和元数据表，避免长事务影响业务库。
+- 服务启动并连上审计库后约 1 秒执行首次清理，之后每 30 秒继续处理历史积压。
 - 当前审计表没有唯一业务审计序号，因此这里按时间保留最近 7 天完整记录。
 
 ## SQL 审计
+
+`jm_sql_audit` 保存分页、筛选和进程信息，`jm_sql_audit_content` 保存 SQL 正文并以 `audit_id` 关联 `jm_sql_audit.id`。
 
 `jm_sql_audit` 主要字段：
 
@@ -32,26 +34,33 @@ export JM_SQL_AUDIT_DSN='user:password@tcp(db-host:3306)/ss_config?timeout=5s&re
 | `operation` | 操作类型：`INSERT`、`UPDATE`、`DELETE`、`QUERY`、`DDL`、`CONTROL`、`OTHER` |
 | `technical` | 是否事务控制或预处理准备记录；默认业务列表隐藏，完整审计仍保留 |
 | `transaction_id` / `transaction_seq` | 同一事务批次的稳定标识和语句顺序 |
-| `original_sql` | 客户端提交的逻辑 SQL |
-| `executed_sql` | 改写并代入参数后实际发送给后端的 SQL |
 | `success` / `error_message` | 执行结果 |
 | `duration_us` | 总耗时，微秒 |
 | `affected_rows` / `result_rows` | 写入影响行数、结果行数 |
 | `process_pid` / `process_name` / `process_exe` / `process_command` | 同机调用方 PID、进程名、程序和脱敏后的启动命令 |
 
+`jm_sql_audit_content` 字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `audit_id` | 对应 `jm_sql_audit.id` |
+| `original_sql` | 客户端提交的逻辑 SQL |
+| `executed_sql` | 改写并代入参数后实际发送给后端的 SQL |
+
 查询示例：
 
 ```sql
-SELECT created_at, username, database_name, command,
-       original_sql, executed_sql, success, error_message, duration_us
-FROM jm_sql_audit
-ORDER BY id DESC
+SELECT a.created_at, a.username, a.database_name, a.command,
+       c.original_sql, c.executed_sql, a.success, a.error_message, a.duration_us
+FROM jm_sql_audit a
+JOIN jm_sql_audit_content c ON c.audit_id = a.id
+ORDER BY a.id DESC
 LIMIT 100;
 ```
 
 DataSafe 左侧“SQL执行记录”页面直接展示同一张表，支持：
 
-- 按用户、来源 IP、调用进程、事务批次、逻辑库、原始 SQL 和实际执行 SQL 搜索
+- 按用户名、来源 IP、调用进程名、事务批次、逻辑库和操作类型快速搜索；SQL 正文加密后不参与检索，完整程序路径和启动命令仍保留在记录详情中
 - 按成功/失败筛选
 - 按操作类型筛选：新增、修改、删除、查询、结构变更、事务/会话控制和其他
 - 分页查看执行时间、命令、耗时、影响行数、返回行数
@@ -62,7 +71,7 @@ DataSafe 左侧“SQL执行记录”页面直接展示同一张表，支持：
 
 `STMT_PREPARE` 是协议准备阶段，不会执行 SQL。随后的 `STMT_EXECUTE` 才绑定参数并执行一次。`START TRANSACTION`、`COMMIT`、`ROLLBACK` 属于事务边界记录，因此不能用“出现两行相同 SQL”判断重复执行；应比较 `transaction_id`、`transaction_seq` 和 `command`。
 
-操作类型在代理写入审计时直接生成，查询使用 `(operation, created_at)` 索引，不需要临时扫描 SQL 文本。默认列表使用 `technical = 0` 与 `(technical, created_at)` 索引。事务批次使用 `(transaction_id, transaction_seq)` 复合索引按顺序读取。调用进程识别只在新 TCP 连接接入时执行，不进入连接池里每条 SQL 的热路径；目标机最坏路径 `/proc` 扫描基准约 46 ms，主要耗时来自遍历进程文件描述符。
+操作类型在代理写入审计时直接生成。元数据表不再包含 SQL 正文，默认列表、过滤和分页只扫描窄元数据表和 `idx_jm_sql_audit_search` 覆盖索引；当前页的 SQL 正文再按 `audit_id` 从 `jm_sql_audit_content` 批量读取。事务批次使用 `(transaction_id, transaction_seq)` 复合索引按顺序读取。调用进程识别只在新 TCP 连接接入时执行，不进入连接池里每条 SQL 的热路径；目标机最坏路径 `/proc` 扫描基准约 46 ms，主要耗时来自遍历进程文件描述符。
 
 `executed_sql` 可能包含加密后的值、普通字段明文或业务数据。应限制审计表访问权限，并根据合规要求设置保留期限。
 
@@ -73,7 +82,13 @@ JM_AUDIT_ENCRYPTION_KEY=<32 字节 hex 或 base64>
 JM_AUDIT_SQL_ENCRYPTION=1
 ```
 
-启用后，`original_sql` 和 `executed_sql` 以 `enc:v1:` AES-GCM 密文保存，启动时自动加密历史存量。管理 API 在通过认证和权限检查后解密返回，数据库侧不再执行 SQL 子串搜索；页面仍可按用户、IP、进程、事务批次、数据库和操作类型检索。目标机 `192.168.0.34` 已启用该模式，94,551 条存量记录没有明文 SQL 残留。
+启用后，`jm_sql_audit_content.original_sql` 和 `executed_sql` 以 `enc:v1:` AES-GCM 密文保存，启动时自动加密历史存量。管理 API 在通过认证和权限检查后解密返回，数据库侧不再执行 SQL 子串搜索；页面仍可按用户、IP、进程名、事务批次、数据库和操作类型检索。目标机 `192.168.0.34` 已启用该模式，审计明文残留检查结果为 0。
+
+历史宽表迁移可使用：
+
+```sh
+/srun3/bin/jm -mode migrate-audit-schema
+```
 
 ### 多版本密钥与轮换
 

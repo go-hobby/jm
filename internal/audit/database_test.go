@@ -147,3 +147,13 @@ func TestSQLAuditEncryptionConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestNextSQLAuditIDIsMonotonic(t *testing.T) {
+	writer := &DatabaseWriter{}
+	writer.sqlAuditLastID.Store(100)
+	first := writer.nextSQLAuditID(time.Unix(1000, 0))
+	second := writer.nextSQLAuditID(time.Unix(1000, 0))
+	if first <= 100 || second <= first {
+		t.Fatalf("SQL audit ids are not monotonic: first=%d second=%d", first, second)
+	}
+}

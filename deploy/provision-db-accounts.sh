@@ -64,6 +64,7 @@ GRANT RELOAD, PROCESS, LOCK TABLES, REPLICATION SLAVE, BINLOG MONITOR ON *.* TO 
 CREATE USER IF NOT EXISTS 'jm_audit'@'%' IDENTIFIED BY '${audit_password}' REQUIRE SSL;
 ALTER USER 'jm_audit'@'%' IDENTIFIED BY '${audit_password}' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${control_database}\`.\`jm_sql_audit\` TO 'jm_audit'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${control_database}\`.\`jm_sql_audit_content\` TO 'jm_audit'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${control_database}\`.\`jm_encrypt_audit\` TO 'jm_audit'@'%';
 CREATE USER IF NOT EXISTS 'jm_monitor'@'%' IDENTIFIED BY '${monitor_password}' REQUIRE SSL;
 ALTER USER 'jm_monitor'@'%' IDENTIFIED BY '${monitor_password}' REQUIRE SSL;

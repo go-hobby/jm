@@ -749,3 +749,23 @@
 - 最终生产二进制 SHA-256 `cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`。
 - 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`，已同步目标机并通过 `sha256sum -c`。
 - 详细说明见 [field-select-scroll-fix-2026-12-27.md](field-select-scroll-fix-2026-12-27.md)。
+
+### SQL 审计表结构拆分与查询优化
+
+- 问题：`ss_config.jm_sql_audit` 约 72.9 万行，包含两个 `MEDIUMTEXT`，平均行宽约 578 字节、表与索引约 528 MB；页面搜索 `192` 时先执行全表 `COUNT(*)`，线上耗时 35–60 秒并在 30 秒后连接失效，页面持续转圈、显示 0 条。
+- 结构调整：`jm_sql_audit` 仅保留元数据、分页、筛选与进程字段；新增 `jm_sql_audit_content(audit_id BIGINT PRIMARY KEY, original_sql MEDIUMTEXT, executed_sql MEDIUMTEXT)` 保存 SQL 正文。
+- 写入：MySQL 审计模式为每条记录生成时间有序的显式 ID，元数据与正文在同一事务中写入两张表；旧补偿文件回放时自动补生成 ID；ClickHouse 模式保持原宽表不变。
+- 查询：元数据和计数走窄表及新覆盖索引 `idx_jm_sql_audit_search (technical, success, username, client_ip, process_name, transaction_id, database_name, operation)`；当前页结果再按 `audit_id IN (...)` 批量读取正文并解密。移除冗余索引 `idx_jm_sql_audit_technical_status_operation`。
+- 搜索范围：加密模式下默认快速检索用户名、客户端 IP、进程名、事务 ID、数据库名和操作类型；`process_exe`、`process_command` 仍展示在详情中，但不参与默认关键字检索；未启用正文加密时仍关联正文表支持 SQL 文本搜索。
+- 迁移：新增 `jm -mode migrate-audit-schema`；启动时也会自动执行幂等迁移。按 5000 行 ID 区间回填正文、校验元数据/正文行数一致后再删除旧列，并执行 `ALTER TABLE jm_sql_audit FORCE` 回收即时删列留下的宽行页。
+- 清理：保留期清理同时删除 `jm_sql_audit_content` 与 `jm_sql_audit` 过期批次，首次清理延后到启动后 1 秒，之后每 30 秒执行。
+- 兼容：密钥轮换 `-mode rotate-audit-key` 自动识别正文表；`-mode migrate-sql-audit-clickhouse` 自动关联正文表；更新单机验收、账号授权、24 小时 soak 与审计故障演练脚本。
+- 隔离副本验证：完整复制生产 725,489 行，迁移 42 秒；正文表与元数据表行数一致。执行 `ALTER TABLE ... FORCE` 后元数据平均行宽从 577 字节降到 210 字节；模型查询默认 133 ms、搜索 `192` 594 ms、无匹配搜索 523 ms、状态筛选 139 ms、操作筛选 87 ms。
+- 生产迁移：备份目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`（旧二进制、`jm.env`、原表结构、152 MB 压缩审计表备份）。首次尝试因 `jm_audit` 仅有旧表级权限无法创建新表，已恢复旧服务且旧表未变更；改用受保护的本机 root socket 维护连接执行成功，迁移耗时 116 秒，随后为 `jm_audit` 授予 `jm_sql_audit_content` 表级权限。
+- 生产结果：迁移时元数据与正文各 730,438 行且持续增长；`jm_sql_audit` 约 150.7 MB 数据 + 133.9 MB 索引，平均行宽 218 字节；`jm_sql_audit_content` 约 249.8 MB；旧列与旧索引已清理。
+- 生产 `/admin/sqlAudit` 实测：默认列表 `2.731 s → 0.131 s`，搜索 `192` `30.007 s 连接失效 → 0.526 s`，成功率筛选 `6.520 s → 0.125 s`，查询操作筛选 `1.834 s → 0.087 s`。
+- 生产新写入验证：连续 4 秒元数据增加 66 条、正文增加 64 条，最终两表均为 730,602 行；搜索结果 10 条 SQL 全部解密成功，最新正文非空；错误、审计丢弃、补偿文件均为 0。
+- 单机验收 `summary pass=31 fail=0`；根模块、竞态测试与 DataSafe 模块测试全部通过。
+- 最终生产二进制 SHA-256 `85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`，回滚材料目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `5b668fd216818c41cf278c1e5fbc4dd152354aee56481e51fc77805fa398bb54`，已同步目标机并通过 `sha256sum -c`。
+- 详细说明见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。

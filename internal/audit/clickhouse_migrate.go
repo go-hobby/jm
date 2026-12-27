@@ -57,14 +57,32 @@ func MigrateSQLAuditToClickHouse(ctx context.Context, mysqlDSN string, client *c
 	if err := mysqlDB.PingContext(ctx); err != nil {
 		return result, err
 	}
-	for {
-		rows, err := mysqlDB.QueryContext(ctx, `SELECT id,
+	var legacySQLColumns int
+	if err := mysqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit'
+		  AND COLUMN_NAME IN ('original_sql','executed_sql')`).Scan(&legacySQLColumns); err != nil {
+		return result, err
+	}
+	selectSQL := `SELECT id,
 			DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f'),
 			username, client_ip, transaction_id, transaction_seq, database_name,
 			command, operation, technical, original_sql, executed_sql, success,
 			error_message, duration_us, affected_rows, result_rows, process_pid,
 			process_name, process_exe, process_command
-			FROM jm_sql_audit WHERE id > ? ORDER BY id LIMIT ?`, result.MaxID, batchSize)
+			FROM jm_sql_audit WHERE id > ? ORDER BY id LIMIT ?`
+	if legacySQLColumns == 0 {
+		selectSQL = `SELECT a.id,
+			DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s.%f'),
+			a.username, a.client_ip, a.transaction_id, a.transaction_seq, a.database_name,
+			a.command, a.operation, a.technical, c.original_sql, c.executed_sql, a.success,
+			a.error_message, a.duration_us, a.affected_rows, a.result_rows, a.process_pid,
+			a.process_name, a.process_exe, a.process_command
+			FROM jm_sql_audit a
+			LEFT JOIN jm_sql_audit_content c ON c.audit_id = a.id
+			WHERE a.id > ? ORDER BY a.id LIMIT ?`
+	}
+	for {
+		rows, err := mysqlDB.QueryContext(ctx, selectSQL, result.MaxID, batchSize)
 		if err != nil {
 			return result, err
 		}

@@ -58,16 +58,24 @@ func RotateAuditEncryption(ctx context.Context, dsn, spoolDir string) (AuditRota
 }
 
 func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, allCiphers []*valueCipher) (int64, error) {
+	table, idColumn := "jm_sql_audit", "id"
+	var contentTable int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit_content'").Scan(&contentTable); err != nil {
+		return 0, err
+	}
+	if contentTable != 0 {
+		table, idColumn = "jm_sql_audit_content", "audit_id"
+	}
 	var rotated int64
 	var lastID int64
+	selectQuery := `SELECT ` + idColumn + `,original_sql,executed_sql FROM ` + table + `
+		WHERE ` + idColumn + ` > ? AND (
+			(original_sql <> '' AND original_sql LIKE 'enc:v1:%')
+			OR (executed_sql <> '' AND executed_sql LIKE 'enc:v1:%')
+		)
+		ORDER BY ` + idColumn + ` LIMIT 200`
 	for {
-		rows, err := db.QueryContext(ctx, `SELECT id,original_sql,executed_sql
-			FROM jm_sql_audit
-			WHERE id > ? AND (
-				(original_sql <> '' AND original_sql LIKE 'enc:v1:%')
-				OR (executed_sql <> '' AND executed_sql LIKE 'enc:v1:%')
-			)
-			ORDER BY id LIMIT 200`, lastID)
+		rows, err := db.QueryContext(ctx, selectQuery, lastID)
 		if err != nil {
 			return rotated, err
 		}
@@ -87,11 +95,11 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 			lastID = item.id
 			if item.original, item.changeOriginal, err = rotateAuditValue(item.original, current, allCiphers); err != nil {
 				rows.Close()
-				return rotated, fmt.Errorf("rotate jm_sql_audit.original_sql id=%d: %w", item.id, err)
+				return rotated, fmt.Errorf("rotate %s.original_sql id=%d: %w", table, item.id, err)
 			}
 			if item.executed, item.changeExecuted, err = rotateAuditValue(item.executed, current, allCiphers); err != nil {
 				rows.Close()
-				return rotated, fmt.Errorf("rotate jm_sql_audit.executed_sql id=%d: %w", item.id, err)
+				return rotated, fmt.Errorf("rotate %s.executed_sql id=%d: %w", table, item.id, err)
 			}
 			if item.changeOriginal || item.changeExecuted {
 				pending = append(pending, item)
@@ -106,11 +114,11 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 				return rotated, nil
 			}
 			var remaining int
-			err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jm_sql_audit
-				WHERE id > ? AND (
-					(original_sql <> '' AND original_sql LIKE 'enc:v1:%')
-					OR (executed_sql <> '' AND executed_sql LIKE 'enc:v1:%')
-				)`, lastID).Scan(&remaining)
+			remainingQuery := `SELECT COUNT(*) FROM ` + table + ` WHERE ` + idColumn + ` > ? AND (
+				(original_sql <> '' AND original_sql LIKE 'enc:v1:%')
+				OR (executed_sql <> '' AND executed_sql LIKE 'enc:v1:%')
+			)`
+			err := db.QueryRowContext(ctx, remainingQuery, lastID).Scan(&remaining)
 			if err != nil || remaining == 0 {
 				return rotated, err
 			}
@@ -122,7 +130,7 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 		}
 		for _, item := range pending {
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE jm_sql_audit SET original_sql=?, executed_sql=? WHERE id=?",
+				"UPDATE "+table+" SET original_sql=?, executed_sql=? WHERE "+idColumn+"=?",
 				item.original, item.executed, item.id); err != nil {
 				_ = tx.Rollback()
 				return rotated, err

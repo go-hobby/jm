@@ -34,10 +34,16 @@ type auditConcurrencyConn struct{}
 func (*auditConcurrencyConn) Prepare(string) (driver.Stmt, error) {
 	return nil, driver.ErrSkip
 }
-func (*auditConcurrencyConn) Close() error { return nil }
-func (*auditConcurrencyConn) Begin() (driver.Tx, error) {
-	return nil, driver.ErrSkip
+func (*auditConcurrencyConn) Close() error              { return nil }
+func (*auditConcurrencyConn) Begin() (driver.Tx, error) { return auditNoopTx{}, nil }
+func (*auditConcurrencyConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return auditNoopTx{}, nil
 }
+
+type auditNoopTx struct{}
+
+func (auditNoopTx) Commit() error   { return nil }
+func (auditNoopTx) Rollback() error { return nil }
 
 func (*auditConcurrencyConn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
 	active := concurrentAuditState.active.Add(1)

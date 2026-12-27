@@ -31,8 +31,93 @@ type SQLAuditRecord struct {
 	ProcessCommand string `json:"process_command" gorm:"process_command"`
 }
 
+type SQLAuditContentRecord struct {
+	AuditID     int64  `json:"audit_id" gorm:"column:audit_id;primaryKey;autoIncrement:false"`
+	OriginalSQL string `json:"original_sql" gorm:"column:original_sql"`
+	ExecutedSQL string `json:"executed_sql" gorm:"column:executed_sql"`
+}
+
+func (*SQLAuditContentRecord) TableName() string {
+	return "jm_sql_audit_content"
+}
+
 func (*SQLAuditRecord) TableName() string {
 	return "jm_sql_audit"
+}
+
+const sqlAuditMetadataColumns = "a.id,a.created_at,a.username,a.client_ip,a.transaction_id,a.transaction_seq,a.database_name,a.command,a.operation,a.technical,a.success,a.error_message,a.duration_us,a.affected_rows,a.result_rows,a.process_pid,a.process_name,a.process_exe,a.process_command"
+
+func sqlAuditIndexHint(encrypted bool, search, operation string, count bool) string {
+	if variable.GormDb == nil || variable.GormDb.Dialector.Name() != "mysql" {
+		return ""
+	}
+	if search != "" {
+		if !encrypted {
+			return ""
+		}
+		return " FORCE INDEX (idx_jm_sql_audit_search)"
+	}
+	if !count {
+		return ""
+	}
+	if strings.TrimSpace(operation) != "" {
+		return " FORCE INDEX (idx_jm_sql_audit_technical_operation_status)"
+	}
+	return " FORCE INDEX (idx_jm_sql_audit_search)"
+}
+
+func filteredSQLAuditQuery(status, operation, search string, encrypted, joinContent bool, indexHint string) *gorm.DB {
+	query := variable.GormDb.Table("jm_sql_audit AS a" + indexHint)
+	if joinContent {
+		query = query.Joins("JOIN jm_sql_audit_content AS c ON c.audit_id = a.id")
+	}
+	switch strings.ToUpper(strings.TrimSpace(operation)) {
+	case "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
+		query = query.Where("a.operation = ?", strings.ToUpper(strings.TrimSpace(operation)))
+	}
+	switch status {
+	case "success":
+		query = query.Where("a.success = ?", true)
+	case "failed":
+		query = query.Where("a.success = ?", false)
+	}
+	if search != "" {
+		pattern := "%" + search + "%"
+		if encrypted {
+			query = query.Where("(a.username LIKE ? OR a.client_ip LIKE ? OR a.process_name LIKE ? OR a.transaction_id LIKE ? OR a.database_name LIKE ? OR a.operation LIKE ?)",
+				pattern, pattern, pattern, pattern, pattern, pattern)
+		} else {
+			query = query.Where("(a.username LIKE ? OR a.client_ip LIKE ? OR a.process_name LIKE ? OR a.process_exe LIKE ? OR a.process_command LIKE ? OR a.transaction_id LIKE ? OR a.database_name LIKE ? OR c.original_sql LIKE ? OR c.executed_sql LIKE ?)",
+				pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		}
+	}
+	return query
+}
+
+func hydrateSQLAuditContent(rows []SQLAuditRecord) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	var contents []SQLAuditContentRecord
+	if err := variable.GormDb.Table("jm_sql_audit_content").
+		Where("audit_id IN ?", ids).Find(&contents).Error; err != nil {
+		return err
+	}
+	byID := make(map[int64]SQLAuditContentRecord, len(contents))
+	for _, content := range contents {
+		byID[content.AuditID] = content
+	}
+	for index := range rows {
+		if content, ok := byID[rows[index].ID]; ok {
+			rows[index].OriginalSQL = content.OriginalSQL
+			rows[index].ExecutedSQL = content.ExecutedSQL
+		}
+	}
+	return nil
 }
 
 func (SQLAuditRecord) List(page, size int, status, search, operation string, includeTechnical ...bool) ([]SQLAuditRecord, int64, error) {
@@ -50,62 +135,43 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	} else if enabled {
 		return SQLAuditRecord{}.listClickHouse(client, page, size, status, search, operation, len(includeTechnical) > 0 && includeTechnical[0])
 	}
-	filteredQuery := func() *gorm.DB {
-		query := variable.GormDb.Table("jm_sql_audit")
-		switch strings.ToUpper(strings.TrimSpace(operation)) {
-		case "QUERY", "INSERT", "UPDATE", "DELETE", "DDL", "CONTROL", "OTHER":
-			query = query.Where("operation = ?", strings.ToUpper(strings.TrimSpace(operation)))
-		}
-		switch status {
-		case "success":
-			query = query.Where("success = ?", true)
-		case "failed":
-			query = query.Where("success = ?", false)
-		}
-		if search != "" {
-			pattern := "%" + search + "%"
-			if SQLAuditEncryptionEnabled() {
-				query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR operation LIKE ?)",
-					pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
-			} else {
-				query = query.Where("(username LIKE ? OR client_ip LIKE ? OR process_name LIKE ? OR process_exe LIKE ? OR process_command LIKE ? OR transaction_id LIKE ? OR database_name LIKE ? OR original_sql LIKE ? OR executed_sql LIKE ?)",
-					pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
-			}
-		}
-		return query
-	}
+	encrypted := SQLAuditEncryptionEnabled()
+	joinContent := search != "" && !encrypted
 	var total int64
 	include := len(includeTechnical) > 0 && includeTechnical[0]
-	countQuery := func() *gorm.DB {
-		query := filteredQuery()
-		if variable.GormDb.Dialector.Name() == "mysql" && search == "" {
-			index := "idx_jm_sql_audit_technical_operation_status"
-			if strings.TrimSpace(operation) == "" && strings.TrimSpace(status) != "" {
-				index = "idx_jm_sql_audit_technical_status_operation"
-			}
-			query = query.Table("jm_sql_audit FORCE INDEX (" + index + ")")
+	countHint := sqlAuditIndexHint(encrypted, search, operation, true)
+	countQuery := func(technical *bool) *gorm.DB {
+		query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, countHint)
+		if technical != nil {
+			query = query.Where("a.technical = ?", *technical)
 		}
 		return query
 	}
 	if include {
 		for _, technical := range []bool{false, true} {
 			var part int64
-			if err := countQuery().Where("technical = ?", technical).Count(&part).Error; err != nil {
+			value := technical
+			if err := countQuery(&value).Count(&part).Error; err != nil {
 				return nil, 0, err
 			}
 			total += part
 		}
 	} else {
-		if err := countQuery().Where("technical = ?", false).Count(&total).Error; err != nil {
+		value := false
+		if err := countQuery(&value).Count(&total).Error; err != nil {
 			return nil, 0, err
 		}
 	}
 	rows := make([]SQLAuditRecord, 0)
-	query := filteredQuery()
+	listHint := sqlAuditIndexHint(encrypted, search, operation, false)
+	query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, listHint)
 	if !include {
-		query = query.Where("technical = ?", false)
+		query = query.Where("a.technical = ?", false)
 	}
-	if err := query.Order("id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+	if err := query.Select(sqlAuditMetadataColumns).Order("a.id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := hydrateSQLAuditContent(rows); err != nil {
 		return nil, 0, err
 	}
 	if err := decryptSQLAuditRows(rows); err != nil {
@@ -126,11 +192,15 @@ func (SQLAuditRecord) ListTransaction(transactionID string, limit int) ([]SQLAud
 		return SQLAuditRecord{}.listTransactionClickHouse(client, transactionID, limit)
 	}
 	rows := make([]SQLAuditRecord, 0)
-	err := variable.GormDb.Table("jm_sql_audit").
-		Where("transaction_id = ?", transactionID).
-		Order("transaction_seq ASC, id ASC").
+	err := variable.GormDb.Table("jm_sql_audit AS a").
+		Select(sqlAuditMetadataColumns).
+		Where("a.transaction_id = ?", transactionID).
+		Order("a.transaction_seq ASC, a.id ASC").
 		Limit(limit).
 		Scan(&rows).Error
+	if err == nil {
+		err = hydrateSQLAuditContent(rows)
+	}
 	if err == nil {
 		err = decryptSQLAuditRows(rows)
 	}

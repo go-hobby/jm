@@ -83,7 +83,7 @@ audit_plain="$(
   MYSQL_PWD="$control_password" /srun3/mysql/bin/mariadb \
     --protocol=tcp -h127.0.0.1 -P3506 -ujm_control \
     "${control_tls_args[@]}" \
-    -NBe "SELECT COALESCE(SUM(original_sql<>'' AND original_sql NOT LIKE 'enc:v1:%'),0)+COALESCE(SUM(executed_sql<>'' AND executed_sql NOT LIKE 'enc:v1:%'),0) FROM ss_config.jm_sql_audit" \
+    -NBe "SELECT COALESCE(SUM(original_sql<>'' AND original_sql NOT LIKE 'enc:v1:%'),0)+COALESCE(SUM(executed_sql<>'' AND executed_sql NOT LIKE 'enc:v1:%'),0) FROM ss_config.jm_sql_audit_content" \
     2>/dev/null
 )"
 check_equal "audit-plaintext-residual" "0" "$audit_plain"

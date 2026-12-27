@@ -245,6 +245,22 @@
 
 详细记录见 [field-select-scroll-fix-2026-12-27.md](field-select-scroll-fix-2026-12-27.md)。
 
+### T13 SQL 审计表结构拆分与查询优化
+
+状态：已完成
+
+- [x] 将 `jm_sql_audit` 拆为元数据表和 `jm_sql_audit_content` SQL 正文表
+- [x] 写入改为时间有序显式 ID 与同事务双表写入，兼容补偿文件回放和密钥轮换
+- [x] 查询改为窄元数据表分页/计数，再按当前页 `audit_id` 回填并解密正文
+- [x] 新增 `idx_jm_sql_audit_search` 覆盖索引并移除冗余索引
+- [x] 新增 `-mode migrate-audit-schema`，支持断点重跑、行数校验和 `ALTER TABLE ... FORCE` 回收空间
+- [x] 更新单机验收、账号授权、soak 和审计故障演练脚本
+- [x] 隔离副本 725,489 行迁移验证通过，模型查询搜索约 0.5–0.6 秒
+- [x] 生产 72.8 万行迁移 116 秒，API 搜索 `192` 从 30 秒超时降到 0.526 秒，默认列表 0.131 秒
+- [x] 根模块、竞态测试、DataSafe 模块测试、生产写入验证和单机验收 `31/31` 全部通过
+
+详细记录见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。
+
 ## 执行约束
 
 - 每次修改更新 [change-log.md](change-log.md)。
@@ -255,8 +271,8 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`cd1c382392e6664aacba4ad52de3c2dba311bb211964aab06651819a71ea97b3`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-144241/`
-- 当前安装包 SHA-256：`90e5a94858522beefaf25a85f59ac704590278611217575ef5e1eb3e02bf954c`
+- 当前部署最终版本 SHA-256：`85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`，回滚与备份目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`
+- 当前安装包 SHA-256：`5b668fd216818c41cf278c1e5fbc4dd152354aee56481e51fc77805fa398bb54`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
