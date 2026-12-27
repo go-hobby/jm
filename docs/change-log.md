@@ -710,13 +710,30 @@
 - 该次生产二进制 SHA-256 `5a3403811d4b29aa65d9fc5184f3c0edda467ff9b6e92322ae7565165554a19b`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-131346/`。
 - 该次安装包 SHA-256 `37dc8553a03e2eab14f672ae8028f087a53009d08555cb901e3b5a5c12136395`，已同步目标机并通过校验。
 
-### 全量任务不处理字段长度与智能扩容
+### 全量任务不处理字段长度与智能扩容（后按用户要求撤回智能扩容）
 
 - 全量加密任务移除自动扩容：写入前只校验字段容量，不足时返回错误并要求人工调整表结构，不再执行 `ALTER TABLE`。
 - 全量解密任务继续只停用策略和刷新代理，不修改字段长度；启用/关闭策略同样不执行 DDL。
 - 创建加密策略时改为智能估算扩容长度：读取字段实际最大字符数/字节数、字符集最大字节数、算法编码格式、分块填充和 LIKE 前缀，计算最小可容纳长度。
 - 推荐长度在最小值基础上增加 50% 余量并额外保留 16 字符，向上对齐到 32 字符档位；自定义长度不得小于当前数据加密所需最小长度。
 - 估算示例：11 位手机号 `SM4_LIKE` 最低 71、推荐 128；64 字符中文姓名 `SM4` 最低 387、推荐 608。
-- 最终生产二进制 SHA-256 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`。
-- 最终安装包 SHA-256 `da48d7a8bfdd446cdc01228a76f996a4e16677f29576db4ece2365c5d29cec6f`。
-- 详细说明见 [smart-column-expansion-2026-12-27.md](smart-column-expansion-2026-12-27.md)。
+- 用户最终决定不使用智能估算，恢复原有固定扩容规则，并在扩容后长度超过 512 字符时增加页面二次确认；智能估算代码和文档已移除，最终行为见下一节。
+- 该次生产二进制 SHA-256 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`。
+- 该次安装包 SHA-256 `da48d7a8bfdd446cdc01228a76f996a4e16677f29576db4ece2365c5d29cec6f`。
+
+### 恢复固定字段扩容规则与超过 512 二次确认
+
+- 按用户要求撤销智能扩容估算：删除 `strategy_length.go` 与 `TestEstimateEncryptedColumnLength`，恢复 `columnsMapping` 和 DataSafe 原有固定倍数/档位规则。
+- 固定规则：基础倍数 3，支持模糊查询为 5，原长度大于等于 128 为 4；按 255/512/1024 档位收敛；`user_name`、`user_real_name`、`cert_num`、`phone`、`email` 特殊字段按 320/255；自定义长度仍要求不小于原长度且不超过 16383。
+- 增加不缩容保护：新增策略时若固定规则结果小于当前字段长度，则保持当前长度且不执行无意义 DDL。
+- `POST /admin/strategy` 新增 `dry_run` 和 `confirm_expansion`：预演只返回扩容计划，不写策略、不写审计、不执行 DDL；任一字段扩容后长度超过 512 且大于原长度时，未携带 `confirm_expansion: true` 的正式提交会被后端拒绝。
+- 前端保存策略前先调用 `dry_run`；存在超 512 字段时弹出“确认扩容字段”对话框，展示字段名、原长度和扩展后长度并提示表结构变更风险；用户确认后才携带 `confirm_expansion: true` 提交。
+- 恰好 512 字符不弹窗；超过 512 判定条件为 `expanded_length > 512 && expanded_length > original_length`。
+- 全量加密/解密任务、启用/关闭策略仍然不修改字段长度；`internal/migration` 只校验容量、不执行 `ALTER TABLE` 的行为保持不变。
+- 前端重新构建并嵌入 `modules/datasafe/web/dist`，保存确认文案支持中英文；`axios` 拦截器对 `dry_run` 响应不弹“操作成功”。
+- 新增 `TestFixedExpandedColumnLength`、`TestExpansionRequiresConfirmation`，移除智能估算测试；根模块 `go test ./... -count=1`、竞态测试 `go test -race ./internal/migration ./internal/engine ./cmd/jm -count=1`、DataSafe 模块测试全部通过。
+- 目标机临时数据库 `jm_expand_verify_20261227` 端到端验证 `SUMMARY pass=14 fail=0`：验证 255→1024 与自定义 600 需确认、未确认拒绝且无 DDL/无策略写入、确认后列实际变为 `varchar(1024)`/`varchar(600)`、`phone` SM4_LIKE 64→320 无需确认；临时数据源、账号、策略和数据库已清理。
+- 生产单机验收 `summary pass=31 fail=0`；生产 `srun4k.users.phone` 保持 `varchar(4000)`，未发生缩容。
+- 最终生产二进制 SHA-256 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`，已同步目标机并通过 `sha256sum -c`。
+- 详细说明见 [column-expansion-confirmation-2026-12-27.md](column-expansion-confirmation-2026-12-27.md)。

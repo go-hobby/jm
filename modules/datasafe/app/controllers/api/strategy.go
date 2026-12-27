@@ -42,17 +42,24 @@ func (*Strategy) List(c *gin.Context) {
 	return
 }
 
+var columnsMapping = map[string]struct{}{
+	"user_name":      {},
+	"user_real_name": {},
+	"cert_num":       {},
+	"phone":          {},
+	"email":          {},
+}
+
 const maxCustomCharacterLength = 16383
 
 type strategyColumnInfo struct {
-	TableName            string  `gorm:"column:TABLE_NAME"`
-	ColumnName           string  `gorm:"column:COLUMN_NAME"`
-	ColumnType           string  `gorm:"column:COLUMN_TYPE"`
-	IsNullable           string  `gorm:"column:IS_NULLABLE"`
-	ColumnDefault        *string `gorm:"column:COLUMN_DEFAULT"`
-	ColumnComment        string  `gorm:"column:COLUMN_COMMENT"`
-	Extra                string  `gorm:"column:EXTRA"`
-	CharacterSetMaxBytes int     `gorm:"column:character_set_max_bytes"`
+	TableName     string  `gorm:"column:TABLE_NAME"`
+	ColumnName    string  `gorm:"column:COLUMN_NAME"`
+	ColumnType    string  `gorm:"column:COLUMN_TYPE"`
+	IsNullable    string  `gorm:"column:IS_NULLABLE"`
+	ColumnDefault *string `gorm:"column:COLUMN_DEFAULT"`
+	ColumnComment string  `gorm:"column:COLUMN_COMMENT"`
+	Extra         string  `gorm:"column:EXTRA"`
 }
 
 func resolveCustomLength(originalLength, customLength int) (int, error) {
@@ -111,8 +118,10 @@ func (*Strategy) Add(c *gin.Context) {
 	}
 	type Params struct {
 		//	Table        string `json:"table" gorm:"table"`                   // 表名称
-		DataSourceId int64  `json:"data_source_id" gorm:"data_source_id"` // 对应cnf_data_source表ID
-		Data         []Data `json:"data"`
+		DataSourceId     int64  `json:"data_source_id" gorm:"data_source_id"` // 对应cnf_data_source表ID
+		Data             []Data `json:"data"`
+		ConfirmExpansion bool   `json:"confirm_expansion"` // 用户已确认超过 512 字符的字段扩容
+		DryRun           bool   `json:"dry_run"`           // 只返回扩容计划，不写数据库
 	}
 	var jsonData Params
 	if err := c.ShouldBindJSON(&jsonData); err != nil {
@@ -153,6 +162,7 @@ func (*Strategy) Add(c *gin.Context) {
 	timestamp := time.Now().UnixNano() / int64(time.Second)
 	seenStrategies := make(map[string]struct{}, len(jsonData.Data))
 	ddlStatements := make([]string, 0, len(jsonData.Data))
+	expansionPlans := make([]columnExpansionPlan, 0, len(jsonData.Data))
 	for k, datum := range jsonData.Data {
 		if datum.Dilatation != 0 && datum.Dilatation != 1 && datum.Dilatation != 2 {
 			response.Fail(c, consts.ServerOccurredErrorCode, "扩展长度方式参数错误", "")
@@ -247,15 +257,11 @@ func (*Strategy) Add(c *gin.Context) {
 			var info strategyColumnInfo
 
 			err = db.Raw(`
-					SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE,
-					       c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
-					       COALESCE(cs.MAXLEN, 4) AS character_set_max_bytes
-					FROM INFORMATION_SCHEMA.COLUMNS c
-					LEFT JOIN INFORMATION_SCHEMA.CHARACTER_SETS cs
-					  ON cs.CHARACTER_SET_NAME = c.CHARACTER_SET_NAME
-					WHERE c.TABLE_SCHEMA = DATABASE()
-					  AND c.TABLE_NAME = ?
-					  AND c.COLUMN_NAME = ?`, datum.Table, datum.Columns).Scan(&info).Error
+					SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
+					FROM INFORMATION_SCHEMA.COLUMNS
+					WHERE TABLE_SCHEMA = DATABASE()
+					  AND TABLE_NAME = ?
+					  AND COLUMN_NAME = ?`, datum.Table, datum.Columns).Scan(&info).Error
 			if err != nil {
 				response.Fail(c, consts.ServerOccurredErrorCode, "查询字段结构失败", "")
 				return
@@ -273,67 +279,48 @@ func (*Strategy) Add(c *gin.Context) {
 				old, _ = strconv.Atoi(match[2])
 				t = match[1]
 			}
-			tableName, err := gorm.QuoteIdentifier(info.TableName)
-			if err != nil {
-				response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
-				return
-			}
-			columnName, err := gorm.QuoteIdentifier(info.ColumnName)
-			if err != nil {
-				response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
-				return
-			}
-			var sample struct {
-				MaxChars int64
-				MaxBytes int64
-			}
-			if err := db.Raw(fmt.Sprintf(
-				"SELECT COALESCE(MAX(CHAR_LENGTH(%s)), 0) AS max_chars, COALESCE(MAX(OCTET_LENGTH(%s)), 0) AS max_bytes FROM %s",
-				columnName, columnName, tableName,
-			)).Scan(&sample).Error; err != nil {
-				response.Fail(c, consts.ServerOccurredErrorCode, "查询字段数据长度失败", "")
-				return
-			}
-			estimate, err := estimateEncryptedColumnLength(
-				algoDataMap[datum.AlgoId].Value, old, info.CharacterSetMaxBytes, sample.MaxChars, sample.MaxBytes,
-			)
+			likeSupported := algoDataMap[datum.AlgoId].IsSupport == 1
+			number, err := fixedExpandedColumnLength(datum.Columns, old, likeSupported, datum.Dilatation, datum.CustomLength)
 			if err != nil {
 				response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
 				return
 			}
-			number := estimate.Recommended
-			if datum.Dilatation == 2 {
-				customLength, err := resolveCustomLength(old, datum.CustomLength)
-				if err != nil {
-					response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
-					return
-				}
-				if customLength < estimate.Minimum {
-					response.Fail(c, consts.ServerOccurredErrorCode,
-						fmt.Sprintf("自定义长度不能小于当前数据加密所需最小长度(%d)", estimate.Minimum), "")
-					return
-				}
-				number = customLength
-			}
 			//扩
 			if datum.Dilatation == 1 || datum.Dilatation == 2 {
-				add[k].Type = fmt.Sprintf(" %s(%v)", t, number)
 				add[k].Number = old
-				//fmt.Println(err, info, Dnname, cnfStrategy.Table, cnfStrategy.Columns)
-				nullable := "NOT NULL"
-				if info.IsNullable == "YES" {
-					nullable = "NULL"
+				expansionPlans = append(expansionPlans, columnExpansionPlan{
+					Table:                datum.Table,
+					Column:               datum.Columns,
+					OriginalLength:       old,
+					ExpandedLength:       number,
+					RequiresConfirmation: expansionRequiresConfirmation(old, number),
+				})
+				if number != old {
+					add[k].Type = fmt.Sprintf(" %s(%v)", t, number)
+					nullable := "NOT NULL"
+					if info.IsNullable == "YES" {
+						nullable = "NULL"
+					}
+					defaultClause := buildColumnDefaultClause(info, mariaDB)
+					commentClause := ""
+					if info.ColumnComment != "" {
+						commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
+					}
+					tableName, err := gorm.QuoteIdentifier(info.TableName)
+					if err != nil {
+						response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
+						return
+					}
+					columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+					if err != nil {
+						response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
+						return
+					}
+					ddlStatements = append(ddlStatements, fmt.Sprintf(
+						"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
+						tableName, columnName, number, nullable, defaultClause, commentClause,
+					))
 				}
-
-				defaultClause := buildColumnDefaultClause(info, mariaDB)
-				commentClause := ""
-				if info.ColumnComment != "" {
-					commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
-				}
-				ddlStatements = append(ddlStatements, fmt.Sprintf(
-					"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
-					tableName, columnName, number, nullable, defaultClause, commentClause,
-				))
 			}
 		}
 
@@ -356,6 +343,21 @@ func (*Strategy) Add(c *gin.Context) {
 					datum.Table, datum.Columns+"_like", datum.Type, datum.Columns+"扩展", datum.Columns))
 			}
 		}*/
+	}
+	if jsonData.DryRun {
+		response.Success(c, consts.CurdStatusOkMsg, map[string]any{
+			"dry_run":               true,
+			"expansions":            expansionPlans,
+			"requires_confirmation": expansionPlansNeedConfirmation(expansionPlans),
+		})
+		return
+	}
+	if !jsonData.ConfirmExpansion {
+		if labels := expansionConfirmationLabels(expansionPlans); len(labels) > 0 {
+			response.Fail(c, consts.ServerOccurredErrorCode,
+				"以下字段扩容后超过 512 字符，请确认后再保存："+strings.Join(labels, "、"), "")
+			return
+		}
 	}
 	auditRequestID := strategyAuditRequestID(c)
 	if err := writeStrategyAudit(c, auditRequestID, "add_strategy", "before_change", "pending", "", add, ddlStatements); err != nil {

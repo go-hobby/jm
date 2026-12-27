@@ -108,31 +108,80 @@ func TestShouldShrinkDeletedStrategyColumn(t *testing.T) {
 	}
 }
 
-func TestEstimateEncryptedColumnLength(t *testing.T) {
+func TestFixedExpandedColumnLength(t *testing.T) {
 	tests := []struct {
-		name                     string
-		algorithm                string
-		original, charsetMax     int
-		sampleChars, sampleBytes int64
-		minimum, recommended     int
+		name         string
+		column       string
+		original     int
+		like         bool
+		dilatation   int8
+		customLength int
+		want         int
 	}{
-		{"phone sm4 like", "SM4_LIKE", 64, 3, 11, 11, 71, 128},
-		{"phone aes", "AES", 64, 3, 11, 11, 27, 64},
-		{"chinese name sm4", "SM4", 64, 3, 64, 192, 387, 608},
-		{"empty utf8mb4 aes like", "AES_LIKE", 32, 4, 0, 0, 306, 480},
+		{"varchar 64 aes", "nickname", 64, false, 1, 0, 255},
+		{"varchar 64 aes like", "nickname", 64, true, 1, 0, 512},
+		{"varchar 128 aes", "nickname", 128, false, 1, 0, 512},
+		{"varchar 128 aes like", "nickname", 128, true, 1, 0, 512},
+		{"varchar 255 aes", "nickname", 255, false, 1, 0, 1024},
+		{"varchar 127 aes like", "nickname", 127, true, 1, 0, 1024},
+		{"special phone aes", "phone", 64, false, 1, 0, 255},
+		{"special phone aes like", "phone", 64, true, 1, 0, 320},
+		{"special user_name aes like", "user_name", 64, true, 1, 0, 320},
+		{"custom 600", "phone", 64, false, 2, 600, 600},
+		{"custom 256", "phone", 64, false, 2, 256, 256},
+		{"existing 4000 never shrinks", "phone", 4000, false, 1, 0, 4000},
+		{"existing 1024 stays 1024", "nickname", 1024, false, 1, 0, 1024},
+		{"no expansion", "nickname", 64, false, 0, 0, 64},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			actual, err := estimateEncryptedColumnLength(test.algorithm, test.original, test.charsetMax, test.sampleChars, test.sampleBytes)
+			actual, err := fixedExpandedColumnLength(test.column, test.original, test.like, test.dilatation, test.customLength)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if actual.Minimum != test.minimum || actual.Recommended != test.recommended {
-				t.Fatalf("estimate = %+v, want minimum=%d recommended=%d", actual, test.minimum, test.recommended)
+			if actual != test.want {
+				t.Fatalf("fixedExpandedColumnLength() = %d, want %d", actual, test.want)
 			}
 		})
 	}
-	if _, err := estimateEncryptedColumnLength("UNKNOWN", 64, 3, 10, 10); err == nil {
-		t.Fatal("unknown algorithm was accepted")
+	if _, err := fixedExpandedColumnLength("phone", 64, false, 2, 32); err == nil {
+		t.Fatal("custom length smaller than original was accepted")
+	}
+	if _, err := fixedExpandedColumnLength("phone", 64, false, 9, 0); err == nil {
+		t.Fatal("invalid dilatation mode was accepted")
+	}
+}
+
+func TestExpansionRequiresConfirmation(t *testing.T) {
+	tests := []struct {
+		name     string
+		original int
+		expanded int
+		want     bool
+	}{
+		{"512 does not require confirmation", 64, 512, false},
+		{"1024 requires confirmation", 255, 1024, true},
+		{"custom 600 requires confirmation", 64, 600, true},
+		{"existing 4000 without change", 4000, 4000, false},
+		{"shrink is not expansion", 4000, 1024, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := expansionRequiresConfirmation(test.original, test.expanded); got != test.want {
+				t.Fatalf("expansionRequiresConfirmation(%d, %d) = %v, want %v",
+					test.original, test.expanded, got, test.want)
+			}
+		})
+	}
+	plans := []columnExpansionPlan{
+		{Table: "users", Column: "phone", OriginalLength: 64, ExpandedLength: 512, RequiresConfirmation: false},
+		{Table: "users", Column: "nickname", OriginalLength: 255, ExpandedLength: 1024, RequiresConfirmation: true},
+	}
+	if !expansionPlansNeedConfirmation(plans) {
+		t.Fatal("plans with an expansion above 512 must require confirmation")
+	}
+	labels := expansionConfirmationLabels(plans)
+	if len(labels) != 1 || labels[0] != "users.nickname(255→1024)" {
+		t.Fatalf("confirmation labels = %v", labels)
 	}
 }

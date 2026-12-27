@@ -218,6 +218,22 @@
 
 详细记录见 [p0-audit-profile-2026-12-27.md](p0-audit-profile-2026-12-27.md)。
 
+### T11 字段扩容规则回退与超过 512 二次确认
+
+状态：已完成
+
+- [x] 撤回智能扩容估算，删除智能估算代码、测试和旧说明文档
+- [x] 恢复 DataSafe 原有固定扩容规则（255/512/1024 档位、特殊字段 320/255、自定义长度 1–16383）
+- [x] 增加不缩容保护：已有字段长度大于固定规则结果时保持不变，等长时不执行无意义 DDL
+- [x] `POST /admin/strategy` 支持 `dry_run` 扩容预演和 `confirm_expansion` 确认标记
+- [x] 任一字段扩容后超过 512 字符且大于原长度时，页面弹出确认框；未确认提交由后端拒绝且无任何副作用
+- [x] 全量加密/解密任务仍不修改字段长度，仅校验容量或停用策略
+- [x] 根模块测试、竞态测试、DataSafe 模块测试全部通过
+- [x] 目标机临时数据库端到端验证 `SUMMARY pass=14 fail=0`
+- [x] 目标机部署、单机验收 `summary pass=31 fail=0`、安装包同步及校验通过
+
+详细记录见 [column-expansion-confirmation-2026-12-27.md](column-expansion-confirmation-2026-12-27.md)。
+
 ## 执行约束
 
 - 每次修改更新 [change-log.md](change-log.md)。
@@ -228,7 +244,8 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`
+- 当前部署最终版本 SHA-256：`53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`
+- 当前安装包 SHA-256：`a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

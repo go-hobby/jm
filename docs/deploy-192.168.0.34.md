@@ -2,6 +2,16 @@
 
 日期：2026-12-25
 
+## 2026-12-27 固定字段扩容与超过 512 确认部署
+
+- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `53634da17ab107c1329ec23e31e7cc0e9a12ab2cd61bd2b499756fab2cde9978`。
+- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-133018/`，包含部署前二进制、`jm.env`、systemd unit 和控制表导出。
+- 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `a78d7c44b10813cf32e21590245e94b590f372495f361fd73dce6c93b188008f`，已同步到目标机 `/srun3/backup/` 并通过外层校验。
+- 撤销智能扩容，恢复 DataSafe 固定扩容规则；新增策略扩容后超过 512 字符时，页面弹出确认框，后端拒绝未携带确认标记的超限提交。
+- 目标机临时数据库端到端验证 `SUMMARY pass=14 fail=0`，覆盖 255→1024、自定义 600、`phone` 64→320、未确认拒绝无副作用、确认后实际扩列。
+- `/usr/local/sbin/jm-single-node-acceptance` 结果 `summary pass=31 fail=0`；`users.phone` 仍为 `varchar(4000)`，未发生自动缩容；临时验证数据和策略已清理。
+- 详细记录见 [column-expansion-confirmation-2026-12-27.md](column-expansion-confirmation-2026-12-27.md)。
+
 ## 2026-12-27 3307 证书页面管理与协议兼容部署
 
 - 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`。
