@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"data-safe/app/model"
+	"testing"
+)
 
 func TestBuildColumnDefaultClause(t *testing.T) {
 	defaultValue := func(value string) *string {
@@ -90,5 +93,29 @@ func TestResolveCustomLength(t *testing.T) {
 				t.Fatalf("resolveCustomLength() = %d, want %d", got, test.want)
 			}
 		})
+	}
+}
+
+func TestShouldShrinkDeletedStrategyColumn(t *testing.T) {
+	if shouldShrinkDeletedStrategyColumn(&model.CnfStrategyModel{AlgoType: 2, Type: "varchar(4000)"}, 0) {
+		t.Fatal("deleting a masking strategy must never shrink the physical column")
+	}
+	if !shouldShrinkDeletedStrategyColumn(&model.CnfStrategyModel{AlgoType: 1, Type: "varchar(320)"}, 1) {
+		t.Fatal("deleting the last encryption strategy should allow shrinking")
+	}
+	if shouldShrinkDeletedStrategyColumn(&model.CnfStrategyModel{AlgoType: 1, Type: "varchar(320)"}, 2) {
+		t.Fatal("deleting one of multiple encryption strategies must not shrink the column")
+	}
+}
+
+func TestCanShrinkDecryptedStrategy(t *testing.T) {
+	if !canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 1, Number: 64}, 0) {
+		t.Fatal("decrypted encryption strategy should shrink when no active encryption remains")
+	}
+	if canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 1, Number: 64}, 1) {
+		t.Fatal("another active encryption strategy must prevent shrinking")
+	}
+	if canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 2, Number: 64}, 0) {
+		t.Fatal("masking strategy must never trigger column shrinking")
 	}
 }

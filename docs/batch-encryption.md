@@ -29,6 +29,7 @@ DataSafe 页面“全量加解密”中的任务只由统一 `jm` 进程分批�
 - 任务执行期间把原值写入 `JM_MIGRATION_DIR/task-<task_id>.jsonl`，默认目录为 `/srun3/data/jm-migrations`，文件权限 `0600`。生产环境启用 `JM_SEAL_MIGRATION_BACKUPS=1` 后，任务结束会立即转成认证加密的 `.jsonl.jmenc`，覆盖清除临时明文并删除原 JSONL。
 - 加密任务将明文转换为当前策略密文，并把实际修改数量累加到 `ss_count`、`ss_count_time` 和 `cnf_strategy.data_count`。
 - 解密任务把密文恢复为明文，清零对应策略的 `data_count`，成功后停用这些策略并写入代理热加载标记。
+- 解密任务成功后检查字段最大明文长度；不超过策略记录的原始长度 `number` 时自动缩回原字段长度，超过时拒绝缩容。
 - 任务进度、耗时、影响行数和错误汇总写入 `cnf_task`、`cnf_task_error_log`。
 
 ## 备份、校验与回滚

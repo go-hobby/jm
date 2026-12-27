@@ -321,5 +321,89 @@ func disableDecryptedStrategies(strategyIDs string) error {
 	if err := common.RestartProxy(); err != nil {
 		return fmt.Errorf("刷新代理策略: %w", err)
 	}
+	if err := shrinkDecryptedStrategyColumns(ids); err != nil {
+		return fmt.Errorf("恢复原字段长度: %w", err)
+	}
+	return nil
+}
+
+func canShrinkDecryptedStrategy(strategy *model.CnfStrategyModel, remainingActive int64) bool {
+	return strategy != nil && strategy.AlgoType == 1 && strategy.Number > 0 && remainingActive == 0
+}
+
+func shrinkDecryptedStrategyColumns(ids []int64) error {
+	var strategies []model.CnfStrategyModel
+	if err := variable.GormDb.Where("id IN ?", ids).Find(&strategies).Error; err != nil {
+		return err
+	}
+	for index := range strategies {
+		strategy := &strategies[index]
+		var remaining int64
+		if err := variable.GormDb.Model(new(model.CnfStrategyModel)).
+			Where("data_source_id = ? AND `table` = ? AND `columns` = ? AND algo_type = 1 AND status = 1",
+				strategy.DataSourceId, strategy.Table, strategy.Columns).
+			Count(&remaining).Error; err != nil {
+			return err
+		}
+		if !canShrinkDecryptedStrategy(strategy, remaining) {
+			continue
+		}
+		cnfDataSource := model.CnfDataSourceModel{}
+		if cnfDataSource.FindOne(map[string]any{"id": strategy.DataSourceId}) != nil {
+			return fmt.Errorf("数据源 %d 不存在", strategy.DataSourceId)
+		}
+		db, err := gorm.GetDataSourceDB(cnfDataSource.ID, dataSourceDSN(&cnfDataSource))
+		if err != nil {
+			return fmt.Errorf("连接数据源失败: %w", err)
+		}
+		var version string
+		if err := db.Raw("SELECT VERSION()").Scan(&version).Error; err != nil {
+			return err
+		}
+		mariaDB := strings.Contains(strings.ToLower(version), "mariadb")
+		var info strategyColumnInfo
+		if err := db.Raw(`
+			SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
+			FROM INFORMATION_SCHEMA.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+			strategy.Table, strategy.Columns).Scan(&info).Error; err != nil {
+			return err
+		}
+		if info.TableName == "" || info.ColumnName == "" {
+			return fmt.Errorf("字段 %s.%s 不存在", strategy.Table, strategy.Columns)
+		}
+		tableName, err := gorm.QuoteIdentifier(info.TableName)
+		if err != nil {
+			return err
+		}
+		columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+		if err != nil {
+			return err
+		}
+		targetLength := int(strategy.Number)
+		var maxLength int
+		if err := db.Raw(fmt.Sprintf("SELECT COALESCE(MAX(CHAR_LENGTH(%s)), 0) FROM %s", columnName, tableName)).
+			Scan(&maxLength).Error; err != nil {
+			return err
+		}
+		if maxLength > targetLength {
+			return fmt.Errorf("字段 %s.%s 数据最大长度 %d 超过原长度 %d，拒绝缩容",
+				strategy.Table, strategy.Columns, maxLength, targetLength)
+		}
+		nullable := "NOT NULL"
+		if info.IsNullable == "YES" {
+			nullable = "NULL"
+		}
+		defaultClause := buildColumnDefaultClause(info, mariaDB)
+		commentClause := ""
+		if info.ColumnComment != "" {
+			commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
+		}
+		alterSQL := fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
+			tableName, columnName, targetLength, nullable, defaultClause, commentClause)
+		if err := gorm.AlterColumnSync(context.Background(), db, alterSQL); err != nil {
+			return err
+		}
+	}
 	return nil
 }

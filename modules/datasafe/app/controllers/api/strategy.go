@@ -72,6 +72,13 @@ func resolveCustomLength(originalLength, customLength int) (int, error) {
 	return customLength, nil
 }
 
+func shouldShrinkDeletedStrategyColumn(strategy *model.CnfStrategyModel, sameEncryptionStrategies int64) bool {
+	return strategy != nil &&
+		strategy.AlgoType == 1 &&
+		sameEncryptionStrategies == 1 &&
+		strings.Contains(strings.ToLower(strategy.Type), "char")
+}
+
 func buildColumnDefaultClause(info strategyColumnInfo, mariaDB bool) string {
 	if info.ColumnDefault == nil {
 		return ""
@@ -429,7 +436,11 @@ func (*Strategy) Del(c *gin.Context) {
 		return
 	}
 	shrinkSQL := ""
-	if strings.Contains(strings.ToLower(info.ColumnType), "char") {
+	if shouldShrinkDeletedStrategyColumn(&cnfStrategy, cnfStrategy.Count(map[string]any{
+		"data_source_id": cnfStrategy.DataSourceId,
+		"table":          cnfStrategy.Table,
+		"columns":        cnfStrategy.Columns,
+	}, 1)) {
 		if cnfStrategy.Number <= 0 {
 			cnfStrategy.Number = 64
 		}

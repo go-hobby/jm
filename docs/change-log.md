@@ -685,6 +685,18 @@
 - `ENCRYPT=false` 跳过当前语句的密码改写、密文列映射和加密审计值配对；`MASK=false` 跳过结果脱敏并保留解密。支持 `ENCRYPT=false, MASK=false` 组合原样访问物理列。
 - 新增引擎/行转换单测，覆盖默认行为、两类关闭开关、Java 别名、字符串内伪 HINT 和非法值。
 - 兼容矩阵新增 `hint_skip_encrypt`、`hint_skip_mask`；真实隔离代理结果均为 `pass=1 limit=0 fail=0`，确认分别返回物理密文和未脱敏邮箱。
-- 最终生产二进制 SHA-256 `808e08415507f2e886265a0464a9fbeda38f83c3e43e5b5a22e7658a080ea273`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-125039/`。
-- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `acd0f7b4c93cf850b2a19f573baa91d161d7be67aba24f6143aea3122e4528ab`，已同步目标机并通过校验。
+- 该次生产二进制 SHA-256 `808e08415507f2e886265a0464a9fbeda38f83c3e43e5b5a22e7658a080ea273`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-125039/`。
+- 该次安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `acd0f7b4c93cf850b2a19f573baa91d161d7be67aba24f6143aea3122e4528ab`，已同步目标机并通过校验。
 - 使用说明见 [sql-hint.md](sql-hint.md)。
+
+### users 表还原、字段缩容修复与手机号脱敏
+
+- 从 `mariadb-20261227-021814.tar.zst.jmenc` 隔离恢复并导出 `srun4k.users`，恢复前当前表已加密备份至 `/srun3/backup/jm-restore-users-20261227-130250/users-before.sql.zst.jmenc`。
+- 首次导入因 dump 未包含 `USE srun4k` 在清空后失败，生产 `users` 短时为空；立即补充数据库上下文重新导入，恢复为 43,790 行并完成代理读取验证。该事件已记录在专题文档。
+- 根因修复：`Strategy.Del` 只允许删除最后一个加密策略时缩容，删除脱敏策略或其他加密策略仍启用时永不缩容。
+- 解密任务成功后新增安全缩容：先停用策略并刷新代理，再检查字段明文最大长度；不超过策略原始长度 `number` 时才缩回，否则拒绝并保留扩展长度。
+- 已确认并恢复实际字段长度：`users.phone`、`users.user_real_name` 均为 `varchar(64)`，最大明文长度分别为 11、64。
+- `users.phone` 原脱敏策略使用 `MASK_BEFORE_SPECIAL_CHARS` 且特殊字符为 `6`，手机号不含 `6` 时算法原样返回；已改为 `KEEP_FIRST_N_LAST_M`，n=3、m=4、替换字符 `*`，经 3307 查询验证返回 `137****0001`。
+- 最终生产二进制 SHA-256 `9f099fc0f14bf1cad90d06307cc001ef785240e0d0e6ab8ce253db07d9ad6948`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-130815/`。
+- 最终安装包 SHA-256 `d18c52bd006a69e28ac588cc44c48a5e60bf1125681ce99b9c15701e148cabad`。
+- 详细记录见 [users-restore-and-length-fix-2026-12-27.md](users-restore-and-length-fix-2026-12-27.md)。
