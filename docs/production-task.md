@@ -228,7 +228,7 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`9f099fc0f14bf1cad90d06307cc001ef785240e0d0e6ab8ce253db07d9ad6948`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-130815/`
+- 当前部署最终版本 SHA-256：`5a3403811d4b29aa65d9fc5184f3c0edda467ff9b6e92322ae7565165554a19b`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-131346/`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

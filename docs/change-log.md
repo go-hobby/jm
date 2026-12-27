@@ -697,6 +697,15 @@
 - 解密任务成功后新增安全缩容：先停用策略并刷新代理，再检查字段明文最大长度；不超过策略原始长度 `number` 时才缩回，否则拒绝并保留扩展长度。
 - 已确认并恢复实际字段长度：`users.phone`、`users.user_real_name` 均为 `varchar(64)`，最大明文长度分别为 11、64。
 - `users.phone` 原脱敏策略使用 `MASK_BEFORE_SPECIAL_CHARS` 且特殊字符为 `6`，手机号不含 `6` 时算法原样返回；已改为 `KEEP_FIRST_N_LAST_M`，n=3、m=4、替换字符 `*`，经 3307 查询验证返回 `137****0001`。
-- 最终生产二进制 SHA-256 `9f099fc0f14bf1cad90d06307cc001ef785240e0d0e6ab8ce253db07d9ad6948`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-130815/`。
-- 最终安装包 SHA-256 `d18c52bd006a69e28ac588cc44c48a5e60bf1125681ce99b9c15701e148cabad`。
+- 该次生产二进制 SHA-256 `9f099fc0f14bf1cad90d06307cc001ef785240e0d0e6ab8ce253db07d9ad6948`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-130815/`。
+- 该次安装包 SHA-256 `d18c52bd006a69e28ac588cc44c48a5e60bf1125681ce99b9c15701e148cabad`。
 - 详细记录见 [users-restore-and-length-fix-2026-12-27.md](users-restore-and-length-fix-2026-12-27.md)。
+
+### 解密任务不修改字段长度
+
+- 按用户最终确认调整行为：解密任务成功后只停用策略并刷新代理，不再自动缩容或执行任何字段长度 DDL。
+- 移除 `disableDecryptedStrategies` 后的自动缩容逻辑及相关函数与测试。
+- 当前 `users.phone`、`users.user_real_name` 为 `varchar(64)`；这是本次恢复后人工确认执行的显式结构变更，后续解密任务不会自动修改。
+- 启用/关闭策略仍只更新状态，不修改字段长度；删除最后一个加密策略时才允许缩容，删除脱敏策略永不缩容。
+- 最终生产二进制 SHA-256 `5a3403811d4b29aa65d9fc5184f3c0edda467ff9b6e92322ae7565165554a19b`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-131346/`。
+- 最终安装包 SHA-256 `37dc8553a03e2eab14f672ae8028f087a53009d08555cb901e3b5a5c12136395`，已同步目标机并通过校验。

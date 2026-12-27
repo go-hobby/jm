@@ -107,15 +107,3 @@ func TestShouldShrinkDeletedStrategyColumn(t *testing.T) {
 		t.Fatal("deleting one of multiple encryption strategies must not shrink the column")
 	}
 }
-
-func TestCanShrinkDecryptedStrategy(t *testing.T) {
-	if !canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 1, Number: 64}, 0) {
-		t.Fatal("decrypted encryption strategy should shrink when no active encryption remains")
-	}
-	if canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 1, Number: 64}, 1) {
-		t.Fatal("another active encryption strategy must prevent shrinking")
-	}
-	if canShrinkDecryptedStrategy(&model.CnfStrategyModel{AlgoType: 2, Number: 64}, 0) {
-		t.Fatal("masking strategy must never trigger column shrinking")
-	}
-}
