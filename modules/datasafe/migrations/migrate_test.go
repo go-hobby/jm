@@ -65,7 +65,7 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 
 	assertRowCount(t, db, &cnfAlgo{}, 14)
-	assertRowCount(t, db, &rabcMenu{}, 47)
+	assertRowCount(t, db, &rabcMenu{}, 51)
 	assertRowCount(t, db, &rabcRole{}, 2)
 	assertRowCount(t, db, &rabcPermission{}, 2)
 	assertRowCount(t, db, &ssUser{}, 1)
@@ -120,6 +120,15 @@ func TestRunWithSQLite(t *testing.T) {
 	if !strings.Contains(","+administratorPermission.MenuIDs+",", ",47,") {
 		t.Fatalf("ordinary administrator missing service restart permission: %s", administratorPermission.MenuIDs)
 	}
+	for _, id := range []string{"48", "49", "50", "51"} {
+		if !strings.Contains(","+superPermission.MenuIDs+",", ","+id+",") {
+			t.Fatalf("super administrator missing TLS permission %s: %s", id, superPermission.MenuIDs)
+		}
+		if !strings.Contains(","+administratorPermission.MenuIDs+",", ","+id+",") {
+			t.Fatalf("ordinary administrator missing TLS permission %s: %s", id, administratorPermission.MenuIDs)
+		}
+	}
+	assertRowCount(t, db, &cnfTLSSetting{}, 1)
 }
 
 func TestRunNormalizesLegacyProxyVersionSuffix(t *testing.T) {
@@ -197,6 +206,7 @@ func assertUnifiedRoleNavigation(t *testing.T, db *gorm.DB) {
 		{7, "用户管理", 10},
 		{11, "角色管理", 11},
 		{31, "授权管理", 12},
+		{48, "证书与 TLS", 13},
 	}
 	if len(roots) != len(wantRoots) {
 		t.Fatalf("root menu count = %d, want %d", len(roots), len(wantRoots))

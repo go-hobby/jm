@@ -94,7 +94,7 @@ SQL 类型效率另行覆盖 9 类查询和 DML，并单独记录加密 LIKE。4
 
 ## 兼容范围和剩余验收
 
-- 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。客户端认证为 mysql_native_password，采用传统 EOF 协商。不支持多语句、多结果、服务端游标、前端 caching_sha2_password、XA 和跨库事务。
+- 数据源为单逻辑库单后端，方言实现限 MySQL 与 MariaDB。默认前端认证为 `mysql_native_password`，设置 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 后支持 `caching_sha2_password`。当前已支持 XA 事务透传、服务端游标、多语句、多结果、`CALL` 和会话变量，详细矩阵见 [MySQL 8.4 与协议兼容性验证](mysql84-compatibility-matrix-2026-12-27.md)。跨库语句、跨库事务、不同密钥加密列 JOIN 和部分复杂聚合仍不支持。
 - 支持单加密表常见 DML、等值、IN、NULL 和虚拟 LIKE。精确模式按旧实现补尾部 %，语义可能包含同前缀的其他值，需要严格相等时应使用等号。同算法、密钥和格式的密文列支持等值 JOIN；不同算法的加密列 JOIN、密文聚合/排序、后缀 LIKE、任意位置通配、加密列函数与范围、加密列 MODIFY/CHANGE/DROP 和加密表改名会拒绝。视图、复杂子查询和存储过程没有完整兼容保证。
 - 物理列默认 VARCHAR(4000)，SHOW CREATE 还原列名和多行结构，不能重建原始长度、类型及全部约束。新增索引要核对后端长度限制。仅实现虚拟 LIKE 列，assistedQuery、独立物理 LIKE、FPE 及未支持的算法会在加载时拒绝。尚未提供在线数据迁移和密钥轮换。
 - 配置来源为文件同步，集群使用 Redis。没有改动 DataSafe 管理端，没有调用真实上报接口。暂未接入 DataSafe 配置 API、etcd、Keepalived 或原有安装包。Redis 失联仍会轮询本地文件，不保证跨节点强一致。

@@ -16,7 +16,7 @@
 | 完整备份恢复 | 已验证 | `.jmenc` 恢复到隔离 MariaDB；数据、策略、密文和审计校验通过 | 尚无周期性自动恢复演练 |
 | 审计密钥轮换 | 已执行、观察中 | 112,895 SQL 审计、4 字段审计完成重加密；新密钥单独解密通过 | 旧密钥需观察后退役 |
 | 备份密钥轮换 | 已验证 | 新备份只用新密钥；旧备份通过密钥环；异地归档恢复通过 | KMS 自动封装推迟下一版本 |
-| 前端 TLS/mTLS | 部分满足，范围已调整 | 四个 PHP 项目 PDO TLS 已验证；代理可选 TLS 灰度可用 | 13 个 Go 微服务源码明确排除；原生服务无 TLS 入口；未强制全量 TLS |
+| 前端 TLS/mTLS | 部分满足，范围已调整 | 四个 PHP 项目 PDO TLS 已验证；3307 证书已由页面管理，8089 保持 `/etc/jm/jm.env` 控制 | 13 个 Go 微服务源码明确排除；原生服务无 TLS 入口；未强制全量 TLS |
 | 清理遗留 `icc` | 进行中 | 13 个容器改 3307；物理 `icc` 已锁定；业务连接只使用 `jm_backend` | 观察期后未删除物理账号 |
 | 数据库账号拆分 | 已验证 | `jm_control`、`jm_backup`、`jm_audit`、`jm_monitor`、`jm_backend` | 部分旧运维脚本仍需确认 |
 | 本机数据库认证 | 已加固 | `root@localhost` 为 `unix_socket OR mysql_native_password` | 口令回退尚未移除 |
@@ -28,7 +28,7 @@
 | 生产回滚 | 部分满足 | 克隆库完成加密/回滚/再加密；备份恢复已验证 | 生产库未执行正式回滚后再恢复 |
 | 原厂兼容性回归 | 未满足 | 自建测试和运行态验证通过 | 缺 `ProxyFunctionalRegression`、`SqlRuleMatrix`、`EncryptedSqlRules`、Yii2 和四个 PHP 原验收集 |
 | 敏感数据覆盖 | 部分满足 | 两个用户字段完成加密；邮箱脱敏 | 其他表和字段未完成分类与策略评估 |
-| 复杂 SQL 兼容 | 有限支持 | 常用 CRUD、事务、预处理和部分 JOIN 已验证 | 多语句、游标、XA、跨库、复杂加密 JOIN、存储过程等仍有边界 |
+| 复杂 SQL 兼容 | 有限支持，能力已扩展 | 常用 CRUD、事务、预处理、XA、服务端游标、多语句、多结果、`CALL`、明文/加密 JOIN 和加密子查询已验证 | 跨库语句、不同密钥加密列 JOIN、部分加密分组和复杂聚合仍有限制 |
 | 文档与变更记录 | 已满足 | `change-log.md`、任务清单和专题文档持续维护 | 完成后需输出最终验收摘要 |
 
 ## 当前不可宣称的能力
@@ -56,3 +56,9 @@
 
 - 第二台独立主机、HAProxy/VIP、双节点切换和滚动升级。
 - 外部 KMS/HSM、自动密钥备份、双人审批和硬件级密钥保护。
+
+## 2026-12-27 补充验收
+
+- 3307 代理 TLS 页面管理已完成隔离验证和生产部署，8089 证书仍只由 `/etc/jm/jm.env` 控制，详见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md)。
+- XA、服务端游标、多语句、多结果、MySQL 8.4 认证和基于真实失败 SQL 的分析已完成，默认模式 `pass=13 limit=3 fail=0`，`caching_sha2` 模式 `pass=14 limit=2 fail=0`，详见 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。
+- 生产最终验收脚本 `/usr/local/sbin/jm-single-node-acceptance` 为 `pass=31 fail=0`；默认管理员口令已真实禁用。

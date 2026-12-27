@@ -9,8 +9,44 @@ import (
 )
 
 func (s *session) status(status uint16) {
+	s.statusFlags = status
 	s.front.UnsetStatus(0xffff)
 	s.front.SetStatus(status)
+}
+
+func addMoreResultsFlag(packet []byte) []byte {
+	if len(packet) == 0 {
+		return packet
+	}
+	if packet[0] == m.EOF_HEADER && len(packet) >= 5 && len(packet) < 9 {
+		le.PutUint16(packet[3:5], le.Uint16(packet[3:5])|m.SERVER_MORE_RESULTS_EXISTS)
+		return packet
+	}
+	if packet[0] == m.OK_HEADER && len(packet) >= 7 {
+		position := 1
+		for i := 0; i < 2; i++ {
+			_, _, consumed := m.LengthEncodedInt(packet[position:])
+			if consumed <= 0 || position+consumed > len(packet) {
+				return packet
+			}
+			position += consumed
+		}
+		if position+2 <= len(packet) {
+			le.PutUint16(packet[position:position+2], le.Uint16(packet[position:position+2])|m.SERVER_MORE_RESULTS_EXISTS)
+		}
+	}
+	return packet
+}
+
+func (s *session) sendLocalOK(moreResults bool) error {
+	status := s.statusFlags
+	if status == 0 {
+		status = m.SERVER_STATUS_AUTOCOMMIT
+	}
+	if moreResults {
+		status |= m.SERVER_MORE_RESULTS_EXISTS
+	}
+	return s.send([]byte{0x00, 0x00, 0x00, byte(status), byte(status >> 8), 0x00, 0x00})
 }
 func (s *session) send(data []byte) error {
 	if s.frontOut != nil && s.front.Compression == m.MYSQL_COMPRESS_NONE && len(data) < m.MaxPayloadLen {
@@ -45,7 +81,7 @@ func eof(b []byte) bool { return len(b) >= 5 && len(b) < 9 && b[0] == m.EOF_HEAD
 
 // Once a partial result has been sent, a framing error must close both
 // sockets. Returning either connection to a pool would desynchronize it.
-func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool, stmt *prepared) error {
+func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool, stmt *prepared, forceMore bool) error {
 	var pairs *[]engine.ValuePair
 	if capturePairs {
 		pairs = &s.auditPairs
@@ -58,157 +94,184 @@ func (s *session) forward(body []byte, p *engine.Plan, capturePairs bool, stmt *
 	if err := s.back.WritePacket(packet); err != nil {
 		return err
 	}
-	first, err := s.read()
-	if err != nil {
-		return err
-	}
-	switch first[0] {
-	case m.ERR_HEADER:
-		s.broken = false
-		err := s.back.HandleErrorPacket(first)
-		s.auditError = err.Error()
-		return err
-	case m.OK_HEADER:
-		r := s.back.HandleOKPacket(first)
-		s.status(r.Status)
-		s.auditAffected = int64(r.AffectedRows)
-		if capturePairs {
-			s.fillInsertAuditPrimary(p, r.InsertId)
-			s.resolveAuditPrimaryKeys(p)
+	for {
+		first, err := s.read()
+		if err != nil {
+			return err
 		}
-		if p.DDL {
-			s.rt.Invalidate(s.db.Name)
+		switch first[0] {
+		case m.ERR_HEADER:
+			s.broken = false
+			backendErr := s.back.HandleErrorPacket(first)
+			if backendErr != nil {
+				s.auditError = backendErr.Error()
+			}
+			return backendErr
+		case m.OK_HEADER:
+			r := s.back.HandleOKPacket(first)
+			backendMore := r.Status&m.SERVER_MORE_RESULTS_EXISTS != 0
+			s.status(r.Status &^ m.SERVER_MORE_RESULTS_EXISTS)
+			s.auditAffected += int64(r.AffectedRows)
+			if capturePairs {
+				s.fillInsertAuditPrimary(p, r.InsertId)
+				s.resolveAuditPrimaryKeys(p)
+			}
+			if p.DDL {
+				s.rt.Invalidate(s.db.Name)
+			}
+			if capturePairs && len(s.auditPairs) != 0 {
+				s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
+			}
+			if backendMore || forceMore {
+				first = addMoreResultsFlag(first)
+			}
+			if err = s.send(first); err != nil {
+				return err
+			}
+			if backendMore {
+				continue
+			}
+			s.broken = false
+			return nil
+		case m.LocalInFile_HEADER:
+			return malformed
 		}
-		if capturePairs && len(s.auditPairs) != 0 {
-			s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
+		n, null, _ := m.LengthEncodedInt(first)
+		if n > 65535 || n == 0 || null {
+			return malformed
+		}
+		fieldCount := int(n)
+		changed := false
+		cacheOK := stmt != nil && !p.MultiResult && stmt.fieldsCached && stmt.fieldEpoch == s.rt.Epoch.Load() &&
+			len(stmt.fields) == fieldCount && len(stmt.fieldPackets) == fieldCount
+		var fields []field
+		if cacheOK {
+			fields = stmt.fields
+			changed = stmt.fieldChanged
+		} else {
+			fields = make([]field, fieldCount)
 		}
 		if err = s.send(first); err != nil {
 			return err
 		}
-		s.broken = false
-		return nil
-	case m.LocalInFile_HEADER:
-		return malformed
-	}
-	n, null, _ := m.LengthEncodedInt(first)
-	if n > 65535 || n == 0 || null {
-		return malformed
-	}
-	fieldCount := int(n)
-	changed := false
-	cacheOK := stmt != nil && stmt.fieldsCached && stmt.fieldEpoch == s.rt.Epoch.Load() &&
-		len(stmt.fields) == fieldCount && len(stmt.fieldPackets) == fieldCount
-	var fields []field
-	if cacheOK {
-		fields = stmt.fields
-		changed = stmt.fieldChanged
-	} else {
-		fields = make([]field, fieldCount)
-	}
-	if err = s.send(first); err != nil {
-		return err
-	}
-	if cacheOK {
-		for i := 0; i < fieldCount; i++ {
-			if _, err = s.read(); err != nil {
-				return err
+		if cacheOK {
+			for i := 0; i < fieldCount; i++ {
+				if _, err = s.read(); err != nil {
+					return err
+				}
+				if err = s.send(stmt.fieldPackets[i]); err != nil {
+					return err
+				}
 			}
-			if err = s.send(stmt.fieldPackets[i]); err != nil {
-				return err
+		} else {
+			packets := make([][]byte, fieldCount)
+			for i := range fields {
+				data, err := s.read()
+				if err != nil {
+					return err
+				}
+				f := new(m.Field)
+				if err = f.Parse(data); err != nil {
+					return err
+				}
+				var edit bool
+				fields[i], edit = describe(s.db, p, f, i)
+				changed = changed || edit
+				packets[i] = f.Dump()
+				if err = s.send(packets[i]); err != nil {
+					return err
+				}
 			}
-		}
-	} else {
-		packets := make([][]byte, fieldCount)
-		for i := range fields {
-			data, err := s.read()
-			if err != nil {
-				return err
-			}
-			f := new(m.Field)
-			if err = f.Parse(data); err != nil {
-				return err
-			}
-			var edit bool
-			fields[i], edit = describe(s.db, p, f, i)
-			changed = changed || edit
-			packets[i] = f.Dump()
-			if err = s.send(packets[i]); err != nil {
-				return err
+			if stmt != nil && !p.MultiResult {
+				stmt.fields = fields
+				stmt.fieldPackets = packets
+				stmt.fieldChanged = changed
+				stmt.fieldEpoch = s.rt.Epoch.Load()
+				stmt.fieldsCached = true
 			}
 		}
-		if stmt != nil {
-			stmt.fields = fields
-			stmt.fieldPackets = packets
-			stmt.fieldChanged = changed
-			stmt.fieldEpoch = s.rt.Epoch.Load()
-			stmt.fieldsCached = true
-		}
-	}
-	end, err := s.read()
-	if err != nil {
-		return err
-	}
-	if !eof(end) {
-		return malformed
-	}
-	if err = s.send(end); err != nil {
-		return err
-	}
-	var allowedSchemas map[string]bool
-	if p.Info {
-		allowedSchemas = map[string]bool{"information_schema": true}
-		for name := range s.state.DB {
-			if s.grants["*"] || s.grants[name] {
-				allowedSchemas[strings.ToLower(name)] = true
-			}
-		}
-	}
-	for {
-		d, err := s.read()
+		end, err := s.read()
 		if err != nil {
 			return err
 		}
-		if eof(d) || d[0] == m.ERR_HEADER {
-			if eof(d) {
-				s.status(le.Uint16(d[3:]))
-				if capturePairs && len(s.auditPairs) != 0 {
-					s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
-				}
-			} else {
-				s.rt.Failures.Add(1)
-				if backendErr := s.back.HandleErrorPacket(d); backendErr != nil {
-					s.auditError = backendErr.Error()
-				}
-			}
-			if err = s.send(d); err != nil {
-				return err
-			}
+		if !eof(end) {
+			return malformed
+		}
+		endStatus := le.Uint16(end[3:])
+		if err = s.send(end); err != nil {
+			return err
+		}
+		if stmt != nil && endStatus&m.SERVER_STATUS_CURSOR_EXISTS != 0 {
+			s.status(endStatus)
+			stmt.cursorActive = true
 			s.broken = false
 			return nil
 		}
-		if changed {
-			if p.Info {
-				var keep bool
-				d, keep, err = infoRow(d, fields, body[0] == m.COM_STMT_EXECUTE, allowedSchemas, s.rowBuf[:0])
-				if err == nil {
-					s.rowBuf = d
-				}
-				if err == nil && !keep {
-					continue
-				}
-			} else {
-				d, err = row(d, fields, body[0] == m.COM_STMT_EXECUTE, pairs, s.rowBuf[:0])
-				if err == nil {
-					s.rowBuf = d
+		var allowedSchemas map[string]bool
+		if p.Info {
+			allowedSchemas = map[string]bool{"information_schema": true}
+			for name := range s.state.DB {
+				if s.grants["*"] || s.grants[name] {
+					allowedSchemas[strings.ToLower(name)] = true
 				}
 			}
+		}
+		for {
+			d, err := s.read()
 			if err != nil {
 				return err
 			}
-		}
-		s.auditRows++
-		if err = s.send(d); err != nil {
-			return err
+			if eof(d) || d[0] == m.ERR_HEADER {
+				backendMore := false
+				if eof(d) {
+					status := le.Uint16(d[3:])
+					backendMore = status&m.SERVER_MORE_RESULTS_EXISTS != 0
+					s.status(status &^ m.SERVER_MORE_RESULTS_EXISTS)
+					if capturePairs && len(s.auditPairs) != 0 {
+						s.rt.RecordEncryption(s.user, s.ip, s.db, p, s.auditPairs)
+					}
+					if backendMore || forceMore {
+						d = addMoreResultsFlag(d)
+					}
+				} else {
+					s.rt.Failures.Add(1)
+					if backendErr := s.back.HandleErrorPacket(d); backendErr != nil {
+						s.auditError = backendErr.Error()
+					}
+				}
+				if err = s.send(d); err != nil {
+					return err
+				}
+				if eof(d) && backendMore {
+					break
+				}
+				s.broken = false
+				return nil
+			}
+			if changed {
+				if p.Info {
+					var keep bool
+					d, keep, err = infoRow(d, fields, body[0] == m.COM_STMT_EXECUTE, allowedSchemas, s.rowBuf[:0])
+					if err == nil {
+						s.rowBuf = d
+					}
+					if err == nil && !keep {
+						continue
+					}
+				} else {
+					d, err = row(d, fields, body[0] == m.COM_STMT_EXECUTE, pairs, s.rowBuf[:0])
+					if err == nil {
+						s.rowBuf = d
+					}
+				}
+				if err != nil {
+					return err
+				}
+			}
+			s.auditRows++
+			if err = s.send(d); err != nil {
+				return err
+			}
 		}
 	}
 }

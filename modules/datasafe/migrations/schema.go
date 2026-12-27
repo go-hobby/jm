@@ -185,6 +185,36 @@ type cnfProxySetting struct {
 
 func (*cnfProxySetting) TableName() string { return "cnf_proxy_setting" }
 
+type cnfTLSCertificate struct {
+	ID          int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	Name        string `gorm:"column:name;size:128;not null;uniqueIndex"`
+	Source      string `gorm:"column:source;size:16;not null;default:'generated'"`
+	CertPath    string `gorm:"column:cert_path;size:512;not null;default:''"`
+	KeyPath     string `gorm:"column:key_path;size:512;not null;default:''"`
+	CAPath      string `gorm:"column:ca_path;size:512;not null;default:''"`
+	Subject     string `gorm:"column:subject;size:255;not null;default:''"`
+	Issuer      string `gorm:"column:issuer;size:255;not null;default:''"`
+	SANs        string `gorm:"column:sans;size:1024;not null;default:''"`
+	Fingerprint string `gorm:"column:fingerprint;size:128;not null;default:''"`
+	NotBefore   int64  `gorm:"column:not_before;not null;default:0"`
+	NotAfter    int64  `gorm:"column:not_after;not null;default:0"`
+	CreatedAt   int64  `gorm:"column:created_at;not null;default:0"`
+	UpdatedAt   int64  `gorm:"column:updated_at;not null;default:0"`
+}
+
+func (*cnfTLSCertificate) TableName() string { return "cnf_tls_certificate" }
+
+type cnfTLSSetting struct {
+	ID                     int64  `gorm:"column:id;primaryKey"`
+	FrontendConfigured     int8   `gorm:"column:frontend_configured;not null;default:0"`
+	FrontendCertificateID  int64  `gorm:"column:frontend_certificate_id;not null;default:0"`
+	FrontendAllowPlaintext int8   `gorm:"column:frontend_allow_plaintext;not null;default:0"`
+	FrontendMinVersion     string `gorm:"column:frontend_min_version;size:16;not null;default:'TLSv1.2'"`
+	UpdatedAt              int64  `gorm:"column:updated_at;not null;default:0"`
+}
+
+func (*cnfTLSSetting) TableName() string { return "cnf_tls_setting" }
+
 type rabcMenu struct {
 	ID          int64  `gorm:"column:id;primaryKey;autoIncrement"`
 	Name        string `gorm:"column:name;size:128;not null"`
@@ -271,6 +301,8 @@ func dataSafeSchemaModels() []any {
 		&cnfBackupRecord{},
 		&cnfTaskErrorLog{},
 		&cnfProxySetting{},
+		&cnfTLSCertificate{},
+		&cnfTLSSetting{},
 		&rabcMenu{},
 		&rabcPermission{},
 		&rabcRole{},

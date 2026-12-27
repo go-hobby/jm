@@ -117,6 +117,26 @@ MySQL 代理默认地址：`服务器地址:3307`。
 
 进程会先优雅排空已有连接，再退出，由 systemd `Restart=always` 自动拉起。启动时自动读取数据库里的当前策略和运行配置，不调用“重载策略”。
 
+### 3307 代理 TLS 证书管理
+
+“审计与运行 → 证书与 TLS”只管理 MySQL 代理 `3307` 的传输证书。DataSafe 管理端 `8089` 的证书继续由 `/etc/jm/jm.env` 和 systemd 启动参数控制，页面不会修改 8089。
+
+可执行操作：
+
+1. “生成证书”，优先使用 `/etc/jm/tls/ca.crt` 和 `/etc/jm/tls/ca.key` 内部 CA 签发，否则生成自签名证书。
+2. “上传证书”，上传 PEM 证书、私钥和可选 CA。
+3. “指定已有证书”，填写服务器上的证书、私钥和可选 CA 绝对路径。
+4. 在列表中切换当前 3307 证书，配置最低 TLS 版本和是否允许明文连接。
+5. 点击“保存 TLS 配置”后再点击“保存并重启服务”，等待约 30 至 45 秒恢复。
+
+安全与文件规则：
+
+- 页面生成和上传的文件保存到 `/etc/jm/tls/managed`，可用 `JM_TLS_MANAGED_DIR` 修改。
+- 私钥权限固定为 `0600`，接口不返回私钥内容。
+- 正在用于 3307 的证书不能删除。
+- 指定已有路径只保存路径引用，删除该管理记录不会删除服务器原文件。
+- 最低版本支持 `TLSv1.2` 和 `TLSv1.3`。关闭明文开关前应确认全部 3307 客户端已经配置 CA 和 TLS。
+
 ## 七、ClickHouse SQL 审计（可选）
 
 默认使用 MySQL，不启用 ClickHouse 也能完整运行。
@@ -223,6 +243,15 @@ curl -v http://127.0.0.1:9307/readyz
 | `JM_AUDIT_WRITE_TIMEOUT_SECONDS` | 30 | 单批审计写入超时，范围 1 至 300 秒；审计 DSN 中更短的读写超时会自动提升到该值 |
 | `JM_DATASAFE_GORM_LOG_LEVEL` | warn | GORM SQL 日志级别，可设 silent、error、warn、info、debug |
 | `JM_AUDIT_RETENTION_DAYS` | 7 | SQL 与字段审计保留天数 |
+| `JM_TLS_MANAGED_DIR` | `/etc/jm/tls/managed` | 3307 页面生成或上传证书的保存目录 |
+| `JM_TLS_CA_CERT` | `/etc/jm/tls/ca.crt` | 页面生成 3307 证书使用的内部 CA 证书 |
+| `JM_TLS_CA_KEY` | `/etc/jm/tls/ca.key` | 页面生成 3307 证书使用的内部 CA 私钥 |
+| `JM_FRONTEND_AUTH_PLUGIN` | `mysql_native_password` | 设为 `caching_sha2` 时启用前端 `caching_sha2_password` 握手 |
+| `JM_FRONTEND_TLS_CERT` | 空 | 页面未接管 3307 TLS 时的证书路径 |
+| `JM_FRONTEND_TLS_KEY` | 空 | 页面未接管 3307 TLS 时的私钥路径 |
+| `JM_FRONTEND_TLS_ALLOW_PLAINTEXT` | `false` | 页面未接管 3307 TLS 时是否允许明文 |
+| `JM_DATASAFE_TLS_CERT` | 空 | 8089 管理端证书，仅由 `/etc/jm/jm.env` 或启动参数控制 |
+| `JM_DATASAFE_TLS_KEY` | 空 | 8089 管理端私钥，仅由 `/etc/jm/jm.env` 或启动参数控制 |
 | `JM_PPROF_MUTEX_FRACTION` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的互斥锁采样率 |
 | `JM_PPROF_BLOCK_RATE` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的阻塞采样率（纳秒） |
 

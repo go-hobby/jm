@@ -330,6 +330,62 @@ func seedServiceRestartPermission(db *gorm.DB) error {
 	return nil
 }
 
+func seedProxyTLSConfiguration(db *gorm.DB) error {
+	if err := db.AutoMigrate(&cnfTLSCertificate{}, &cnfTLSSetting{}); err != nil {
+		return fmt.Errorf("create proxy TLS configuration tables: %w", err)
+	}
+	var settingCount int64
+	if err := db.Model(&cnfTLSSetting{}).Where("id = ?", 1).Count(&settingCount).Error; err != nil {
+		return err
+	}
+	if settingCount == 0 {
+		if err := db.Create(&cnfTLSSetting{
+			ID: 1, FrontendMinVersion: "TLSv1.2",
+			UpdatedAt: time.Now().Unix(),
+		}).Error; err != nil {
+			return fmt.Errorf("create default TLS setting: %w", err)
+		}
+	}
+	if err := db.Model(&cnfTLSSetting{}).Where("id = ? AND (frontend_min_version IS NULL OR frontend_min_version = '')", 1).
+		UpdateColumn("frontend_min_version", "TLSv1.2").Error; err != nil {
+		return err
+	}
+	for _, menu := range defaultMenus() {
+		if menu.ID < 48 || menu.ID > 51 {
+			continue
+		}
+		if err := createDefaultIfMissing(db, &menu, menu.ID); err != nil {
+			return err
+		}
+	}
+	var permissions []rabcPermission
+	if err := db.Where("role_id IN ?", []int64{1, 2}).Find(&permissions).Error; err != nil {
+		return fmt.Errorf("load role permissions for proxy TLS configuration: %w", err)
+	}
+	for index := range permissions {
+		seen := make(map[int64]bool)
+		parts := make([]string, 0)
+		for _, value := range strings.Split(permissions[index].MenuIDs, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil || id <= 0 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			parts = append(parts, strconv.FormatInt(id, 10))
+		}
+		for _, id := range []int64{48, 49, 50, 51} {
+			if !seen[id] {
+				parts = append(parts, strconv.FormatInt(id, 10))
+			}
+		}
+		if err := db.Model(&rabcPermission{}).Where("id = ?", permissions[index].ID).
+			Update("menu_ids", strings.Join(parts, ",")).Error; err != nil {
+			return fmt.Errorf("grant proxy TLS configuration permissions to role %d: %w", permissions[index].RoleID, err)
+		}
+	}
+	return nil
+}
+
 func defaultAlgorithms() ([]cnfAlgo, error) {
 	rows := []cnfAlgo{
 		defaultAlgorithm(1, "AES算法", "AES", 1, 2),
@@ -437,6 +493,10 @@ func defaultMenus() []rabcMenu {
 		defaultMenu(45, "SQL执行记录", 0, "/sqlAudit", "/admin/sqlAudit", 7, "GET", 1),
 		defaultMenu(46, "执行SQL", 45, "/sqlAudit", "/admin/sqlAudit/exec", 21, "POST", 0),
 		defaultMenu(47, "重启服务", 43, "/runtimeSettings", "/admin/service/restart", 22, "POST", 0),
+		defaultMenu(48, "证书与 TLS", 0, "/tlsCertificates", "/admin/tls", 13, "GET", 1),
+		defaultMenu(49, "生成或上传证书", 48, "/tlsCertificates", "/admin/tls/certificates", 21, "POST", 0),
+		defaultMenu(50, "切换或指定证书", 48, "/tlsCertificates", "/admin/tls/settings", 22, "PUT", 0),
+		defaultMenu(51, "删除证书", 48, "/tlsCertificates", "/admin/tls/certificates", 23, "DELETE", 0),
 	}
 }
 

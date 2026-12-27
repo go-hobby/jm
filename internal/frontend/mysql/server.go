@@ -3,10 +3,13 @@ package mysql
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"errors"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +123,9 @@ type session struct {
 	licenseCheck                func() error
 	transactionID               string
 	transactionSeq              int
+	xaActive                    bool
+	authMethod                  string
+	statusFlags                 uint16
 	frontPacket                 []byte
 	backPacket                  []byte
 	rowBuf                      []byte
@@ -138,7 +144,13 @@ func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
 	if suffix := props["proxy-server-version-suffix"]; suffix != "" {
 		version += "-" + suffix
 	}
-	proto := server.NewServer(version, 45, m.AUTH_NATIVE_PASSWORD, nil, cfg)
+	s.authMethod = frontendAuthPlugin()
+	rsaKey := frontendRSAPrivateKey(cfg)
+	if s.authMethod == m.AUTH_CACHING_SHA2_PASSWORD && rsaKey == nil {
+		log.Print("caching_sha2_password requires an RSA key; falling back to mysql_native_password")
+		s.authMethod = m.AUTH_NATIVE_PASSWORD
+	}
+	proto := server.NewServer(version, 45, s.authMethod, rsaKey, cfg)
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	front, err := proto.NewCustomizedConn(conn, s, s)
 	if err != nil {
@@ -214,7 +226,7 @@ func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
 				ProcessPID: s.clientProcess.PID, ProcessName: s.clientProcess.Name,
 				ProcessExe: s.clientProcess.Exe, ProcessCommand: s.clientProcess.Command,
 			})
-			if boundary == transactionEnd && err == nil || s.transactionID != "" && !s.front.IsInTransaction() {
+			if (boundary == transactionEnd && err == nil) || (s.transactionID != "" && !s.front.IsInTransaction() && !s.xaActive) {
 				s.transactionID = ""
 				s.transactionSeq = 0
 			}
@@ -232,6 +244,35 @@ func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
 			return
 		}
 	}
+}
+
+var frontendGeneratedRSAKey struct {
+	once sync.Once
+	key  *rsa.PrivateKey
+}
+
+func frontendAuthPlugin() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("JM_FRONTEND_AUTH_PLUGIN"))) {
+	case "caching_sha2", "caching_sha2_password":
+		return m.AUTH_CACHING_SHA2_PASSWORD
+	default:
+		return m.AUTH_NATIVE_PASSWORD
+	}
+}
+
+func frontendRSAPrivateKey(cfg *tls.Config) *rsa.PrivateKey {
+	if cfg != nil && len(cfg.Certificates) > 0 {
+		if key, ok := cfg.Certificates[0].PrivateKey.(*rsa.PrivateKey); ok {
+			return key
+		}
+	}
+	frontendGeneratedRSAKey.once.Do(func() {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err == nil {
+			frontendGeneratedRSAKey.key = key
+		}
+	})
+	return frontendGeneratedRSAKey.key
 }
 
 // Metadata is session-local so temporary tables never share column order.
@@ -268,6 +309,7 @@ func (s *session) handle(data []byte) error {
 		return s.front.WriteValue(nil)
 	case m.COM_RESET_CONNECTION:
 		s.release(true)
+		s.xaActive = false
 		s.status(m.SERVER_STATUS_AUTOCOMMIT)
 		return s.front.WriteValue(nil)
 	case m.COM_INIT_DB:
@@ -300,57 +342,37 @@ func (s *session) handle(data []byte) error {
 		s.auditCommand = "COM_QUERY"
 		if cmd == m.COM_STMT_PREPARE {
 			s.auditCommand = "COM_STMT_PREPARE"
+		} else {
+			statements, err := splitSQLStatements(q)
+			if err != nil {
+				return err
+			}
+			if len(statements) == 0 {
+				return m.NewError(m.ER_EMPTY_QUERY, "Query was empty")
+			}
+			if len(statements) > 1 {
+				return s.handleMultiQuery(statements)
+			}
 		}
 		p, err := engine.PlanSQL(s.db, q, s.tableColumns)
 		if err != nil {
 			return err
 		}
 		s.auditExecuted = p.SQL
-		if p.Info && !s.grants["information_schema"] && !s.grants["*"] {
-			return errors.New("information_schema access denied")
-		}
-		if p.Use != "" || p.ShowDB {
-			if cmd != m.COM_QUERY {
-				return errors.New("cannot prepare this statement")
-			}
-			if p.Use != "" {
-				if err := s.use(p.Use); err != nil {
-					return err
-				}
-				return s.front.WriteValue(nil)
-			}
-			var rows [][]any
-			for _, name := range s.names() {
-				rows = append(rows, []any{name})
-			}
-			rs, err := m.BuildSimpleTextResultset([]string{"Database"}, rows)
-			if err != nil {
-				return err
-			}
-			return s.front.WriteValue(m.NewResult(rs))
-		}
-		if p.Noop {
-			return s.front.WriteValue(nil)
-		}
-		if err = s.connect(); err != nil {
-			return err
-		}
-		if p.DDL {
-			if err = s.configureDDLLockTimeout(); err != nil {
-				return err
-			}
-		}
-		if cmd == m.COM_STMT_PREPARE {
-			return s.prepare(p)
-		}
-		if p.Params != 0 {
+		return s.executeQueryPlan(p, cmd, false)
+	case m.COM_STMT_FETCH:
+		if len(data) < 9 {
 			return malformed
 		}
-		needPairs := s.rt.EncryptionAuditEnabled() && p.Operation == "ENCRYPT"
-		if needPairs {
-			s.auditPairs = append(s.auditPairs, p.Pairs...)
+		id := le.Uint32(data[1:5])
+		st := s.stmts[id]
+		if st == nil {
+			return m.NewError(m.ER_UNKNOWN_STMT_HANDLER, "prepare statement again")
 		}
-		return s.forward(append([]byte{cmd}, p.SQL...), p, needPairs, nil)
+		if !st.cursorActive {
+			return m.NewError(m.ER_UNKNOWN_ERROR, "cursor is not open")
+		}
+		return s.fetchCursor(st, le.Uint32(data[5:9]))
 	case m.COM_STMT_CLOSE, m.COM_STMT_RESET, m.COM_STMT_SEND_LONG_DATA, m.COM_STMT_EXECUTE:
 		if len(data) < 5 {
 			return malformed
@@ -368,6 +390,11 @@ func (s *session) handle(data []byte) error {
 			delete(s.stmts, id)
 			return s.backendError(st.stmt.Close())
 		case m.COM_STMT_RESET:
+			if st.cursorActive {
+				if err := s.resetBackendCursor(st); err != nil {
+					return err
+				}
+			}
 			st.reset()
 			return s.front.WriteValue(nil)
 		case m.COM_STMT_SEND_LONG_DATA:
@@ -384,6 +411,11 @@ func (s *session) handle(data []byte) error {
 			}
 			st.long[idx] = append(st.long[idx], data[7:]...)
 			return nil
+		}
+		if st.cursorActive {
+			if err := s.resetBackendCursor(st); err != nil {
+				return err
+			}
 		}
 		if epoch := s.rt.Epoch.Load(); epoch != st.epoch {
 			replacement, err := s.back.Prepare(st.plan.SQL)
@@ -419,7 +451,7 @@ func (s *session) handle(data []byte) error {
 		if needPairs {
 			s.auditPairs = append(s.auditPairs, pairs...)
 		}
-		return s.forward(body, st.plan, needPairs, st)
+		return s.forward(body, st.plan, needPairs, st, false)
 	default:
 		return m.NewError(m.ER_UNKNOWN_COM_ERROR, "unsupported command")
 	}

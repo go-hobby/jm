@@ -114,6 +114,7 @@ type prepared struct {
 	fieldChanged bool
 	fieldEpoch   uint64
 	fieldsCached bool
+	cursorActive bool
 }
 
 func (s *prepared) reset() { s.long = nil; s.size = 0 }
@@ -124,7 +125,11 @@ func (s *prepared) execute(data []byte, needSQLAudit, needPairs bool) ([]byte, s
 	defer s.reset()
 	p := s.plan
 	n := p.Params
-	if len(data) < 10 || data[5] != 0 {
+	if len(data) < 10 {
+		return nil, "", nil, malformed
+	}
+	flags := data[5]
+	if flags != 0 && flags != m.CURSOR_TYPE_READ_ONLY {
 		return nil, "", nil, malformed
 	}
 	out := append(s.out[:0], data[:10]...)

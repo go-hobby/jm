@@ -17,7 +17,11 @@ func (s *session) UseDB(db string) error { s.pending = db; return nil }
 func (s *session) GetCredential(user string) (server.Credential, bool, error) {
 	s.user = user
 	s.password, s.grants = s.state.Account(user, s.ip)
-	return server.Credential{Passwords: []string{s.password}, AuthPluginName: m.AUTH_NATIVE_PASSWORD}, s.password != "", nil
+	authMethod := s.authMethod
+	if authMethod == "" {
+		authMethod = m.AUTH_NATIVE_PASSWORD
+	}
+	return server.Credential{Passwords: []string{s.password}, AuthPluginName: authMethod}, s.password != "", nil
 }
 
 func (s *session) OnAuthSuccess(c *server.Conn) error {
@@ -30,6 +34,7 @@ func (s *session) OnAuthSuccess(c *server.Conn) error {
 	}
 	s.front = c
 	c.SetStatus(m.SERVER_STATUS_AUTOCOMMIT)
+	s.statusFlags = m.SERVER_STATUS_AUTOCOMMIT
 	names := s.names()
 	if len(names) == 0 {
 		return m.NewError(m.ER_ACCESS_DENIED_ERROR, "no authorized database")
@@ -66,6 +71,18 @@ func (s *session) names() []string {
 
 func (s *session) release(reuse bool) {
 	if s.back != nil {
+		if s.xaActive {
+			reuse = false
+			s.xaActive = false
+		}
+		if reuse {
+			for _, st := range s.stmts {
+				if st.cursorActive {
+					reuse = false
+					break
+				}
+			}
+		}
 		if !s.stopBack() {
 			reuse = false
 		}
@@ -81,7 +98,7 @@ func (s *session) use(name string) error {
 		if !s.grants["information_schema"] && !s.grants["*"] {
 			return m.NewError(m.ER_DBACCESS_DENIED_ERROR, "database access denied")
 		}
-		if s.front.IsInTransaction() || !s.front.IsAutoCommit() {
+		if s.xaActive || s.front.IsInTransaction() || !s.front.IsAutoCommit() {
 			return errors.New("cannot switch database in a transaction")
 		}
 		if !s.infoSchema {
@@ -97,7 +114,7 @@ func (s *session) use(name string) error {
 	if s.db == db && !s.infoSchema {
 		return nil
 	}
-	if s.front.IsInTransaction() || !s.front.IsAutoCommit() {
+	if s.xaActive || s.front.IsInTransaction() || !s.front.IsAutoCommit() {
 		return errors.New("cannot switch database in a transaction")
 	}
 	s.release(true)
@@ -117,7 +134,7 @@ func (s *session) refresh() error {
 	}
 	pw, grants := next.Account(s.user, s.ip)
 	db := next.DB[s.db.Name]
-	if pw != s.password || db == nil || (!grants["*"] && !grants[s.db.Name]) || s.front.IsInTransaction() || !s.front.IsAutoCommit() {
+	if pw != s.password || db == nil || (!grants["*"] && !grants[s.db.Name]) || s.xaActive || s.front.IsInTransaction() || !s.front.IsAutoCommit() {
 		return errors.New("configuration changed, reconnect")
 	}
 	if s.infoSchema && !grants["information_schema"] && !grants["*"] {

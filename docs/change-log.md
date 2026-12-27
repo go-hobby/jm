@@ -615,3 +615,25 @@
 - 生产 `ss_config.jm_sql_audit` 索引已精简为 `PRIMARY`、`idx_jm_sql_audit_time`、`idx_jm_sql_audit_transaction`、`idx_jm_sql_audit_technical_operation_status`、`idx_jm_sql_audit_technical_status_operation`；`jm_encrypt_audit` 仅保留 `PRIMARY`、`uniq_jm_encrypt_audit_value`、`idx_jm_encrypt_audit_time`。
 - 生产审计持续写入：重启后 `jm_queries_total` 继续增长，`jm_errors_total=0`、`jm_database_audit_dropped_total=0`、`jm_database_audit_spooled_total=0`、队列深度均为 0；SQL 审计明文残留为 0。
 - `/usr/local/sbin/jm-single-node-acceptance` 复核结果为 `summary pass=31 fail=0`。
+
+### 3307 代理 TLS 证书页面管理与 MySQL 8.4 协议兼容
+
+- 按最新范围把 TLS 配置限定为 MySQL 代理 `3307`。8089 管理端证书不提供页面配置，继续只由 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT`、`JM_DATASAFE_TLS_KEY` 和启动参数控制。
+- 新增迁移 `202612270022_add_proxy_tls_configuration`，创建 `ss_config.cnf_tls_certificate`、`ss_config.cnf_tls_setting` 和权限 48 至 51；设置表只包含 3307 的 `frontend_*` 字段。
+- 新增 `modules/datasafe/app/tlsmanager`，支持内部 CA 签发或自签名生成、PEM 上传、指定已有绝对路径、原子写文件、校验证书私钥匹配和 `0600` 私钥权限。
+- 新增 `/admin/tls` 系列接口和 `/tlsCertificates` 中英文页面，支持生成、上传、指定已有证书、切换、下载、删除未使用证书、最低 TLS 1.2/1.3 和明文灰度；修改后通过现有“保存并重启服务”生效。
+- 证书列表和详情接口不返回私钥内容，列表也不返回私钥路径；删除“指定已有证书”记录不会删除服务器原文件，当前正在用于 3307 的证书不能删除。
+- 前端重新构建并嵌入 `modules/datasafe/web/dist`，清除 i18n 重复键构建告警；前端源码仍只保留在本地分支，不提交、不推送。
+- 修复页面与 8089 耦合风险，新增接口测试覆盖生成、上传、指定路径、切换、删除保护、8089 字段不存在和私钥不泄露。
+- 兼容能力补齐 XA 事务透传、服务端游标 `COM_STMT_FETCH`、多语句、多结果、`CALL`、会话变量和 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2`；真实 MySQL 8.4.10 后端认证集成测试通过。
+- 新增 `test/compat/main.go` 兼容矩阵。目标机隔离环境默认原生认证模式结果 `pass=13 limit=3 fail=0`，`caching_sha2` 模式结果 `pass=14 limit=2 fail=0`；剩余限制为跨库语句和部分加密分组聚合。
+- 全量 `go test ./...`、`go test -race ./...` 和 DataSafe 模块测试全部通过；`git diff --check` 无格式问题。
+- 目标机隔离 TLS 页面测试通过 12 项：生成证书切换、指定已有证书切换、TLS 1.3 最低版本拒绝 TLS 1.2、8089 环境变量证书指纹保持不变、详情不泄露私钥。
+- 将页面托管 3307 证书解析提前到 `-check` 之前，使启动校验模式也会验证当前页面证书的匹配关系、有效期和最低 TLS 版本。
+- 最终生产部署二进制 SHA-256 `abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`；首次页面接管和管理员口令修复前备份在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `228cc48ff7a50f153875111e04f92f04ff0b9ac0c65bbe3c4d05c259a9f9773a`，包内二进制与生产 SHA-256 一致；已同步至 `/srun3/backup/`，外层和内层校验均通过。
+- 迁移在目标机启动时完成。页面登记 `frontend-env-20261227` 指向 `/etc/jm/tls/frontend.crt`，设置为页面托管、允许明文、最低 TLS 1.2，保持原线上行为；通过页面 API 保存并重启后主进程 PID 从 `1273816` 变为 `1275741`。
+- 重启后 3307 指纹与 `/etc/jm/tls/frontend.crt` 一致，8089 指纹与 `/etc/jm/tls/datasafe.crt` 一致；嵌入页面资源 `TlsCertificates.5f9eed96.js` 返回 200。
+- 部署核对发现生产 `ss_config.ss_user` 的 `admin` 仍保存默认口令摘要，与 `/etc/jm/admin-password` 不一致。已备份控制表，按受保护文件同步数据库，并验证文件口令登录成功、默认口令 `123456` 登录返回 `400207`。
+- 生产单机验收 `summary pass=31 fail=0`，`jm_license_valid=1`、`jm_errors_total=0`、`jm_reload_errors_total=0`、`jm_database_audit_dropped_total=0`，服务错误日志为空。
+- 完整记录见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md) 和 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。

@@ -2,6 +2,20 @@
 
 日期：2026-12-25
 
+## 2026-12-27 3307 证书页面管理与协议兼容部署
+
+- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`。
+- 同步安装包 `/srun3/backup/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `228cc48ff7a50f153875111e04f92f04ff0b9ac0c65bbe3c4d05c259a9f9773a`，外层校验和包内 `SHA256SUMS` 均通过。
+- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`；首次页面接管和管理员口令修复前的控制表导出保存在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
+- 新增迁移 `202612270022_add_proxy_tls_configuration`，创建 `cnf_tls_certificate`、`cnf_tls_setting` 以及菜单权限 48 至 51。
+- 3307 页面登记已有证书 `frontend-env-20261227`，路径 `/etc/jm/tls/frontend.crt`、`/etc/jm/tls/frontend.key` 和 `/etc/jm/tls/ca.crt`；设置为页面托管、允许明文、最低 TLS 1.2，与原行为一致。
+- 8089 不提供页面配置，继续由 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY` 控制。页面保存并重启后，3307 证书指纹保持 `/etc/jm/tls/frontend.crt`，8089 指纹保持 `/etc/jm/tls/datasafe.crt`。
+- 页面保存并调用服务重启接口验证通过，主进程 PID 从 `1273816` 变为 `1275741`，`/readyz=ready`。
+- 核对发现 `ss_config.ss_user` 的 `admin` 仍保存默认口令摘要，已按 `/etc/jm/admin-password` 同步并验证默认口令登录被拒绝。
+- 同一版本包含 XA、服务端游标、多语句、多结果、MySQL 8.4 认证兼容；隔离矩阵结果为默认模式 `pass=13 limit=3 fail=0`、`caching_sha2` 模式 `pass=14 limit=2 fail=0`。
+- `/usr/local/sbin/jm-single-node-acceptance` 结果为 `summary pass=31 fail=0`；`jm_license_valid=1`、`jm_errors_total=0`、`jm_database_audit_dropped_total=0`。
+- 专题记录见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md) 和 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。
+
 ## 2026-12-27 安装包版本升级
 
 - 当前部署程序升级为 `jm v2.0.0`，SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。

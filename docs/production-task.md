@@ -98,7 +98,7 @@
 
 ### T5 前端 TLS/mTLS
 
-状态：进行中，PHP 客户端已启用 TLS，Go 与原生客户端需要项目改造
+状态：进行中，PHP 客户端已启用 TLS，3307 证书已接入页面管理，原生客户端需要项目改造
 
 - [x] 盘点 srun3d、PHP、Go、Java 和微服务的客户端连接方式
 - [x] 实现可选 TLS 灰度阶段，避免一次性中断全部客户端
@@ -106,6 +106,8 @@
 - [x] 按用户范围决定：13 个 Go 微服务不检查、不修改、不测试源码，只保留运行态健康与连接验证
 - [ ] 原生服务待厂商或源码支持后启用客户端 TLS
 - [x] 验证证书校验、主机名校验和 PHP 运行时错误场景
+- [x] 3307 代理 TLS 支持页面生成、上传、指定路径、切换证书、最低版本和明文灰度
+- [x] 8089 管理端证书只保留 `/etc/jm/jm.env` 和启动参数控制，页面不接管
 - [ ] 全部迁移后切换为强制 TLS/mTLS
 
 完成证据：
@@ -116,6 +118,7 @@
 - 全部客户端迁移前保持 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`。
 - Go 微服务源码已由用户明确排除出本轮检查、修改和测试范围。现有部署继续以运行态健康、3307 连接和监控验证；由于二进制仍使用明文 DSN，当前不能强制全量前端 TLS。
 - 原生 `srun3d` 二进制没有发现客户端 TLS 参数，仍需源码或厂商支持。
+- 3307 页面管理已在生产启用并登记 `/etc/jm/tls/frontend.crt`，8089 证书指纹在页面切换和重启后保持不变。详见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md)。
 - 详细客户端矩阵和后续改造要求见 [frontend-tls.md](frontend-tls.md)。
 
 ### T6 监控与真实告警
@@ -157,6 +160,9 @@
 - [x] 模拟审计库完全不可用、加密补偿落盘、进程强杀和重启回放
 - [x] 真实文件系统写满演练（`ENOSPC` 自动化注入测试已通过）
 - [x] 完成生产加密字段敏感分类评估
+- [x] 实现 XA 事务透传、服务端游标、多语句、多结果和 `CALL`，完成协议矩阵
+- [x] 验证前端 `caching_sha2_password` 和真实 MySQL 8.4.10 后端认证
+- [x] 基于最近 24 小时真实失败 SQL 确认复杂 SQL 扩展边界，失败样本 18 条
 
 分类评估结果见 [sensitive-field-classification-2026-12-27.md](sensitive-field-classification-2026-12-27.md)。评估覆盖 199 张表、2,120 个字段和全部 5 条现有策略，识别出证件号码、住址、邮箱存储、历史姓名与操作 IP、会话令牌等保护缺口。报告只给出分批治理建议，没有修改生产策略或迁移业务数据。
 
@@ -175,6 +181,7 @@
 - 新增 `TestSpoolDiskFullCountsDroppedWithoutPartialFile`，在补偿文件创建边界注入 `ENOSPC`，确认 `Dropped` 增一、`Spooled` 不增加且不留下半文件。
 - `deploy/soak/jm-audit-fault-drill.sh` 增加真实 8 MiB tmpfs 写满阶段。预留 7 MiB 后断开审计库，2 个 worker 执行 23,772 次业务操作，0 失败，生成 22 个完整 `enc:v1:` 补偿文件，成功补偿 1,010 条、空间不足丢弃 76,267 条，空文件和非法文件均为 0，隔离代理保持 ready。
 - 详细记录见 [enospc-real-filesystem-drill-2026-12-27.md](enospc-real-filesystem-drill-2026-12-27.md)。
+- 兼容矩阵默认原生认证为 `pass=13 limit=3 fail=0`，`JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 为 `pass=14 limit=2 fail=0`；剩余限制为跨库语句和部分加密分组聚合，详见 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。
 
 ### T9 代码结构优化
 
@@ -218,8 +225,8 @@
 
 ## 当前证据
 
-- 当前部署最终版本 SHA-256：`55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`，回滚目录 `/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`
-- 上一已提交生产化基线：`b080ecb`
+- 当前部署最终版本 SHA-256：`abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`
+- 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
 - 逐项生产验收审计：[production-acceptance-2026-12-27.md](production-acceptance-2026-12-27.md)

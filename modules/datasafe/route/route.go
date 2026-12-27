@@ -194,6 +194,12 @@ func InitApiRouterWithPrefix(dist embed.FS, staticPrefix string) *gin.Engine {
 			auth.GET("proxy-settings", ProxySetting.Get)
 			auth.PUT("proxy-settings", ProxySetting.Save)
 			auth.POST("service/restart", ProxySetting.RestartProcess)
+			TLS := new(api.TLS)
+			auth.GET("tls", TLS.Overview)
+			auth.POST("tls/certificates", TLS.CreateCertificate)
+			auth.PUT("tls/settings", TLS.SaveSettings)
+			auth.DELETE("tls/certificates", TLS.DeleteCertificate)
+			auth.GET("tls/certificates/detail", TLS.CertificateDetail)
 
 			Role := new(api.Role)
 			auth.GET("role", Role.List)

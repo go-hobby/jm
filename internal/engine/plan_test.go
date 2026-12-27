@@ -57,6 +57,60 @@ func TestMatrix(t *testing.T) {
 	}
 }
 
+func TestXAPassThroughStatements(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+	for _, sqlText := range []string{
+		"XA START 'xid-1'",
+		"xa begin 'xid-2'",
+		"XA END 'xid-1'",
+		"XA PREPARE 'xid-1'",
+		"XA COMMIT 'xid-1'",
+		"XA ROLLBACK 'xid-1'",
+		"XA COMMIT 'xid-1' ONE PHASE",
+		"XA RECOVER",
+		"XA RECOVER CONVERT XID",
+	} {
+		plan, err := Build(db, sqlText)
+		if err != nil {
+			t.Fatalf("%q: %v", sqlText, err)
+		}
+		if !plan.XA || plan.Operation != "CONTROL" || plan.SQL != sqlText {
+			t.Fatalf("%q plan = %+v", sqlText, plan)
+		}
+	}
+	for _, sqlText := range []string{
+		"XA FOO 'xid-1'",
+		"XA START 'xid-1'; DROP TABLE users",
+	} {
+		if _, err := Build(db, sqlText); err == nil {
+			t.Fatalf("%q unexpectedly accepted", sqlText)
+		}
+	}
+}
+
+func TestUserVariableSetPassesThrough(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sqlText := range []string{
+		"SET @jm_compat_value = 7",
+		"SET @a = 1, @b = 'two'",
+	} {
+		plan, err := Build(snapshot.DB["demo"], sqlText)
+		if err != nil {
+			t.Fatalf("%q: %v", sqlText, err)
+		}
+		if !strings.Contains(plan.SQL, "@") {
+			t.Fatalf("%q was rewritten unexpectedly: %q", sqlText, plan.SQL)
+		}
+	}
+}
+
 func TestInsertEncryptedAndMaskedColumns(t *testing.T) {
 	snapshot, err := config.Load("../../example")
 	if err != nil {

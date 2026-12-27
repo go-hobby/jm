@@ -209,6 +209,11 @@ var registeredMigrations = []migration{
 				UpdateColumn("datasource_max_pool_size", 64).Error
 		},
 	},
+	{
+		version:     "202612270022_add_proxy_tls_configuration",
+		description: "add MySQL proxy TLS certificate storage, runtime settings and menu permissions",
+		up:          seedProxyTLSConfiguration,
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

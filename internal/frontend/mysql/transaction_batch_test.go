@@ -15,6 +15,13 @@ func TestClassifyTransactionControl(t *testing.T) {
 		{"ROLLBACK TO SAVEPOINT before_update", transactionNone},
 		{"ROLLBACK WORK TO SAVEPOINT before_update", transactionNone},
 		{"SAVEPOINT before_update", transactionNone},
+		{"XA START 'xid-1'", transactionBegin},
+		{"XA BEGIN 'xid-1'", transactionBegin},
+		{"XA END 'xid-1'", transactionNone},
+		{"XA PREPARE 'xid-1'", transactionNone},
+		{"XA COMMIT 'xid-1'", transactionEnd},
+		{"XA ROLLBACK 'xid-1'", transactionEnd},
+		{"XA RECOVER", transactionNone},
 		{"SELECT 1", transactionNone},
 	}
 	for _, test := range tests {
@@ -54,6 +61,8 @@ func TestTechnicalAuditStatements(t *testing.T) {
 		{"COM_QUERY", "ROLLBACK TO SAVEPOINT before_update"},
 		{"COM_QUERY", "SAVEPOINT before_update"},
 		{"COM_QUERY", "RELEASE SAVEPOINT before_update"},
+		{"COM_QUERY", "XA START 'xid-1'"},
+		{"COM_QUERY", "XA COMMIT 'xid-1'"},
 	}
 	for _, item := range technical {
 		if !isTechnicalAuditStatement(item.command, item.sql) {
@@ -91,6 +100,7 @@ func TestClassifyAuditOperation(t *testing.T) {
 		{"COM_QUERY", "START TRANSACTION", "CONTROL"},
 		{"COM_QUERY", "ROLLBACK", "CONTROL"},
 		{"COM_QUERY", "SET NAMES utf8mb4", "CONTROL"},
+		{"COM_QUERY", "XA START 'xid-1'", "CONTROL"},
 		{"COM_QUERY", "/* leading comment */ UPDATE users SET name='x'", "UPDATE"},
 		{"COM_QUERY", "", "OTHER"},
 		{"COM_STMT_PREPARE", "SELECT * FROM users WHERE id=?", "QUERY"},

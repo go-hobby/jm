@@ -4,8 +4,8 @@
 
 ## 管理员与 DataSafe 管理端
 
-- 目标机默认 `admin` 口令已完成轮换，旧口令登录返回 `400207`。
-- 新口令仅保存在目标机 `/etc/jm/admin-password`，权限 `0600`、所有者 `root:root`，不写入仓库。
+- 2026-12-27 再次核对发现 `ss_config.ss_user` 中 `admin` 仍保存默认口令的 MD5 摘要，与受保护文件不一致。已使用 `/etc/jm/admin-password` 的摘要同步数据库，并验证受保护文件口令登录成功、默认口令 `123456` 返回 `400207`。
+- 新口令仅保存在目标机 `/etc/jm/admin-password`，权限 `0600`、所有者 `root:root`，不写入仓库。变更前 `ss_user` 导出保存在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/control-before.sql`。
 - DataSafe 管理端监听 `https://0.0.0.0:8089`，最低 TLS 1.2，明文 HTTP 请求会被拒绝。
 - 管理端证书：`/etc/jm/tls/datasafe.crt`，私钥 `/etc/jm/tls/datasafe.key`。
 - 来源限制由 `JM_DATASAFE_ALLOWED_CIDRS` 控制，当前只允许 `127.0.0.1`、`::1` 和 `192.168.0.0/24`，直接检查 TCP 对端地址，不信任可伪造的 `X-Forwarded-For`。

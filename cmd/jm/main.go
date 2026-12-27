@@ -21,6 +21,7 @@ import (
 	"github.com/go-hobby/jm/internal/frontend/mysql"
 
 	dscommon "data-safe/app/common"
+	"data-safe/app/tlsmanager"
 	dshost "data-safe/host"
 )
 
@@ -38,6 +39,7 @@ type options struct {
 	cert           string
 	key            string
 	tlsAllowPlain  bool
+	frontendMinTLS string
 	database       string
 	table          string
 	backup         string
@@ -148,13 +150,30 @@ func runUnified(opts options) error {
 	if err := applyDataSafeDSN(); err != nil {
 		return err
 	}
+	tlsSettings, err := dshost.LoadTLSRuntimeSettings()
+	if err != nil {
+		return err
+	}
+	opts.frontendMinTLS = tlsSettings.FrontendMinVersion
+	if tlsSettings.FrontendManaged {
+		opts.cert = tlsSettings.FrontendCert
+		opts.key = tlsSettings.FrontendKey
+		opts.tlsAllowPlain = tlsSettings.FrontendAllowPlaintext
+		if opts.cert == "" {
+			opts.tlsAllowPlain = true
+		}
+	}
 	var security *tls.Config
 	if opts.cert != "" || opts.key != "" {
-		pair, err := tls.LoadX509KeyPair(opts.cert, opts.key)
-		if err != nil {
-			return err
+		pair, loadErr := tls.LoadX509KeyPair(opts.cert, opts.key)
+		if loadErr != nil {
+			return fmt.Errorf("load frontend TLS certificate: %w", loadErr)
 		}
-		security = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+		minVersion, versionErr := tlsmanager.MinTLSVersion(opts.frontendMinTLS)
+		if versionErr != nil {
+			return versionErr
+		}
+		security = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: minVersion}
 	}
 	if opts.check {
 		snapshot, err := loadConfiguration(opts.conf)

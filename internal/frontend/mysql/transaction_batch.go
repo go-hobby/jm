@@ -45,6 +45,16 @@ func classifyTransactionControl(sqlText string) transactionBoundary {
 		return transactionNone
 	}
 	switch words[0] {
+	case "XA":
+		if len(words) > 1 {
+			switch words[1] {
+			case "START", "BEGIN":
+				return transactionBegin
+			case "COMMIT", "ROLLBACK":
+				return transactionEnd
+			}
+		}
+		return transactionNone
 	case "BEGIN":
 		return transactionBegin
 	case "START":
@@ -81,6 +91,8 @@ func isTechnicalAuditStatement(command, sqlText string) bool {
 	switch words[0] {
 	case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT":
 		return true
+	case "XA":
+		return true
 	case "RELEASE":
 		return len(words) > 1 && words[1] == "SAVEPOINT"
 	default:
@@ -107,7 +119,7 @@ func classifyAuditOperation(command, sqlText string) string {
 		return "DELETE"
 	case "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME":
 		return "DDL"
-	case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "USE", "GRANT", "REVOKE", "CALL", "LOCK", "UNLOCK":
+	case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "USE", "GRANT", "REVOKE", "CALL", "LOCK", "UNLOCK", "XA":
 		return "CONTROL"
 	default:
 		return "OTHER"

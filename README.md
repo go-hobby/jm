@@ -77,6 +77,8 @@ bin/jm -mode restore -backup backup.jsonl
 - 启动、管理接口、代理认证和会话命令均校验授权码的机器绑定、签名与有效期。授权无效时管理端仍可用于更新授权码，代理拒绝连接，`/readyz` 返回 503，`/metrics` 暴露 `jm_license_valid` 和 `jm_license_rejections_total`。远程在线授权已关闭，不访问外部授权服务，命令热路径读取 5 秒本地校验缓存。
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。
 - 代理监听端口保存在 `ss_config.cnf_proxy_setting.proxy_port`，默认 `3307`，下次启动后生效。显式 `-listen host:port` 会覆盖配置端口，`-listen-host` 用于指定未设置 `-listen` 时的监听地址，systemd 默认使用 `0.0.0.0` 加配置端口。
+- MySQL 代理 `3307` 的 TLS 证书可在 DataSafe“证书与 TLS”页面生成、上传、指定服务器已有路径、切换、下载和配置最低 TLS 版本。修改后点击“保存并重启服务”生效。DataSafe 管理端 `8089` 不提供页面证书管理，继续只读取 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY`。详细说明见 [3307 代理 TLS 证书页面管理](docs/proxy-tls-certificate-management-2026-12-27.md)。
+- MySQL 8.4 客户端兼容可通过 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 启用前端的 `caching_sha2_password` 握手，默认仍为 `mysql_native_password`。XA、服务端游标、多语句、多结果和存储过程已加入协议能力和矩阵测试，跨库语句与部分复杂聚合仍明确拒绝，见 [MySQL 8.4 与协议兼容性验证](docs/mysql84-compatibility-matrix-2026-12-27.md)。
 
 ## 请求与状态
 
@@ -85,6 +87,7 @@ bin/jm -mode restore -backup backup.jsonl
 3. `internal/dialect` 封装 TiDB Parser 和 SQL 生成。`internal/engine` 绑定表列、定位参数、改写字面量与 DDL。加密表的无列名 INSERT 按会话获取列序并生成显式列清单。无法确定语义的受保护表达式会返回错误。
 4. 执行时只转换命中的值，逐行处理结果，用 64 KiB 写缓冲输出。普通列保留原始编码。预处理语句缓存参数类型和后端句柄，支持重复绑定、NULL、长数据和 RESET。DDL 使列序缓存和预处理句柄失效，下次执行重新准备。建表、加列会跳过虚拟 LIKE 列 `@@@`，删除或修改这类虚拟列不会改动后端物理表。
 5. `internal/crypto` 实现与定制 Java 版匹配的 AES、SM4、SM4-A、RC4 和三种 LIKE 变体。AES 与 RC4 使用 Base64，SM4 使用小写十六进制。LIKE 格式为 `掩码|^|载荷|^|`。算法仅用于旧数据兼容，尤其不要把 RC4 作为新系统的默认选择。更改配置不会重加密已有数据。
+6. 代理协议已支持 XA 事务透传、服务端游标、多语句、多结果和 `CALL`。每个结果集仍经过同一套列映射、解密和脱敏流程，多语句中的每条 SQL 单独规划并审计。跨库事务、不同密钥加密列 JOIN 和部分复杂聚合仍有限制。
 
 ## 双节点部署
 

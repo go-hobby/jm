@@ -47,6 +47,8 @@ type Plan struct {
 	TableDef                                            *config.Table
 	DDL, Noop, ShowDB, ShowCreate, ShowColumns, Info    bool
 	Insert                                              bool
+	XA                                                  bool
+	MultiResult                                         bool
 	Params                                              int
 	Bindings                                            map[int]Binding
 	PrimaryParams                                       map[int]int
@@ -162,6 +164,9 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	if strings.Contains(q, "/*!") || strings.Contains(strings.ToLower(q), "/*m!") {
 		return nil, unsupported
 	}
+	if isXAStatement(q) {
+		return &Plan{Original: q, SQL: q, Operation: "CONTROL", XA: true}, nil
+	}
 	stmt, err := d.Parse(q)
 	if err != nil {
 		return nil, errors.New("invalid or unsupported SQL")
@@ -272,6 +277,9 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		p.Use = s.DBName
 	case *ast.SetStmt:
 		for _, v := range s.Variables {
+			if !v.IsSystem {
+				continue
+			}
 			if v.IsGlobal || v.IsInstance {
 				return nil, unsupported
 			}
@@ -319,6 +327,8 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		default:
 			return nil, unsupported
 		}
+	case *ast.CallStmt:
+		p.MultiResult = true
 	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.SelectStmt:
 		if _, selectStmt := stmt.(*ast.SelectStmt); selectStmt {
 			p.Operation = "DECRYPT"
@@ -361,6 +371,69 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		p.SQL, err = d.Restore(stmt)
 	}
 	return p.Plan, err
+}
+
+// isXAStatement admits MySQL/MariaDB XA transaction control without passing
+// it through the TiDB parser, which does not model XA syntax. The statement is
+// forwarded to the single backend connection after a strict verb check.
+func isXAStatement(sqlText string) bool {
+	trimmed := strings.TrimSpace(sqlText)
+	if !strings.EqualFold(firstSQLWord(trimmed), "XA") || !singleSQLStatement(trimmed) {
+		return false
+	}
+	rest := strings.TrimSpace(trimmed[len("xa"):])
+	verb := firstSQLWord(rest)
+	switch strings.ToUpper(verb) {
+	case "START", "BEGIN", "END", "PREPARE", "COMMIT", "ROLLBACK", "RECOVER":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstSQLWord(value string) string {
+	value = strings.TrimLeft(value, " \t\r\n\f\v")
+	end := 0
+	for end < len(value) {
+		ch := value[end]
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '_' {
+			end++
+			continue
+		}
+		break
+	}
+	return value[:end]
+}
+
+func singleSQLStatement(value string) bool {
+	value = strings.TrimSpace(value)
+	value = strings.TrimSpace(strings.TrimSuffix(value, ";"))
+	var quote byte
+	for index := 0; index < len(value); index++ {
+		ch := value[index]
+		if quote != 0 {
+			if ch == '\\' {
+				index++
+				continue
+			}
+			if ch == quote {
+				if index+1 < len(value) && value[index+1] == quote {
+					index++
+					continue
+				}
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' || ch == '`' {
+			quote = ch
+			continue
+		}
+		if ch == ';' {
+			return false
+		}
+	}
+	return true
 }
 
 // Navicat and other clients discover databases through information_schema.

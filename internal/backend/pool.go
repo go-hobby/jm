@@ -69,7 +69,8 @@ func (p *Pool) Acquire(ctx context.Context) (*client.Conn, error) {
 		tlsConfig = configuredTLS
 	}
 	c, err := client.ConnectWithContext(ctx, s.Address, s.Username, s.Password, s.Schema, timeout, func(c *client.Conn) error {
-		c.UnsetCapability(mysql.CLIENT_QUERY_ATTRIBUTES | mysql.CLIENT_DEPRECATE_EOF | mysql.CLIENT_MULTI_STATEMENTS | mysql.CLIENT_MULTI_RESULTS)
+		c.UnsetCapability(mysql.CLIENT_QUERY_ATTRIBUTES | mysql.CLIENT_DEPRECATE_EOF | mysql.CLIENT_MULTI_STATEMENTS)
+		_ = c.SetCapability(mysql.CLIENT_MULTI_RESULTS)
 		if tlsConfig != nil {
 			c.SetTLSConfig(tlsConfig)
 		}
