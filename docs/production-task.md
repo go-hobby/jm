@@ -275,6 +275,7 @@
 - [x] 隔离前缀验证全新安装、升级、DataSafe HTTPS、管理员登录和配置保留，全部通过
 - [x] 支持从 `pack-v1.4.3` 自动接管升级：备份旧二进制/unit/配置/宽表，保留原数据源与授权，停止旧 Java/DataSafe 服务并迁移审计表
 - [x] 安装入口与 `pack-v1.4.3` 保持一致：解压到 `/root` 后执行 `cd /root/srun3/install-pkg && sudo ./installer.sh install`
+- [x] 安装压缩包命名与 `pack-v1.4.3.tgz` 保持一致，产物为 `pack-v2.0.0.tgz`
 
 详细记录见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md) 和 [change-log.md](change-log.md)。
 
@@ -289,7 +290,7 @@
 ## 当前证据
 
 - 当前部署最终版本 SHA-256：`85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`，回滚与备份目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`
-- 当前一键安装包 SHA-256：`4a2a377918d040901496a2c14679d19aa237d143fac57a0b4f9c9d6f5e86d796`
+- 当前一键安装包 `pack-v2.0.0.tgz` SHA-256：`44edebda8a6f00c5a4e1bdc8834cfc7e397eddfe8fe1f192d2f47790de6142ff`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)

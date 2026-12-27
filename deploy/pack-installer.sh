@@ -33,7 +33,7 @@ esac
 
 INSTALL_SCRIPT="$(find_install_script || true)"
 if [[ -z "$INSTALL_SCRIPT" ]]; then
-  echo "未找到 jm 安装程序，请确认已完整解压 jm-v2.0.0-linux-amd64.tar.gz" >&2
+  echo "未找到 jm 安装程序，请确认已完整解压 pack-v2.0.0.tgz" >&2
   exit 1
 fi
 

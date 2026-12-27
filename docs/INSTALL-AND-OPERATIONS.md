@@ -9,7 +9,7 @@
 安装入口与 `pack-v1.4.3` 保持一致，解压到 `/root` 后执行：
 
 ```sh
-sudo tar -xzf jm-v2.0.0-linux-amd64.tar.gz -C /root
+sudo tar -xzf pack-v2.0.0.tgz -C /root
 cd /root/srun3/install-pkg
 sudo ./installer.sh install
 ```
@@ -79,8 +79,8 @@ jm-v2.0.0-linux-amd64/
 核对安装包：
 
 ```sh
-sha256sum -c jm-v2.0.0-linux-amd64.tar.gz.sha256
-tar -xzf jm-v2.0.0-linux-amd64.tar.gz
+sha256sum -c pack-v2.0.0.tgz.sha256
+tar -xzf pack-v2.0.0.tgz
 cd jm-v2.0.0-linux-amd64
 sha256sum -c SHA256SUMS
 ```

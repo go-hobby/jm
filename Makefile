@@ -3,6 +3,8 @@
 VERSION ?= 2.0.0
 GO ?= go
 VERSION_LDFLAGS = -X data-safe/app/global/variable.Version=v$(VERSION)
+PACKAGE_FILE = dist/pack-v$(VERSION).tgz
+PACKAGE_SHA = $(PACKAGE_FILE).sha256
 
 build:
 	$(GO) build -buildvcs=false -ldflags "$(VERSION_LDFLAGS)" -o bin/jm ./cmd/jm
@@ -30,9 +32,9 @@ package-linux-amd64:
 	cp -R dist/jm-v$(VERSION)-linux-amd64 dist/.jm-pack-stage/jm-v$(VERSION)-linux-amd64
 	cp deploy/pack-installer.sh dist/.jm-pack-stage/srun3/install-pkg/installer.sh
 	chmod 0755 dist/.jm-pack-stage/srun3/install-pkg/installer.sh
-	tar -C dist/.jm-pack-stage -czf dist/jm-v$(VERSION)-linux-amd64.tar.gz jm-v$(VERSION)-linux-amd64 srun3
+	tar -C dist/.jm-pack-stage -czf $(PACKAGE_FILE) jm-v$(VERSION)-linux-amd64 srun3
 	rm -rf dist/.jm-pack-stage
-	cd dist && shasum -a 256 jm-v$(VERSION)-linux-amd64.tar.gz > jm-v$(VERSION)-linux-amd64.tar.gz.sha256
+	cd dist && shasum -a 256 pack-v$(VERSION).tgz > pack-v$(VERSION).tgz.sha256
 
 test: test-proxy test-datasafe
 
