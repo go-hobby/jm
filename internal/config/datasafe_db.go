@@ -149,9 +149,6 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 }
 
 func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot, error) {
-	if len(input.Sources) == 0 {
-		return nil, errors.New("DataSafe has no configured data source")
-	}
 	algorithms := make(map[int64]dataSafeAlgorithm, len(input.Algorithms))
 	for _, algorithm := range input.Algorithms {
 		algorithms[algorithm.ID] = algorithm

@@ -5,13 +5,15 @@ GO ?= go
 VERSION_LDFLAGS = -X data-safe/app/global/variable.Version=v$(VERSION)
 
 build:
-	$(GO) build -ldflags "$(VERSION_LDFLAGS)" -o bin/jm ./cmd/jm
+	$(GO) build -buildvcs=false -ldflags "$(VERSION_LDFLAGS)" -o bin/jm ./cmd/jm
 
 package-linux-amd64:
 	rm -rf dist/jm-v$(VERSION)-linux-amd64
 	mkdir -p dist/jm-v$(VERSION)-linux-amd64/bin dist/jm-v$(VERSION)-linux-amd64/deploy dist/jm-v$(VERSION)-linux-amd64/docs
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "$(VERSION_LDFLAGS)" \
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -buildvcs=false -trimpath -ldflags "$(VERSION_LDFLAGS)" \
 		-o dist/jm-v$(VERSION)-linux-amd64/bin/jm ./cmd/jm
+	cp install.sh dist/jm-v$(VERSION)-linux-amd64/install.sh
+	chmod 0755 dist/jm-v$(VERSION)-linux-amd64/install.sh
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/README.md
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/docs/
 	cp deploy/install-jm.sh deploy/srun-jm.service deploy/single-node-acceptance.sh \
@@ -20,7 +22,7 @@ package-linux-amd64:
 		deploy/srun-mariadb-backup.service deploy/srun-mariadb-backup.timer \
 		deploy/srun-clickhouse-backup.service deploy/srun-clickhouse-backup.timer \
 		dist/jm-v$(VERSION)-linux-amd64/deploy/
-	cd dist/jm-v$(VERSION)-linux-amd64 && sha256sum bin/jm deploy/* > SHA256SUMS
+	cd dist/jm-v$(VERSION)-linux-amd64 && sha256sum bin/jm deploy/* install.sh > SHA256SUMS
 	tar -C dist -czf dist/jm-v$(VERSION)-linux-amd64.tar.gz jm-v$(VERSION)-linux-amd64
 	cd dist && shasum -a 256 jm-v$(VERSION)-linux-amd64.tar.gz > jm-v$(VERSION)-linux-amd64.tar.gz.sha256
 

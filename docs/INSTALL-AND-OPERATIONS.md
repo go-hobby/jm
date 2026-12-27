@@ -1,16 +1,54 @@
-# 加密代理 2.0.0 安装与操作说明
+# 加密代理 2.0.0 一键安装与操作说明
 
 发布日期：2026-12-27
 
-适用对象：Linux amd64、systemd、MariaDB/MySQL 数据库环境。
+适用环境：Linux amd64、systemd、已安装并可用的 MariaDB/MySQL。
 
-## 一、安装包内容
+## 一、快速开始
+
+解压安装包后只需要执行一个命令：
+
+```sh
+tar -xzf jm-v2.0.0-linux-amd64.tar.gz
+cd jm-v2.0.0-linux-amd64
+sudo ./install.sh
+```
+
+安装脚本会自动判断：
+
+- 首次安装：创建控制库、生成账号和密钥、生成管理端自签证书、写入配置、安装服务并启动。
+- 已有安装：保留现有配置、密钥、账号和业务数据，备份旧版本后升级二进制与脚本。
+
+安装完成后终端会输出：
+
+```text
+installed_version=jm v2.0.0
+datasafe_url=https://<服务器IP>:8089/
+mysql_proxy=<服务器IP>:3307
+admin_password_file=/etc/jm/admin-password
+initial_admin_password=<仅首次安装时显示>
+proxy_status=ready 或 license_pending
+```
+
+首次登录：
+
+1. 浏览器打开 `https://<服务器IP>:8089/`。自签证书首次访问需要确认浏览器安全提示。
+2. 使用账号 `admin` 和 `/etc/jm/admin-password` 中的随机密码登录。
+3. 在“授权管理”页面输入正式授权码。
+4. 在“数据源管理”添加业务数据库。
+5. 在“证书与 TLS”页面生成或指定 3307 代理证书。
+6. 在“应用管理”创建业务应用账号，应用改连 `服务器IP:3307`。
+
+没有授权码时，安装和 DataSafe 管理端仍可正常启动，代理连接会暂时拒绝；此时 `proxy_status=license_pending`。输入授权码后服务自动恢复代理能力。
+
+## 二、安装包内容
 
 ```text
 jm-v2.0.0-linux-amd64/
-├── bin/jm
+├── install.sh                      一键安装/升级入口
+├── bin/jm                          统一 jm 二进制（代理 + DataSafe）
 ├── deploy/
-│   ├── install-jm.sh
+│   ├── install-jm.sh               仅升级二进制的兼容脚本
 │   ├── srun-jm.service
 │   ├── single-node-acceptance.sh
 │   ├── backup-mariadb-encrypted.sh
@@ -19,241 +57,268 @@ jm-v2.0.0-linux-amd64/
 │   ├── pull-latest-backup.sh
 │   └── srun-*.service / srun-*.timer
 ├── docs/INSTALL-AND-OPERATIONS.md
-└── README.md
+├── README.md
+└── SHA256SUMS
 ```
 
-版本核对：
+核对安装包：
 
 ```sh
-./bin/jm -version
+sha256sum -c jm-v2.0.0-linux-amd64.tar.gz.sha256
+tar -xzf jm-v2.0.0-linux-amd64.tar.gz
+cd jm-v2.0.0-linux-amd64
+sha256sum -c SHA256SUMS
 ```
 
-应输出 `jm v2.0.0`。安装包内 `SHA256SUMS` 可用于校验二进制和关键脚本。
+## 三、安装前准备
 
-本次整理产物：
+安装脚本需要 root 权限，并要求系统已安装：
 
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，约 22 MiB
-- 二进制 SHA-256：`67fc3bc5e414b7c72449c2f52a8ffb4703172c067a0d9ae5159adedee829398a`
-- 生产部署回滚目录：`/srun3/backup/jm-deploy-v2.0.0-p0-20261227-050230/`
+- systemd
+- MariaDB 或 MySQL 服务
+- `mariadb`/`mysql` 客户端
+- `mariabackup`（仅 MariaDB 物理备份需要）
+- `openssl`、`curl`、`bash`
 
-## 二、安装前准备
+默认识别以下数据库管理方式：
 
-运行环境需要具备：
+1. 本地 socket：`/srun3/mysql/run/mysqld.sock`、`/run/mysqld/mysqld.sock`、`/var/run/mysqld/mysqld.sock`、`/var/lib/mysql/mysql.sock`、`/run/mariadb/mariadb.sock`，以操作系统 root 身份登录。
+2. TCP 管理连接：`JM_DB_HOST`、`JM_DB_PORT`、`JM_DB_ADMIN_USER`、`JM_DB_ADMIN_PASSWORD_FILE`。
 
-- root 或可执行 systemd 管理的管理员权限。
-- `/etc/jm/jm.env`，包含控制库 DSN、审计密钥和运行环境配置。该文件不随安装包分发，权限应为 `0600`。
-- `/etc/jm/tls/` 下的 DataSafe、前端代理和 MariaDB 证书。没有 TLS 证书时可先使用内部测试配置，正式环境必须启用 TLS。
-- 独立的数据库备份密钥 `/etc/jm/backup.key`。
-- MariaDB/MySQL、Redis（如启用）和授权码。
-- 建议将当前使用的二进制备份到 `/srun3/backup` 后再安装。
+安装前请确认端口：
 
-## 三、安装或升级
+- DataSafe 管理端：`8089`
+- MySQL 代理：`3307`
+- 健康与指标：`127.0.0.1:9307`
 
-进入解压后的安装目录执行：
+## 四、非交互安装参数
+
+适合自动化部署，通过环境变量传参：
 
 ```sh
-sudo ./deploy/install-jm.sh
+sudo env \
+  JM_DB_HOST=192.168.0.34 \
+  JM_DB_PORT=3506 \
+  JM_DB_ADMIN_USER=root \
+  JM_DB_ADMIN_PASSWORD_FILE=/root/.mysql-admin-password \
+  JM_CONTROL_DATABASE=ss_config \
+  JM_ADMIN_PASSWORD='请替换为强密码' \
+  ./install.sh --fresh
 ```
 
-脚本会执行：
-
-1. 检查二进制和 systemd 单元。
-2. 将旧 `/srun3/bin/jm` 和旧 unit 备份到 `/srun3/backup/jm-install-时间戳/`。
-3. 安装新二进制和 `srun-jm.service`。
-4. 执行 `systemctl daemon-reload`。
-5. 重启 `srun-jm.service`。
-6. 最多等待 90 秒，直到 `http://127.0.0.1:9307/readyz` 返回 `ready`。
-7. 输出版本、二进制 SHA-256 和回滚文件路径。
-
-仅安装文件、不立即重启：
-
-```sh
-sudo JM_INSTALL_NO_START=1 ./deploy/install-jm.sh
-```
-
-## 四、安装后验证
-
-```sh
-systemctl is-active srun-jm.service
-curl -fsS http://127.0.0.1:9307/readyz
-/usr/local/sbin/jm-single-node-acceptance
-```
-
-目标机 `192.168.0.34` 当前验收结果：`summary pass=31 fail=0`。
-
-DataSafe 管理端地址：`https://服务器地址:8089/`。
-
-MySQL 代理默认地址：`服务器地址:3307`。
-
-## 五、首次登录与配置
-
-1. 浏览器打开 DataSafe HTTPS 地址。
-2. 使用管理员账号登录。
-3. 首次登录后立即修改默认管理员密码。
-4. 在“数据源管理”配置物理数据库地址、端口、账号、CA 证书路径和 TLS 版本。
-5. 在“算法字典”确认加密、脱敏算法可用。
-6. 在“加解密策略”为目标表和字段配置策略。
-7. 在“全量加解密”创建并执行批量任务。
-8. 在“应用管理”为业务应用创建代理账号、授权数据源和访问 IP 白/黑名单。
-9. 业务应用改为连接统一代理端口，不再直接连接物理数据库端口。
-
-## 六、运行设置与进程重启
-
-“系统管理 → 运行设置”可配置：
-
-- 代理启动端口，默认 `3307`。
-- MySQL 握手基础版本和版本后缀。
-- 后端连接池上限，默认 `64`，范围 `1` 至 `4096`。
-- SQL 执行记录存储：默认 MySQL，可切换 ClickHouse。
-
-“重载策略”只重新加载内存中的加密、脱敏策略，不重启进程。
-
-端口、后端连接池、握手版本或 SQL 审计存储变化后：
-
-1. 修改并保存配置。
-2. 点击“重启服务进程”或“保存并重启进程”。
-3. 确认弹窗后等待约 30 至 45 秒。
-4. 页面等待服务恢复后自动刷新。
-
-进程会先优雅排空已有连接，再退出，由 systemd `Restart=always` 自动拉起。启动时自动读取数据库里的当前策略和运行配置，不调用“重载策略”。
-
-### 3307 代理 TLS 证书管理
-
-“审计与运行 → 证书与 TLS”是 MySQL 代理 `3307` 传输证书的唯一配置入口，不读取 `JM_FRONTEND_TLS_*`，也不使用固定文件 `/etc/jm/tls/frontend.crt`。DataSafe 管理端 `8089` 的证书继续由 `/etc/jm/jm.env` 和 systemd 启动参数控制，页面不会修改 8089。
-
-可执行操作：
-
-1. “生成证书”，优先使用 `/etc/jm/tls/ca.crt` 和 `/etc/jm/tls/ca.key` 内部 CA 签发，否则生成自签名证书。
-2. “上传证书”，上传 PEM 证书、私钥和可选 CA。
-3. “指定已有证书”，填写服务器上的证书、私钥和可选 CA 绝对路径。
-4. 在列表中切换当前 3307 证书，配置最低 TLS 版本和是否允许明文连接。
-5. 点击“保存 TLS 配置”后再点击“保存并重启服务”，等待约 30 至 45 秒恢复。
-
-安全与文件规则：
-
-- 页面生成和上传的文件保存到 `/etc/jm/tls/managed`，可用 `JM_TLS_MANAGED_DIR` 修改。
-- 私钥权限固定为 `0600`，接口不返回私钥内容。
-- 正在用于 3307 的证书不能删除。
-- 指定已有路径只保存路径引用，删除该管理记录不会删除服务器原文件。
-- 最低版本支持 `TLSv1.2` 和 `TLSv1.3`。关闭明文开关前应确认全部 3307 客户端已经配置 CA 和 TLS。
-
-## 七、ClickHouse SQL 审计（可选）
-
-默认使用 MySQL，不启用 ClickHouse 也能完整运行。
-
-切换步骤：
-
-1. 在 ClickHouse 创建独立数据库和受限账号，例如数据库 `jm_audit`、账号 `jm_audit`。
-2. 将随机密码保存到 `/etc/jm/clickhouse.password`，权限 `0600`。
-3. 在运行设置选择 `ClickHouse`，填写地址、数据库、用户名和密码。
-4. 保存时会执行连通性测试。
-5. 重启服务进程后生效。首次启动自动创建 `jm_audit.jm_sql_audit` 表、日志分区和 7 天 TTL。
-6. 历史 MariaDB 审计通过以下命令回填：
-
-```sh
-/srun3/bin/jm -mode migrate-sql-audit-clickhouse -batch 5000
-```
-
-需要先设置 `JM_SQL_AUDIT_DSN` 和 `JM_SQL_AUDIT_CLICKHOUSE_*` 环境变量。切换回 MySQL 时修改运行设置并重启服务进程，MariaDB 旧审计表保留。
-
-## 八、备份与异地归档
-
-### MariaDB
-
-```sh
-sudo /usr/local/sbin/jm-backup-mariadb-encrypted
-```
-
-定时器：`srun-mariadb-backup.timer`，每日 02:00 后执行。
-
-产物：`/srun3/backup/mariadb-encrypted/mariadb-*.tar.zst.jmenc`。
-
-### ClickHouse SQL 审计
-
-```sh
-sudo /usr/local/sbin/jm-backup-clickhouse-encrypted
-```
-
-定时器：`srun-clickhouse-backup.timer`，每日 02:30 后执行。
-
-产物：`/srun3/backup/clickhouse-encrypted/clickhouse-sql-audit-*.native.zst.jmenc`。
-
-备份使用独立数据密钥加密，再经 `/etc/jm/backup.key` 封装；每份文件附带 `.sha256`。
-
-### 异地拉取
-
-```sh
-./deploy/pull-latest-backup.sh
-```
-
-本机通过受限 `jmbackup` SSH 用户拉取 MariaDB 和 ClickHouse 最新备份，校验 SHA-256 和文件大小后原子落盘到异地目录，默认保留 14 天。
-
-## 九、回滚步骤
-
-安装脚本会输出回滚路径。回滚二进制：
-
-```sh
-cp -a /srun3/backup/jm-install-时间戳/jm /srun3/bin/jm
-systemctl restart srun-jm.service
-curl -fsS http://127.0.0.1:9307/readyz
-```
-
-数据库和密钥变更回滚使用对应 `.jmenc` 备份和密钥环，遵循 `docs/key-rotation-and-backup.md` 和 `docs/batch-encryption.md`。
-
-## 十、常见问题
-
-### 服务离线
-
-```sh
-systemctl status srun-jm.service --no-pager
-journalctl -u srun-jm.service -n 100 --no-pager
-curl -v http://127.0.0.1:9307/readyz
-```
-
-### 页面执行重启后长时间未恢复
-
-正常等待时间为 30 至 45 秒，包括连接排空和 systemd 拉起。超过 90 秒检查 systemd 状态和启动日志。
-
-### 审计配置已保存但未生效
-
-点击“重启服务进程”。已保存和当前生效的 SQL 审计存储会在运行设置页面分别展示。
-
-### 端口无法连接
-
-检查 `ss -ltnp | grep 3307`、`cnf_proxy_setting.proxy_port`、系统防火墙和业务应用连接字符串。
-
-## 十一、当前版本边界
-
-- 单机部署，主机级高可用列入下一版本。
-- Prometheus 监控与告警列入下一版本，现有监控实例可继续运行。
-- 外部 KMS/HSM 列入下一版本。
-- 原生服务客户端 TLS 需要厂商或源码支持。
-- 原厂兼容性验收集缺失，不能以自建测试替代原厂认证。
-- ClickHouse 审计备份已支持本机和异地域加密归档；再次轮换审计密钥时需要同步处理 ClickHouse 历史 SQL 密文。
-
-## 十二、高级运行参数
-
-以下环境变量用于容量调优和故障排查：
+常用变量：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `JM_DATASOURCE_MAX_POOL_SIZE` | 页面配置，初始 64 | 覆盖每个数据源的后端连接池上限 |
-| `JM_AUDIT_BATCH_SIZE` | 1000 | 无损审计批量写入条数，范围 1 至 5000；单批超过 4 MiB 时也会提前提交 |
-| `JM_AUDIT_WRITERS` | 4 | 审计并发批量写入 worker 数，范围 1 至 16 |
-| `JM_AUDIT_WRITE_TIMEOUT_SECONDS` | 30 | 单批审计写入超时，范围 1 至 300 秒；审计 DSN 中更短的读写超时会自动提升到该值 |
-| `JM_DATASAFE_GORM_LOG_LEVEL` | warn | GORM SQL 日志级别，可设 silent、error、warn、info、debug |
+| `JM_INSTALL_ROOT` | 空（即 `/`） | 测试用文件系统根前缀 |
+| `JM_INSTALL_NO_START` | `0` | 设为 `1` 只写文件不启动服务 |
+| `JM_INSTALL_SKIP_SYSTEMD` | 自动 | 容器或测试环境跳过 systemd |
+| `JM_DB_SOCKET` | 自动探测 | 本地数据库 socket |
+| `JM_DB_HOST` | `127.0.0.1` | TCP 数据库地址 |
+| `JM_DB_PORT` | 自动读取 `@@port` | 数据库端口 |
+| `JM_DB_ADMIN_USER` | `root` | 管理账号 |
+| `JM_DB_ADMIN_PASSWORD_FILE` | 空 | 管理密码文件，权限 0600 |
+| `JM_CONTROL_DATABASE` | `ss_config` | DataSafe 控制库 |
+| `JM_ADMIN_PASSWORD` | 随机生成 | 初始管理员密码 |
+| `JM_DATABASE_TLS_CA` | 空 | 数据库 TLS CA 路径 |
+| `JM_DATASAFE_TLS_CERT` / `JM_DATASAFE_TLS_KEY` | 自动生成 | 已有 8089 证书和私钥 |
+| `JM_ACCOUNT_PREFIX` | 空 | 测试时给 `jm_*` 数据库账号加前缀 |
+
+## 五、全新安装脚本执行内容
+
+1. 校验安装包 `SHA256SUMS`。
+2. 创建 `/srun3`、`/etc/jm`、`/srun3/log/jm/audit-spool` 等目录。
+3. 创建控制库 `ss_config` 和账号：
+   - `jm_control`：控制库完整权限；
+   - `jm_audit`：审计表读写及建表/改表权限；
+   - `jm_backup`：MariaDB 物理备份所需权限（权限不足时给出警告）。
+4. 生成并保存：
+   - `/etc/jm/jm.env`，权限 `0600`；
+   - `/srun3/etc/srun4k-encryption/encrypt.conf`，权限 `0600`；
+   - `/etc/jm/db-accounts/*.password`；
+   - `/etc/jm/backup.key`；
+   - `/etc/jm/tls/datasafe.crt`、`datasafe.key`（未指定已有证书时自签）；
+   - `/etc/jm/admin-password`（随机管理员密码，权限 `0600`）。
+5. 安装 `/srun3/bin/jm`、systemd 服务单元和 `/usr/local/sbin/jm-*` 运维脚本。
+6. 启动并启用 `srun-jm.service`。
+7. 等待 `livez` 和 DataSafe 管理端就绪；若尚未输入授权码，则标记 `license_pending` 而不是让安装失败。
+8. 创建数据库表后把 `admin` 初始密码改成随机密码。
+9. 检测到 `srun-mariadb.service` 和 `mariabackup` 时启用 MariaDB 加密备份定时器。
+
+## 六、升级安装
+
+```sh
+cd jm-v2.0.0-linux-amd64
+sudo ./install.sh --upgrade
+```
+
+升级不会覆盖以下内容：
+
+- `/etc/jm/jm.env`
+- `/srun3/etc/srun4k-encryption/encrypt.conf`
+- 数据库账号和口令文件
+- 审计密钥、备份密钥、8089 证书
+- 管理员密码、DataSafe 配置数据、业务加密策略
+
+升级会备份旧二进制、unit、`jm.env`、`encrypt.conf` 和关键密钥到：
+
+```text
+/srun3/backup/jm-install-<时间戳>/
+```
+
+从旧版升级并检测到 SQL 审计宽表时，安装脚本会：
+
+1. 停止服务。
+2. 使用 `mariadb-dump`/`mysqldump` 备份 `jm_sql_audit` 到上述备份目录。
+3. 执行 `jm -mode migrate-audit-schema` 拆分元数据表和正文表。
+4. 为 `jm_audit` 补充新正文表权限。
+5. 启动新服务并验证 `livez` 与 DataSafe 页面。
+
+迁移失败时脚本会尝试重新启动旧服务，并保留旧二进制和数据库备份。
+
+## 七、安装后验证
+
+```sh
+systemctl is-active srun-jm.service
+curl -fsS http://127.0.0.1:9307/livez
+curl -sS http://127.0.0.1:9307/readyz
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8089/
+```
+
+状态说明：
+
+- `livez` 返回 `ok`：进程已启动。
+- `readyz` 返回 `ready`：授权有效，代理可服务。
+- `readyz` 返回 `license invalid: 未授权`：安装和 DataSafe 正常，等待在页面输入授权码。
+- DataSafe 返回 `200`：管理页面可访问。
+
+完整单机验收（Srun 环境）：
+
+```sh
+sudo /usr/local/sbin/jm-single-node-acceptance
+```
+
+## 八、页面配置与运行
+
+### DataSafe 管理端
+
+- HTTPS 地址：`https://服务器IP:8089/`
+- 8089 证书只由 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT`、`JM_DATASAFE_TLS_KEY` 和启动参数控制。
+- 首次登录后请确认修改管理员密码，并保存好 `/etc/jm/admin-password`。
+
+### 3307 代理 TLS
+
+“证书与 TLS”页面是 3307 证书唯一配置入口：
+
+1. 生成内部 CA 签发或自签证书；
+2. 上传 PEM 证书、私钥和可选 CA；
+3. 指定服务器已有绝对路径证书；
+4. 切换当前证书、最低 TLS 版本和是否允许明文；
+5. 保存后点击“保存并重启服务”生效。
+
+### 运行设置
+
+“运行设置”页面支持：
+
+- 代理监听端口，默认 `3307`；
+- MySQL 握手版本和版本后缀；
+- 后端数据源连接池上限，默认 `64`；
+- SQL 审计存储：MySQL（默认）或 ClickHouse。
+
+### SQL 审计
+
+SQL 审计默认存储在 `ss_config.jm_sql_audit`（元数据）和 `ss_config.jm_sql_audit_content`（SQL 正文），默认保留最近 7 天。字段加密审计保存在 `ss_config.jm_encrypt_audit`。
+
+手动迁移审计表结构：
+
+```sh
+sudo /srun3/bin/jm -mode migrate-audit-schema
+```
+
+### 备份
+
+```sh
+sudo /usr/local/sbin/jm-backup-mariadb-encrypted
+sudo /usr/local/sbin/jm-backup-clickhouse-encrypted
+```
+
+定时器：
+
+- `srun-mariadb-backup.timer`：每日 02:00 后执行 MariaDB 物理加密备份。
+- `srun-clickhouse-backup.timer`：每日 02:30 后执行 ClickHouse SQL 审计加密备份（需先配置 ClickHouse）。
+
+备份文件保存于：
+
+- `/srun3/backup/mariadb-encrypted/`
+- `/srun3/backup/clickhouse-encrypted/`
+
+## 九、回滚
+
+升级前备份目录会输出在安装结果中。仅回滚二进制：
+
+```sh
+cp -a /srun3/backup/jm-install-<时间戳>/jm /srun3/bin/jm
+cp -a /srun3/backup/jm-install-<时间戳>/srun-jm.service /etc/systemd/system/srun-jm.service
+systemctl daemon-reload
+systemctl restart srun-jm.service
+```
+
+如果本次升级完成了 SQL 审计表拆分，旧二进制不能直接读取拆分后的新表结构。回滚时需要先从备份的 `jm_sql_audit-before-split.sql.zst` 恢复旧审计表，再回滚二进制；恢复会丢失升级后新产生的审计记录。
+
+数据库和密钥回滚使用对应的 `.jmenc` 备份与密钥环，详见 `docs/key-rotation-and-backup.md`。
+
+## 十、常见问题
+
+### 无法连接数据库
+
+确认 MariaDB/MySQL 已启动，并提供管理连接：
+
+```sh
+sudo env JM_DB_SOCKET=/run/mysqld/mysqld.sock ./install.sh --fresh
+```
+
+或：
+
+```sh
+sudo env JM_DB_HOST=127.0.0.1 JM_DB_PORT=3306 \
+  JM_DB_ADMIN_USER=root JM_DB_ADMIN_PASSWORD_FILE=/root/.mysql-admin-password \
+  ./install.sh --fresh
+```
+
+### 安装后 readyz 显示未授权
+
+这是正常状态。打开 `https://服务器IP:8089/`，使用 `admin` 和 `/etc/jm/admin-password` 登录，在“授权管理”输入授权码。
+
+### 服务未启动
+
+```sh
+systemctl status srun-jm.service --no-pager
+journalctl -u srun-jm.service -n 120 --no-pager
+```
+
+### 端口无法连接
+
+检查防火墙、`ss -ltnp | grep -E '8089|3307|9307'`，以及页面“运行设置”的代理端口。
+
+## 十一、高级参数
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `JM_AUDIT_BATCH_SIZE` | 1000 | 审计批量写入条数，1–5000 |
+| `JM_AUDIT_WRITERS` | 4 | 审计并发写入协程数，1–16 |
+| `JM_AUDIT_WRITE_TIMEOUT_SECONDS` | 30 | 单批审计写入超时，1–300 秒 |
 | `JM_AUDIT_RETENTION_DAYS` | 7 | SQL 与字段审计保留天数 |
-| `JM_TLS_MANAGED_DIR` | `/etc/jm/tls/managed` | 3307 页面生成或上传证书的保存目录 |
-| `JM_TLS_CA_CERT` | `/etc/jm/tls/ca.crt` | 页面生成 3307 证书使用的内部 CA 证书 |
-| `JM_TLS_CA_KEY` | `/etc/jm/tls/ca.key` | 页面生成 3307 证书使用的内部 CA 私钥 |
-| `JM_FRONTEND_AUTH_PLUGIN` | `mysql_native_password` | 设为 `caching_sha2` 时启用前端 `caching_sha2_password` 握手 |
-| `JM_DATASAFE_TLS_CERT` | 空 | 8089 管理端证书，仅由 `/etc/jm/jm.env` 或启动参数控制 |
-| `JM_DATASAFE_TLS_KEY` | 空 | 8089 管理端私钥，仅由 `/etc/jm/jm.env` 或启动参数控制 |
-| `JM_PPROF_MUTEX_FRACTION` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的互斥锁采样率 |
-| `JM_PPROF_BLOCK_RATE` | 0 | 仅 `JM_ENABLE_PPROF=1` 时生效的阻塞采样率（纳秒） |
+| `JM_DATASAFE_GORM_LOG_LEVEL` | warn | GORM SQL 日志级别 |
+| `JM_FRONTEND_AUTH_PLUGIN` | `mysql_native_password` | 设为 `caching_sha2` 启用 MySQL 8.4 默认认证兼容 |
+| `JM_TLS_MANAGED_DIR` | `/etc/jm/tls/managed` | 3307 页面证书保存目录 |
+| `JM_TLS_CA_CERT` / `JM_TLS_CA_KEY` | `/etc/jm/tls/ca.crt` / `ca.key` | 页面生成证书使用内部 CA |
+| `JM_DATASAFE_TLS_CERT` / `JM_DATASAFE_TLS_KEY` | 空 | 8089 管理端证书，仅由环境文件或启动参数控制 |
 
-生产默认只记录慢 SQL 和错误。临时开启 `JM_DATASAFE_GORM_LOG_LEVEL=debug` 可排查 SQL 问题，排查完成后应恢复默认值。
+## 十二、当前版本边界
 
-审计写入器默认使用 4 个并发 worker 批量提交 SQL 审计和字段审计。ClickHouse 后端使用异步批量写入（`async_insert=1`、`wait_for_async_insert=1`，服务端合并超时 20 ms），并复用 HTTP 长连接。数据库不可用或队列短暂过载时记录写入加密补偿文件，负载回落后由独立重放协程补写，不阻塞正常查询路径。保留期清理在独立后台协程中按 `created_at` 索引小批次删除，不与审计批次分发互相阻塞。
-
-SQL 审计表 `jm_sql_audit` 默认只保留 4 个二级索引：`created_at`（保留期清理）、`(transaction_id, transaction_seq)`（事务批次查询）和两个覆盖技术/操作/状态筛选的窄索引；`jm_encrypt_audit` 只保留去重唯一索引和 `created_at`。升级启动时会使用 `ALGORITHM=INPLACE, LOCK=NONE` 在线删除历史冗余索引。
+- 当前安装包只提供 Linux amd64 版本。
+- 不随包分发 MariaDB/MySQL 或 ClickHouse，需提前安装并启动数据库服务。
+- 主机级高可用列为下一版本。
+- 外部 KMS/HSM 列为下一版本。
+- 授权码需要由管理员在页面输入，安装包不内置授权码。
+- 3307 代理 TLS 需要安装后创建或指定证书并保存重启。

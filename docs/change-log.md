@@ -769,3 +769,19 @@
 - 最终生产二进制 SHA-256 `85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`，回滚材料目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`。
 - 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `5b668fd216818c41cf278c1e5fbc4dd152354aee56481e51fc77805fa398bb54`，已同步目标机并通过 `sha256sum -c`。
 - 详细说明见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。
+
+### 一键安装包
+
+- 新增安装包根目录统一入口 `install.sh`，自动识别全新安装与已有环境升级；执行 `sudo ./install.sh` 即可完成部署。
+- 全新安装自动：校验 `SHA256SUMS`、探测本地 MariaDB/MySQL socket 或 TCP 管理连接、创建控制库和 `jm_control`/`jm_audit`/`jm_backup` 低权限账号、生成 `jm.env` 与 `encrypt.conf`、生成审计密钥和备份主密钥、生成 8089 自签证书、安装 `/srun3/bin/jm`、systemd 单元与 `/usr/local/sbin/jm-*` 运维脚本、启动服务、设置随机管理员密码。
+- 首次安装支持无授权码启动：服务使用 `/livez` 判断进程状态，DataSafe 返回 200 后即安装成功；未输入授权码时标记 `proxy_status=license_pending`，避免安装器误判失败。
+- 修复 DataSafe 配置源在没有任何业务数据源时拒绝启动的问题，允许空数据源快照启动，用户可在首次打开的管理页面添加数据源并自动热加载。
+- 升级模式保留 `/etc/jm/jm.env`、`encrypt.conf`、账号口令、密钥、8089 证书、管理员密码和业务配置；旧文件备份到 `/srun3/backup/jm-install-<时间戳>/`。
+- 升级旧版宽表审计结构时，先停止服务并用 `mariadb-dump`/`mysqldump` 备份 `jm_sql_audit`，再执行 `jm -mode migrate-audit-schema` 并补充 `jm_audit` 新表权限；迁移失败会重新启动旧服务。
+- 兼容 MariaDB/MySQL 客户端路径与 `mariabackup` 路径自动探测；更新 `deploy/provision-db-accounts.sh`、soak 与验收脚本适配新审计表。
+- Makefile 打包增加 `install.sh`，使用 `-buildvcs=false` 保证安装包二进制可复现；同步重写 `docs/INSTALL-AND-OPERATIONS.md` 为一键安装手册。
+- 隔离前缀全新安装与升级验证通过：自动创建测试控制库与账号、生成配置/密钥/证书、启动后创建 5 张核心表、DataSafe HTTPS 返回 200、管理员随机密码登录成功、升级后配置与管理员密码保持不变；测试结束后已清理临时库、账号和目录。
+- 根模块、竞态测试、DataSafe 模块测试全部通过。
+- 最终一键安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `d9031938777a748d6168b9eb923664992430d3b970b3321b987c394419fd88a2`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `c50351c1cee1fb08c482bdb19b32bbfbf637001022d236f84948eab8f703fe74`。
+- 安装包已同步到目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
+- 一键安装手册见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md)。

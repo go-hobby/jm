@@ -14,6 +14,17 @@ marker="$backup_root/.running"
 success_marker="$backup_root/.last-success"
 timestamp="$(date +%Y%m%d-%H%M%S)"
 jm_binary="${JM_BINARY:-/srun3/bin/jm}"
+mariabackup_bin="${JM_MARIABACKUP_BIN:-}"
+if [[ -z "$mariabackup_bin" ]]; then
+  if [[ -x /srun3/mysql/bin/mariabackup ]]; then
+    mariabackup_bin=/srun3/mysql/bin/mariabackup
+  elif command -v mariabackup >/dev/null 2>&1; then
+    mariabackup_bin="$(command -v mariabackup)"
+  else
+    echo "mariabackup is not installed" >&2
+    exit 1
+  fi
+fi
 work_dir=""
 
 if [[ ! -r "$encrypt_conf" || ! -r "$key_file" || ! -r "$backup_password_file" ]]; then
@@ -63,7 +74,7 @@ if [[ -n "${mysql_tls_ca_file:-}" ]]; then
     --ssl-verify-server-cert
   )
 fi
-/srun3/mysql/bin/mariabackup --backup \
+"$mariabackup_bin" --backup \
   --target-dir="$physical_dir" \
   --host="$hostname" \
   --port="$port" \
@@ -71,7 +82,7 @@ fi
   --user="$backup_user" \
   "${backup_tls_args[@]}" \
   --parallel=4 >/dev/null 2>&1
-/srun3/mysql/bin/mariabackup --prepare --target-dir="$physical_dir" >/dev/null 2>&1
+"$mariabackup_bin" --prepare --target-dir="$physical_dir" >/dev/null 2>&1
 
 tar -C "$work_dir" -cf - database | zstd -T0 -3 -q -o "$archive"
 "$jm_binary" -mode backup-encrypt \

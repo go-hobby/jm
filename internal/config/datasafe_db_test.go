@@ -76,3 +76,18 @@ func TestDataSourceMaxPoolSize(t *testing.T) {
 		t.Fatalf("invalid env pool size fallback = %d, want configured 96", got)
 	}
 }
+
+func TestBuildDataSafeSnapshotAllowsEmptySourceForFirstRun(t *testing.T) {
+	rows := dataSafeRows{Settings: dataSafeSettings{Port: 3307}}
+	snapshot, err := buildDataSafeSnapshot(rows, &Cluster{ConfigSource: "datasafe-db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.DB) != 0 || snapshot.Global.Props["proxy-port"] != "3307" {
+		t.Fatalf("unexpected first-run snapshot: %+v", snapshot)
+	}
+	password, grants := snapshot.Account("root", "127.0.0.1")
+	if password == "" || !grants["*"] {
+		t.Fatalf("bootstrap root account is missing: password=%q grants=%v", password, grants)
+	}
+}

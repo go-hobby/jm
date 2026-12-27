@@ -261,6 +261,21 @@
 
 详细记录见 [sql-audit-table-split-2026-12-27.md](sql-audit-table-split-2026-12-27.md)。
 
+### T14 一键安装包
+
+状态：已完成
+
+- [x] 新增统一入口 `install.sh`，自动识别全新安装和升级
+- [x] 自动创建控制库、低权限账号、`jm.env`、`encrypt.conf`、审计密钥、备份密钥和 8089 自签证书
+- [x] 自动安装二进制、systemd 单元、定时备份单元和 `/usr/local/sbin/jm-*` 运维脚本
+- [x] 支持无授权码首次启动，安装完成后在页面输入授权码
+- [x] 允许空业务数据源启动 DataSafe，解决首次配置前无法打开页面的问题
+- [x] 升级前自动备份旧文件，旧审计宽表升级前额外备份并迁移
+- [x] Makefile 打包 `install.sh` 并使用可复现构建参数
+- [x] 隔离前缀验证全新安装、升级、DataSafe HTTPS、管理员登录和配置保留，全部通过
+
+详细记录见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md) 和 [change-log.md](change-log.md)。
+
 ## 执行约束
 
 - 每次修改更新 [change-log.md](change-log.md)。
@@ -272,7 +287,7 @@
 ## 当前证据
 
 - 当前部署最终版本 SHA-256：`85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`，回滚与备份目录 `/srun3/backup/jm-deploy-audit-split-20261227-151413/`
-- 当前安装包 SHA-256：`5b668fd216818c41cf278c1e5fbc4dd152354aee56481e51fc77805fa398bb54`
+- 当前一键安装包 SHA-256：`d9031938777a748d6168b9eb923664992430d3b970b3321b987c394419fd88a2`
 - 上一已提交生产化基线：`68daa21`，SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`
 - 验证与回滚记录：[change-log.md](change-log.md)
 - 密钥与备份操作：[key-rotation-and-backup.md](key-rotation-and-backup.md)
