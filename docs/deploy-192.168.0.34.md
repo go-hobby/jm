@@ -4,9 +4,9 @@
 
 ## 2026-12-27 3307 证书页面管理与协议兼容部署
 
-- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `5a3403811d4b29aa65d9fc5184f3c0edda467ff9b6e92322ae7565165554a19b`。
-- 同步安装包 `/srun3/backup/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `37dc8553a03e2eab14f672ae8028f087a53009d08555cb901e3b5a5c12136395`，外层校验和包内 `SHA256SUMS` 均通过。
-- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-131346/`。
+- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`。
+- 同步安装包 `/srun3/backup/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `da48d7a8bfdd446cdc01228a76f996a4e16677f29576db4ece2365c5d29cec6f`，外层校验和包内 `SHA256SUMS` 均通过。
+- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`。
 - 新增迁移 `202612270022_add_proxy_tls_configuration`，创建 `cnf_tls_certificate`、`cnf_tls_setting` 以及菜单权限 48 至 51。
 - 3307 页面登记已有证书 `frontend-env-20261227`，路径 `/etc/jm/tls/frontend.crt`、`/etc/jm/tls/frontend.key` 和 `/etc/jm/tls/ca.crt`；设置为页面托管、允许明文、最低 TLS 1.2，与原行为一致。
 - 8089 不提供页面配置，继续由 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY` 控制。页面保存并重启后，3307 证书指纹保持 `/etc/jm/tls/frontend.crt`，8089 指纹保持 `/etc/jm/tls/datasafe.crt`。

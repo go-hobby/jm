@@ -117,9 +117,9 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 ### 生产部署验证
 
 - 已部署二进制：`/srun3/bin/jm`
-- SHA-256：`5a3403811d4b29aa65d9fc5184f3c0edda467ff9b6e92322ae7565165554a19b`
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `37dc8553a03e2eab14f672ae8028f087a53009d08555cb901e3b5a5c12136395`
-- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-131346/`
+- SHA-256：`ed7859c00077dec8880d50509c940900cde357ecc32f411739d7cb767fbac983`
+- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `da48d7a8bfdd446cdc01228a76f996a4e16677f29576db4ece2365c5d29cec6f`
+- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-132242/`
 - 迁移版本 `202612270022_add_proxy_tls_configuration` 已应用。
 - 早期灰度记录 `frontend-env-20261227` 和测试记录已删除；当前证书 `frontend-proxy-20261227` 由内部 CA 在页面生成，保存在 `/etc/jm/tls/managed/`。
 - 当前页面设置为 `frontend_certificate_id=3`（升级后的实际自增 ID）、`frontend_allow_plaintext=1`、`frontend_min_version=TLSv1.2`。

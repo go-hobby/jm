@@ -118,7 +118,7 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 			if options.DryRun || len(records) == 0 {
 				continue
 			}
-			if err := ensureCiphertextCapacity(ctx, connection, db.Source.Schema, tableName, table, records); err != nil {
+			if err := validateCiphertextCapacity(ctx, connection, db.Source.Schema, tableName, table, records); err != nil {
 				connection.Close()
 				backup.Close()
 				return migrated, err
@@ -475,10 +475,9 @@ func applyEncrypted(ctx context.Context, connection *sql.DB, schema, tableName s
 	})
 }
 
-// ensureCiphertextCapacity expands character columns before encrypted values
-// are written. Existing plaintext columns are often sized for the original
-// value and are too short for authenticated/base64 ciphertext.
-func ensureCiphertextCapacity(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
+// validateCiphertextCapacity verifies character columns can hold encrypted
+// values. Batch tasks never modify table definitions.
+func validateCiphertextCapacity(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
 	required := make(map[string]int)
 	for _, record := range records {
 		for column, cipher := range record.Cipher {
@@ -505,78 +504,48 @@ func ensureCiphertextCapacity(ctx context.Context, connection *sql.DB, schema, t
 			DataType      string
 			ColumnType    string
 			CharMaxLength sql.NullInt64
-			IsNullable    string
-			ColumnDefault sql.NullString
-			ColumnComment sql.NullString
 		}
-		err := connection.QueryRowContext(ctx, `SELECT DATA_TYPE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH,IS_NULLABLE,COLUMN_DEFAULT,COLUMN_COMMENT
+		err := connection.QueryRowContext(ctx, `SELECT DATA_TYPE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH
 			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?`,
 			schema, tableName, physical,
-		).Scan(&info.DataType, &info.ColumnType, &info.CharMaxLength, &info.IsNullable, &info.ColumnDefault, &info.ColumnComment)
+		).Scan(&info.DataType, &info.ColumnType, &info.CharMaxLength)
 		if err != nil {
 			return fmt.Errorf("read column capacity for %s.%s: %w", tableName, physical, err)
 		}
-		dataType := strings.ToLower(info.DataType)
 		needed := required[columnName]
-		targetType := ""
-		switch dataType {
-		case "varchar", "char":
-			if needed > 12000 {
-				return fmt.Errorf("ciphertext for %s.%s requires %d bytes, exceeds VARCHAR(12000)", tableName, physical, needed)
-			}
-			target := 4000
-			for target < needed {
-				target *= 2
-			}
-			if target > 12000 {
-				target = 12000
-			}
-			if info.CharMaxLength.Valid && info.CharMaxLength.Int64 >= int64(target) {
-				continue
-			}
-			targetType = fmt.Sprintf("VARCHAR(%d)", target)
-		case "tinytext":
-			if needed <= 255 {
-				continue
-			}
-			if needed <= 65535 {
-				targetType = "TEXT"
-			} else if needed <= 16777215 {
-				targetType = "MEDIUMTEXT"
-			} else {
-				return fmt.Errorf("ciphertext for %s.%s exceeds MEDIUMTEXT capacity", tableName, physical)
-			}
-		case "text":
-			if needed <= 65535 {
-				continue
-			}
-			targetType = "MEDIUMTEXT"
-		case "mediumtext", "longtext":
-			continue
-		default:
-			return fmt.Errorf("column %s.%s type %s cannot hold encrypted text", tableName, physical, info.ColumnType)
+		if err := validateCiphertextColumnCapacity(info.DataType, info.ColumnType, info.CharMaxLength, needed); err != nil {
+			return fmt.Errorf("%s.%s: %w; adjust the column explicitly before running the task (batch tasks do not modify table definitions)",
+				tableName, physical, err)
 		}
-		nullable := "NOT NULL"
-		if strings.EqualFold(info.IsNullable, "YES") {
-			nullable = "NULL"
+	}
+	return nil
+}
+
+func validateCiphertextColumnCapacity(dataType, columnType string, maxLength sql.NullInt64, needed int) error {
+	if needed < 0 {
+		needed = 0
+	}
+	switch strings.ToLower(dataType) {
+	case "varchar", "char":
+		if !maxLength.Valid || maxLength.Int64 < int64(needed) {
+			return fmt.Errorf("ciphertext requires %d characters but column is %s", needed, columnType)
 		}
-		defaultClause := ""
-		if info.ColumnDefault.Valid {
-			if strings.EqualFold(info.ColumnDefault.String, "NULL") {
-				defaultClause = " DEFAULT NULL"
-			} else {
-				defaultClause = " DEFAULT '" + strings.ReplaceAll(info.ColumnDefault.String, "'", "''") + "'"
-			}
+	case "tinytext":
+		if needed > 255 {
+			return fmt.Errorf("ciphertext requires %d bytes but column is %s", needed, columnType)
 		}
-		commentClause := ""
-		if info.ColumnComment.Valid && info.ColumnComment.String != "" {
-			commentClause = " COMMENT '" + strings.ReplaceAll(info.ColumnComment.String, "'", "''") + "'"
+	case "text":
+		if needed > 65535 {
+			return fmt.Errorf("ciphertext requires %d bytes but column is %s", needed, columnType)
 		}
-		statement := fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s %s%s%s",
-			qualified(schema, tableName), quoteIdentifier(physical), targetType, nullable, defaultClause, commentClause)
-		if _, err := connection.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("expand %s.%s to %s: %w", tableName, physical, targetType, err)
+	case "mediumtext":
+		if needed > 16777215 {
+			return fmt.Errorf("ciphertext requires %d bytes but column is %s", needed, columnType)
 		}
+	case "longtext":
+		return nil
+	default:
+		return fmt.Errorf("column type %s cannot hold encrypted text", columnType)
 	}
 	return nil
 }

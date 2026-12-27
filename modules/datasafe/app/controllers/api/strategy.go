@@ -42,24 +42,17 @@ func (*Strategy) List(c *gin.Context) {
 	return
 }
 
-var columnsMapping = map[string]struct{}{
-	"user_name":      {},
-	"user_real_name": {},
-	"cert_num":       {},
-	"phone":          {},
-	"email":          {},
-}
-
 const maxCustomCharacterLength = 16383
 
 type strategyColumnInfo struct {
-	TableName     string  `gorm:"column:TABLE_NAME"`
-	ColumnName    string  `gorm:"column:COLUMN_NAME"`
-	ColumnType    string  `gorm:"column:COLUMN_TYPE"`
-	IsNullable    string  `gorm:"column:IS_NULLABLE"`
-	ColumnDefault *string `gorm:"column:COLUMN_DEFAULT"`
-	ColumnComment string  `gorm:"column:COLUMN_COMMENT"`
-	Extra         string  `gorm:"column:EXTRA"`
+	TableName            string  `gorm:"column:TABLE_NAME"`
+	ColumnName           string  `gorm:"column:COLUMN_NAME"`
+	ColumnType           string  `gorm:"column:COLUMN_TYPE"`
+	IsNullable           string  `gorm:"column:IS_NULLABLE"`
+	ColumnDefault        *string `gorm:"column:COLUMN_DEFAULT"`
+	ColumnComment        string  `gorm:"column:COLUMN_COMMENT"`
+	Extra                string  `gorm:"column:EXTRA"`
+	CharacterSetMaxBytes int     `gorm:"column:character_set_max_bytes"`
 }
 
 func resolveCustomLength(originalLength, customLength int) (int, error) {
@@ -250,19 +243,19 @@ func (*Strategy) Add(c *gin.Context) {
 			response.Fail(c, consts.ServerOccurredErrorCode, "当前字段类型或处理方式不支持扩展长度", "")
 			return
 		}
-		exp := 3
 		if flag == true && typ == 1 {
-			if algoDataMap[datum.AlgoId].IsSupport == 1 {
-				exp = 5
-			}
 			var info strategyColumnInfo
 
 			err = db.Raw(`
-					SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
-					FROM INFORMATION_SCHEMA.COLUMNS
-					WHERE TABLE_SCHEMA = DATABASE()
-					  AND TABLE_NAME = ?
-					  AND COLUMN_NAME = ?`, datum.Table, datum.Columns).Scan(&info).Error
+					SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE,
+					       c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
+					       COALESCE(cs.MAXLEN, 4) AS character_set_max_bytes
+					FROM INFORMATION_SCHEMA.COLUMNS c
+					LEFT JOIN INFORMATION_SCHEMA.CHARACTER_SETS cs
+					  ON cs.CHARACTER_SET_NAME = c.CHARACTER_SET_NAME
+					WHERE c.TABLE_SCHEMA = DATABASE()
+					  AND c.TABLE_NAME = ?
+					  AND c.COLUMN_NAME = ?`, datum.Table, datum.Columns).Scan(&info).Error
 			if err != nil {
 				response.Fail(c, consts.ServerOccurredErrorCode, "查询字段结构失败", "")
 				return
@@ -275,37 +268,49 @@ func (*Strategy) Add(c *gin.Context) {
 			match := re.FindStringSubmatch(info.ColumnType)
 
 			t := "varchar"
-			number := 64
 			old := 64
 			if len(match) == 3 {
-				number, _ = strconv.Atoi(match[2])
-				if number >= 128 {
-					exp = 4
-				}
-				old = number
+				old, _ = strconv.Atoi(match[2])
 				t = match[1]
-				number *= exp
-				if number <= 256 {
-					number = 255
-				} else if number <= 512 {
-					number = 512
-				} else if number <= 1024 {
-					number = 1024
-				} else {
-					number = 1024
-				}
 			}
-			if _, ok := columnsMapping[datum.Columns]; ok {
-				if algoDataMap[datum.AlgoId].IsSupport == 1 {
-					number = 320
-				} else {
-					number = 255
-				}
+			tableName, err := gorm.QuoteIdentifier(info.TableName)
+			if err != nil {
+				response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
+				return
 			}
+			columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+			if err != nil {
+				response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
+				return
+			}
+			var sample struct {
+				MaxChars int64
+				MaxBytes int64
+			}
+			if err := db.Raw(fmt.Sprintf(
+				"SELECT COALESCE(MAX(CHAR_LENGTH(%s)), 0) AS max_chars, COALESCE(MAX(OCTET_LENGTH(%s)), 0) AS max_bytes FROM %s",
+				columnName, columnName, tableName,
+			)).Scan(&sample).Error; err != nil {
+				response.Fail(c, consts.ServerOccurredErrorCode, "查询字段数据长度失败", "")
+				return
+			}
+			estimate, err := estimateEncryptedColumnLength(
+				algoDataMap[datum.AlgoId].Value, old, info.CharacterSetMaxBytes, sample.MaxChars, sample.MaxBytes,
+			)
+			if err != nil {
+				response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
+				return
+			}
+			number := estimate.Recommended
 			if datum.Dilatation == 2 {
 				customLength, err := resolveCustomLength(old, datum.CustomLength)
 				if err != nil {
 					response.Fail(c, consts.ServerOccurredErrorCode, err.Error(), "")
+					return
+				}
+				if customLength < estimate.Minimum {
+					response.Fail(c, consts.ServerOccurredErrorCode,
+						fmt.Sprintf("自定义长度不能小于当前数据加密所需最小长度(%d)", estimate.Minimum), "")
 					return
 				}
 				number = customLength
@@ -324,16 +329,6 @@ func (*Strategy) Add(c *gin.Context) {
 				commentClause := ""
 				if info.ColumnComment != "" {
 					commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
-				}
-				tableName, err := gorm.QuoteIdentifier(info.TableName)
-				if err != nil {
-					response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
-					return
-				}
-				columnName, err := gorm.QuoteIdentifier(info.ColumnName)
-				if err != nil {
-					response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
-					return
 				}
 				ddlStatements = append(ddlStatements, fmt.Sprintf(
 					"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
