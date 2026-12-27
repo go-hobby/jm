@@ -14,6 +14,8 @@ package-linux-amd64:
 		-o dist/jm-v$(VERSION)-linux-amd64/bin/jm ./cmd/jm
 	cp install.sh dist/jm-v$(VERSION)-linux-amd64/install.sh
 	chmod 0755 dist/jm-v$(VERSION)-linux-amd64/install.sh
+	cp deploy/pack-installer.sh dist/jm-v$(VERSION)-linux-amd64/installer.sh
+	chmod 0755 dist/jm-v$(VERSION)-linux-amd64/installer.sh
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/README.md
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/docs/
 	cp deploy/install-jm.sh deploy/srun-jm.service deploy/single-node-acceptance.sh \
@@ -22,8 +24,14 @@ package-linux-amd64:
 		deploy/srun-mariadb-backup.service deploy/srun-mariadb-backup.timer \
 		deploy/srun-clickhouse-backup.service deploy/srun-clickhouse-backup.timer \
 		dist/jm-v$(VERSION)-linux-amd64/deploy/
-	cd dist/jm-v$(VERSION)-linux-amd64 && sha256sum bin/jm deploy/* install.sh > SHA256SUMS
-	tar -C dist -czf dist/jm-v$(VERSION)-linux-amd64.tar.gz jm-v$(VERSION)-linux-amd64
+	cd dist/jm-v$(VERSION)-linux-amd64 && sha256sum bin/jm deploy/* install.sh installer.sh > SHA256SUMS
+	rm -rf dist/.jm-pack-stage
+	mkdir -p dist/.jm-pack-stage/srun3/install-pkg
+	cp -R dist/jm-v$(VERSION)-linux-amd64 dist/.jm-pack-stage/jm-v$(VERSION)-linux-amd64
+	cp deploy/pack-installer.sh dist/.jm-pack-stage/srun3/install-pkg/installer.sh
+	chmod 0755 dist/.jm-pack-stage/srun3/install-pkg/installer.sh
+	tar -C dist/.jm-pack-stage -czf dist/jm-v$(VERSION)-linux-amd64.tar.gz jm-v$(VERSION)-linux-amd64 srun3
+	rm -rf dist/.jm-pack-stage
 	cd dist && shasum -a 256 jm-v$(VERSION)-linux-amd64.tar.gz > jm-v$(VERSION)-linux-amd64.tar.gz.sha256
 
 test: test-proxy test-datasafe

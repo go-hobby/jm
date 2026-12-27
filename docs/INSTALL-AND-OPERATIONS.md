@@ -6,18 +6,28 @@
 
 ## 一、快速开始
 
-解压安装包后只需要执行一个命令：
+安装入口与 `pack-v1.4.3` 保持一致，解压到 `/root` 后执行：
 
 ```sh
-tar -xzf jm-v2.0.0-linux-amd64.tar.gz
-cd jm-v2.0.0-linux-amd64
-sudo ./install.sh
+sudo tar -xzf jm-v2.0.0-linux-amd64.tar.gz -C /root
+cd /root/srun3/install-pkg
+sudo ./installer.sh install
 ```
 
 安装脚本会自动判断：
 
 - 首次安装：创建控制库、生成账号和密钥、生成管理端自签证书、写入配置、安装服务并启动。
 - 已有安装：保留现有配置、密钥、账号和业务数据，备份旧版本后升级二进制与脚本。
+- 已安装 `pack-v1.4.3`：自动接管旧服务、旧配置和原有 `ss_config` 数据。
+
+也可以进入完整解压目录使用等价入口：
+
+```sh
+cd /root/jm-v2.0.0-linux-amd64
+sudo ./installer.sh install
+# 或
+sudo ./install.sh
+```
 
 安装完成后终端会输出：
 
@@ -43,9 +53,14 @@ proxy_status=ready 或 license_pending
 
 ## 二、安装包内容
 
+V1.4.3 兼容指令 `./installer.sh install` 会走到同一套安装逻辑。
+
 ```text
+tar 解压后同时包含：
+srun3/install-pkg/installer.sh      pack-v1.4.3 兼容安装入口
 jm-v2.0.0-linux-amd64/
 ├── install.sh                      一键安装/升级入口
+├── installer.sh                    pack-v1.4.3 兼容入口
 ├── bin/jm                          统一 jm 二进制（代理 + DataSafe）
 ├── deploy/
 │   ├── install-jm.sh               仅升级二进制的兼容脚本
@@ -148,7 +163,14 @@ sudo env \
 ## 六、升级安装
 
 ```sh
-cd jm-v2.0.0-linux-amd64
+cd /root/srun3/install-pkg
+sudo ./installer.sh install
+```
+
+等价写法：
+
+```sh
+cd /root/jm-v2.0.0-linux-amd64
 sudo ./install.sh --upgrade
 ```
 

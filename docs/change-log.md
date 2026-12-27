@@ -785,6 +785,9 @@
 - 兼容从 `pack-v1.4.3` 接管升级：自动识别 `srun4kEncryption`、`srun4kEncryptionCli`、`shardingsphere-proxy-bin`、`srun-datasafe.service`、`srun-shardingsphere.service` 和现有 `encrypt.conf`。
 - `pack-v1.4.3` 升级流程：备份旧二进制、旧 unit、`encrypt.conf` 和旧 SQL 审计宽表；保留 `ss_config` 中原有管理员、授权码、数据源、策略与应用；创建低权限 `jm_control`/`jm_audit`/`jm_backup` 账号并重写控制连接；保留原 `datasource_*` 与数据库 TLS 字段；停止并禁用旧 Java/DataSafe 服务，释放 `3307`/`8089`；迁移旧审计表后启动统一 `jm`。
 - `pack-v1.4.3` 隔离模拟升级验证通过：旧文件备份完整、原 `datasource_*` 配置保留、原 `ss_license` 授权继续有效、2 行旧审计宽表迁移为元数据+正文各 2 行、新服务 `livez=ok`、`readyz=ready`、DataSafe HTTPS 返回 200。
-- 最终一键安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `c0b62bd6e279ee39e6b0f7288f7226c875e6dbd870261f37bcaabbb2a243a4b7`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `3a6c833b64361179d537e30f70590e522e2ddcb52cb3e717dc02c971bd5c1ebe`。
+- 安装命令与 `pack-v1.4.3` 统一：包内同时提供顶层 `srun3/install-pkg/installer.sh`，解压到 `/root` 后可执行 `cd /root/srun3/install-pkg && sudo ./installer.sh install`；也保留 `jm-v2.0.0-linux-amd64/install.sh` 与 `installer.sh` 入口。
+- `installer.sh` 默认无参数或 `install` 都走自动模式：全新主机执行首次安装、已有 `jm` 执行升级、检测到 `pack-v1.4.3` 执行接管升级；同时透传 `--fresh`、`--upgrade` 等参数。
+- 兼容入口隔离验证通过：`./installer.sh --version` 输出 `jm installer 2.0.0`，`./installer.sh install` 完成全新前缀安装并安装统一 `jm` 二进制。
+- 最终一键安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `4a2a377918d040901496a2c14679d19aa237d143fac57a0b4f9c9d6f5e86d796`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `3a6c833b64361179d537e30f70590e522e2ddcb52cb3e717dc02c971bd5c1ebe`，`installer.sh` SHA-256 `c94edcfcccc650208696d719e65b726520ca218045ef4be2a2ebd892a4f2c0c2`。
 - 安装包已同步到目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
 - 一键安装手册见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md)。
