@@ -630,10 +630,18 @@
 - 全量 `go test ./...`、`go test -race ./...` 和 DataSafe 模块测试全部通过；`git diff --check` 无格式问题。
 - 目标机隔离 TLS 页面测试通过 12 项：生成证书切换、指定已有证书切换、TLS 1.3 最低版本拒绝 TLS 1.2、8089 环境变量证书指纹保持不变、详情不泄露私钥。
 - 将页面托管 3307 证书解析提前到 `-check` 之前，使启动校验模式也会验证当前页面证书的匹配关系、有效期和最低 TLS 版本。
-- 最终生产部署二进制 SHA-256 `abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`；首次页面接管和管理员口令修复前备份在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
-- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `228cc48ff7a50f153875111e04f92f04ff0b9ac0c65bbe3c4d05c259a9f9773a`，包内二进制与生产 SHA-256 一致；已同步至 `/srun3/backup/`，外层和内层校验均通过。
+- 最终生产部署二进制 SHA-256 `f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`；首次页面接管和管理员口令修复前备份在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
+- 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`，包内二进制与生产 SHA-256 一致；已同步至 `/srun3/backup/`，外层和内层校验均通过。
 - 迁移在目标机启动时完成。页面登记 `frontend-env-20261227` 指向 `/etc/jm/tls/frontend.crt`，设置为页面托管、允许明文、最低 TLS 1.2，保持原线上行为；通过页面 API 保存并重启后主进程 PID 从 `1273816` 变为 `1275741`。
 - 重启后 3307 指纹与 `/etc/jm/tls/frontend.crt` 一致，8089 指纹与 `/etc/jm/tls/datasafe.crt` 一致；嵌入页面资源 `TlsCertificates.5f9eed96.js` 返回 200。
 - 部署核对发现生产 `ss_config.ss_user` 的 `admin` 仍保存默认口令摘要，与 `/etc/jm/admin-password` 不一致。已备份控制表，按受保护文件同步数据库，并验证文件口令登录成功、默认口令 `123456` 登录返回 `400207`。
 - 生产单机验收 `summary pass=31 fail=0`，`jm_license_valid=1`、`jm_errors_total=0`、`jm_reload_errors_total=0`、`jm_database_audit_dropped_total=0`，服务错误日志为空。
 - 完整记录见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md) 和 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。
+
+### 证书页面删除 8089 说明文案
+
+- 按用户要求删除“证书与 TLS”页面中“DataSafe 管理端（8089）证书继续由 /etc/jm/jm.env 控制”的说明文字，保留 3307 证书管理说明。
+- 同步清理中英文文案映射，重新构建前端并嵌入 `modules/datasafe/web/dist`，构建无重复键告警。
+- 目标机部署新二进制 SHA-256 `f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`，回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`。
+- 部署后 `TlsCertificates.abc1aaec.js` 返回 HTTP 200，资源中确认不包含 `8089` 和 `/etc/jm/jm.env`，服务为 `active` 且 `/readyz=ready`。
+- 安装包更新为 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`，已同步到目标机并完成外层校验。

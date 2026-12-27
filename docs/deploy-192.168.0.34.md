@@ -4,9 +4,9 @@
 
 ## 2026-12-27 3307 证书页面管理与协议兼容部署
 
-- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`。
-- 同步安装包 `/srun3/backup/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `228cc48ff7a50f153875111e04f92f04ff0b9ac0c65bbe3c4d05c259a9f9773a`，外层校验和包内 `SHA256SUMS` 均通过。
-- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`；首次页面接管和管理员口令修复前的控制表导出保存在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
+- 部署二进制 `/srun3/bin/jm` 升级为 `jm v2.0.0`，SHA-256 `f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`。
+- 同步安装包 `/srun3/backup/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`，外层校验和包内 `SHA256SUMS` 均通过。
+- 当前二进制回滚目录 `/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`；首次页面接管和管理员口令修复前的控制表导出保存在 `/srun3/backup/jm-deploy-proxy-tls-20261227-115539/`。
 - 新增迁移 `202612270022_add_proxy_tls_configuration`，创建 `cnf_tls_certificate`、`cnf_tls_setting` 以及菜单权限 48 至 51。
 - 3307 页面登记已有证书 `frontend-env-20261227`，路径 `/etc/jm/tls/frontend.crt`、`/etc/jm/tls/frontend.key` 和 `/etc/jm/tls/ca.crt`；设置为页面托管、允许明文、最低 TLS 1.2，与原行为一致。
 - 8089 不提供页面配置，继续由 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY` 控制。页面保存并重启后，3307 证书指纹保持 `/etc/jm/tls/frontend.crt`，8089 指纹保持 `/etc/jm/tls/datasafe.crt`。
@@ -14,6 +14,7 @@
 - 核对发现 `ss_config.ss_user` 的 `admin` 仍保存默认口令摘要，已按 `/etc/jm/admin-password` 同步并验证默认口令登录被拒绝。
 - 同一版本包含 XA、服务端游标、多语句、多结果、MySQL 8.4 认证兼容；隔离矩阵结果为默认模式 `pass=13 limit=3 fail=0`、`caching_sha2` 模式 `pass=14 limit=2 fail=0`。
 - `/usr/local/sbin/jm-single-node-acceptance` 结果为 `summary pass=31 fail=0`；`jm_license_valid=1`、`jm_errors_total=0`、`jm_database_audit_dropped_total=0`。
+- 删除“证书与 TLS”页面中 8089 和 `/etc/jm/jm.env` 的说明文案，重新构建并部署后 `TlsCertificates.abc1aaec.js` 返回 HTTP 200，资源中不再包含上述文本。
 - 专题记录见 [proxy-tls-certificate-management-2026-12-27.md](proxy-tls-certificate-management-2026-12-27.md) 和 [mysql84-compatibility-matrix-2026-12-27.md](mysql84-compatibility-matrix-2026-12-27.md)。
 
 ## 2026-12-27 安装包版本升级

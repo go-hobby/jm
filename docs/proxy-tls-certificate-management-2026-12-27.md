@@ -117,15 +117,15 @@ go test -race ./app/... ./host ./migrations ./route -count=1
 ### 生产部署验证
 
 - 已部署二进制：`/srun3/bin/jm`
-- SHA-256：`abd995c6116b6688023f00066533e78529049a6f596050f05d97e94e8f3cfaf0`
-- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `228cc48ff7a50f153875111e04f92f04ff0b9ac0c65bbe3c4d05c259a9f9773a`
-- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-120044/`
+- SHA-256：`f8176f2dab48a02fa539d38f2c6bddd51fd1722227e55e206de07e56e8f3f334`
+- 安装包：`dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `7db72b4cb88e9f5b4809cd5ed7a4a8d91fa03b3378eb4aa244465b33660c3eb8`
+- 当前二进制回滚目录：`/srun3/backup/jm-deploy-proxy-tls-20261227-120801/`
 - 迁移版本 `202612270022_add_proxy_tls_configuration` 已应用。
 - 初始页面登记 `frontend-env-20261227`，来源为 `path`，路径为 `/etc/jm/tls/frontend.crt`，私钥为 `/etc/jm/tls/frontend.key`，CA 为 `/etc/jm/tls/ca.crt`。
 - 页面设置为 `frontend_configured=1`、`frontend_certificate_id=1`、`frontend_allow_plaintext=1`、`frontend_min_version=TLSv1.2`，与原环境行为一致。
 - 通过页面保存并调用服务重启接口，主进程 PID 从 `1273816` 变为 `1275741`。
 - 重启后 3307 证书指纹与 `/etc/jm/tls/frontend.crt` 一致，8089 证书指纹与 `/etc/jm/tls/datasafe.crt` 一致。
-- 嵌入前端资源 `TlsCertificates.5f9eed96.js` 返回 HTTP 200，页面保留 8089 由 `/etc/jm/jm.env` 控制的提示。
+- 嵌入前端资源 `TlsCertificates.abc1aaec.js` 返回 HTTP 200，页面已移除 8089 和 `/etc/jm/jm.env` 相关说明文案。
 - `/usr/local/sbin/jm-single-node-acceptance` 结果为 `summary pass=31 fail=0`。
 - `/srun3/bin/jm -check` 通过；启动校验模式会同时验证页面托管 3307 证书的匹配关系、有效期和最低 TLS 版本。
 
