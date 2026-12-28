@@ -32,9 +32,13 @@
 - 跳过 `CREATE USER`、`ALTER USER` 和 `GRANT`，不创建额外数据库账号。
 - 安装或升级二进制后自动修正 SELinux 类型为 `bin_t`。
 
-调试过程说明：
+调试与清理说明：
 
-- 在用户明确要求停止安装前，已触发过一次旧包升级尝试。
-- `.68` 当前已安装新 `jm` 二进制并运行 `srun-jm.service`，旧 pack 服务已停止并禁用。
-- 最终安装包已重新上传并通过远端 SHA-256 校验。
-- 用户要求自行安装后，未再运行安装器，也没有回滚当前状态。
+- 在用户明确要求停止安装前，曾触发过一次旧包升级尝试。
+- 随后按用户要求清空失败安装记录，恢复原 `pack-v1.4.3` 状态。
+- 已移除 `/etc/jm`、`/srun3/bin/jm`、`srun-jm.service`、备份 timers 和 `/usr/local/sbin/jm-*`。
+- 已删除失败安装遗留且无权限的 `jm_control` 数据库账号。
+- 清理前状态已备份到 `/root/backup-cleared-jm-20261228-141126`。
+- 当前 `srun-shardingsphere.service` 和 `srun-datasafe.service` 为 active/enabled。
+- 当前 `srun-jm.service` inactive，3307 和 8089 已恢复由原 pack 监听。
+- 最终安装包保留在 `/root/pack-v2.0.0.tgz`，远端 SHA-256 校验为 `OK`，等待用户自行安装。
