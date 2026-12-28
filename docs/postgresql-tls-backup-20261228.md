@@ -126,6 +126,26 @@ result := variable.GormDb.Model(c).Where("id = ?", id).
 - 同一会话查询 `pg_stat_ssl` 返回 `f`，确认代理到 PostgreSQL 后端已实际切换为明文连接。
 - 前端要求 TLS 时，`psql sslmode=require` 使用 SCRAM-SHA-256 和 `y,,` GS2 头认证成功，说明 Navicat/libpq 类客户端可以正常完成 TLS 握手和密码认证。
 
+## Navicat verify-full 与 IP SAN
+
+3307 当前证书 `srun-proxy-frontend-20261228` 的实际 SAN 为：
+
+```text
+DNS:localhost, DNS:srun-proxy, IP Address:192.168.0.68, IP Address:127.0.0.1
+```
+
+- `openssl verify -verify_ip 192.168.0.68` 通过。
+- 当前 libpq 的 `psql sslmode=verify-full sslrootcert=<证书>` 通过，能够识别 IP SAN。
+- 部分 Navicat 版本只调用主机名检查，不识别 `IP Address` 类型的 SAN，因此会出现 `server certificate for "localhost" ... does not match host name "192.168.0.68"`。
+
+Navicat 可采用以下任一方式：
+
+- 选择 `verify-ca`，根证书选择下载的 `srun-proxy-frontend-20261228-ca.pem`，客户端证书和客户端密钥保持为空。当前证书为自签名证书，固定该根证书同时起到证书固定作用。
+- 继续使用 `verify-full`，但连接主机改为 `srun-proxy`，并在 DNS 或本机 hosts 中把 `srun-proxy` 解析到 `192.168.0.68`。
+- 仅使用 `require` 时取消“使用验证”，可以加密连接但不校验服务端身份。
+
+根证书应放在 Navicat 的“根证书”栏。只有代理明确要求客户端证书时才填写“客户端证书”和“客户端密钥”。
+
 ## 验证命令
 
 ```sh
