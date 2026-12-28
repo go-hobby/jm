@@ -55,7 +55,7 @@ make package-linux-amd64
 # 产物：dist/jm-v2.0.0-linux-amd64.tar.gz
 ```
 
-`encrypt.conf` 指向 DataSafe 的 `ss_config` 数据库。启动后不再需要另外运行代理、DataSafe 后端或单独生成 YAML。DataSafe 页面在 `http://127.0.0.1:8089/`，MySQL 代理在 `127.0.0.1:3307`。
+`encrypt.conf` 或 `JM_DATASAFE_DSN` 指向 DataSafe 的 `ss_config` 数据库。控制库支持 MySQL、MariaDB 和 PostgreSQL。启动后不再需要另外运行代理、DataSafe 后端或单独生成 YAML。DataSafe 页面在 `http://127.0.0.1:8089/`，代理在 `127.0.0.1:3307`。
 
 迁移、校验和恢复使用同一个二进制：
 
@@ -68,11 +68,11 @@ bin/jm -mode restore -backup backup.jsonl
 
 ## 配置与运行
 
-- 默认通过 `encrypt.conf` 直接读取 DataSafe 的 `ss_config`，在内存构建配置。`example/` 的 YAML 仅用于隔离演示和兼容测试。
+- 默认通过 `encrypt.conf` 直接读取 DataSafe 的 `ss_config`，在内存构建配置。控制库可用 `dbtype=postgresql` 或 `JM_DATASAFE_DSN=postgres://...` 切换到 PostgreSQL。`example/` 的 YAML 仅用于隔离演示和兼容测试。
 - `global.yaml` 支持 `authority.users`、`DATABASE_PERMITTED` 的 `user-database-mappings`、`ALL_PERMITTED` 和版本号、版本后缀。可重复映射同一账号到多个逻辑库。来源主机匹配精确 IP 或 `%`，经过 L4 时看到的是代理地址。未选库时默认进入按名称排序的第一个授权库。事务中拒绝切库。
 - 每个 `database-encrypt-*.yaml` 对应一个逻辑库、一个 JDBC 数据源；`jdbc:mysql://`、`jdbc:mariadb://` 和 `jdbc:postgresql://` 均可使用。PostgreSQL 的 `currentSchema` 或 `schema` 指定物理 schema，`sslmode`、`sslrootcert`/`caPath` 控制后端 TLS；默认端口 `5432`。DataSafe 生成的连接池大小按单节点使用，不再除以节点数。Java 线程池、联邦查询及缓存参数不生效。代理不记录 SQL 原文。
 - 默认只监听本机。配置 `-tls-cert server.crt -tls-key server.key` 后要求前端 TLS。后端 `useSSL=true` 或 `requireSSL=true` 使用系统信任链和主机名校验。Java PKCS12 信任库不能直接使用。给每个后端账号设置最小库级权限，特别是允许访问 information_schema 时。
-- SQL 和字段审计写入 `ss_config`。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；默认只保留最近 7 天，可用 `JM_AUDIT_RETENTION_DAYS` 覆盖，设为 `0` 可关闭清理。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。
+- SQL 和字段审计写入 `ss_config`，控制库为 PostgreSQL 时审计表、批量写入、保留期清理和密钥轮换也使用 PostgreSQL 方言。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；默认只保留最近 7 天，可用 `JM_AUDIT_RETENTION_DAYS` 覆盖，设为 `0` 可关闭清理。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。详细说明见 [PostgreSQL 控制库](docs/postgresql-control-database-20261228.md)。
 - `/livez` 返回存活状态，`/readyz` 用于摘流，`/metrics` 提供请求、错误、连接、池占用、预处理命中、延迟直方图和重载指标。查询速率可用 `rate(jm_queries_total[1m])`。健康端口没有鉴权，仅开放到管理网。
 - 启动、管理接口、代理认证和会话命令均校验授权码的机器绑定、签名与有效期。授权无效时管理端仍可用于更新授权码，代理拒绝连接，`/readyz` 返回 503，`/metrics` 暴露 `jm_license_valid` 和 `jm_license_rejections_total`。远程在线授权已关闭，不访问外部授权服务，命令热路径读取 5 秒本地校验缓存。
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。
@@ -117,6 +117,8 @@ DataSafe 管理端支持中文和英文切换，语言选择保存在浏览器�
 
 ```sh
 export JM_DATASAFE_DSN='user:password@tcp(data-safe-db:3306)/ss_config?timeout=5s&readTimeout=5s&writeTimeout=5s&charset=utf8mb4'
+# 或使用 PostgreSQL 控制库
+export JM_DATASAFE_DSN='postgres://user:password@pg-control:5432/ss_config?sslmode=verify-full&search_path=public'
 bin/jm -conf example/datasafe-db
 ```
 

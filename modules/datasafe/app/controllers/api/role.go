@@ -51,7 +51,7 @@ func (*Role) Details(c *gin.Context) {
 }
 func (*Role) Menu(c *gin.Context) {
 	m := new(model.RabcMenu)
-	data := m.Get("`id`,`name`,`parent`,`path`,`order`,`url`,`method`,`is_menu`", nil)
+	data := m.Get("id,name,parent,path,order,url,method,is_menu", nil)
 	response.Success(c, consts.CurdStatusOkMsg, data)
 	return
 }
@@ -72,7 +72,7 @@ func (*Role) Add(c *gin.Context) {
 		return
 	}
 	r := new(model.RabcRole)
-	role := r.GetOne("`name` = ?", jsonData.Name)
+	role := r.GetOne("name = ?", jsonData.Name)
 
 	if role.ID != 0 {
 		response.Fail(c, consts.ServerOccurredErrorCode, jsonData.Name+"角色已存在", "")
@@ -132,7 +132,7 @@ func (*Role) Edit(c *gin.Context) {
 		return
 	}
 	r := new(model.RabcRole)
-	role := r.GetOne("`name` = ? AND id <> ?", jsonData.Name, jsonData.ID)
+	role := r.GetOne("name = ? AND id <> ?", jsonData.Name, jsonData.ID)
 	if role.ID != 0 {
 		response.Fail(c, consts.ServerOccurredErrorCode, jsonData.Name+"角色已存在", "")
 		return

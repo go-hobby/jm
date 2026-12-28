@@ -33,13 +33,14 @@ func (c *CnfAlgoModel) GetList(page, size int, search string, achieve, typ int) 
 		f.Where("name like ?", "%"+search+"%")
 	}
 	if achieve != 0 {
-		f.Where("`achieve` = ?", achieve)
+		f.Where(map[string]any{"achieve": achieve})
 	}
 	if typ != 0 {
-		f.Where("`type` = ?", typ)
+		f.Where(map[string]any{"type": typ})
 	}
 	f.Count(&count)
-	f.Limit(size).Offset((page - 1) * size).Order("`default` asc").Find(&data)
+	f.Limit(size).Offset((page - 1) * size).
+		Order(quoteDBIdentifier(f, "default") + " asc").Find(&data)
 	return
 }
 
@@ -49,14 +50,15 @@ func (c *CnfAlgoModel) GetListSelect(page, size int, search string, achieve, typ
 		f.Where("name like ?", "%"+search+"%")
 	}
 	if achieve != 0 {
-		f.Where("`achieve` = ?", achieve)
+		f.Where(map[string]any{"achieve": achieve})
 	}
 	if typ != 0 {
-		f.Where("`type` = ?", typ)
+		f.Where(map[string]any{"type": typ})
 	}
-	f.Where("`achieve` = ?", 1)
+	f.Where(map[string]any{"achieve": 1})
 	f.Count(&count)
-	f.Limit(size).Offset((page - 1) * size).Order("`default` asc").Find(&data)
+	f.Limit(size).Offset((page - 1) * size).
+		Order(quoteDBIdentifier(f, "default") + " asc").Find(&data)
 	return
 }
 
@@ -91,7 +93,7 @@ func (c *CnfAlgoModel) Edit(data CnfAlgoModel) error {
 }
 
 func (c *CnfAlgoModel) Del(id int64) error {
-	return variable.GormDb.Where("id = ? and `default` = 2", id).Delete(c).Error
+	return variable.GormDb.Where("id = ?", id).Where(map[string]any{"default": 2}).Delete(c).Error
 }
 
 func (c *CnfAlgoModel) FindOne(where any, args ...any) {

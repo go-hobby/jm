@@ -56,7 +56,7 @@ func (*CnfTaskModel) TableName() string {
 func (c *CnfTaskModel) GetList(page, size int, search string) (data []*CnfTaskModel, count int64) {
 	s := variable.GormDb.Model(c).Where("type IN ?", []int8{1, 2})
 	if search != "" {
-		s = s.Where("`task_id` like ?", "%"+search+"%")
+		s = s.Where("task_id like ?", "%"+search+"%")
 	}
 	var rows []*CnfTaskModel
 	if err := s.Count(&count).Error; err != nil {

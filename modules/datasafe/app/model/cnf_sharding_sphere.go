@@ -57,7 +57,7 @@ func (c *CnfShardingSphereModel) All() (data []*ShardingSphereList) {
 func (c *CnfShardingSphereModel) GetList(page, size int, search string) (data []*ShardingSphereList, count int64) {
 	sel := variable.GormDb.Model(c)
 	if search != "" {
-		sel.Where("(username like ?  or  `name` like ?)", "%"+search+"%", "%"+search+"%")
+		sel.Where("(username like ? or name like ?)", "%"+search+"%", "%"+search+"%")
 	}
 	sel.Count(&count)
 	sel.Limit(size).Offset((page - 1) * size).Order("id desc").Find(&data)

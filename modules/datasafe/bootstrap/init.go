@@ -64,31 +64,43 @@ func GetFileSetting(path string) (result map[string]string, err error) {
 // Initialize loads encrypt.conf, connects the DataSafe configuration database,
 // and runs migrations. The unified jm binary invokes it explicitly.
 func Initialize() {
-	result, err := GetFileSetting(resolveEncryptConfPath())
-	if err != nil {
-		panic("mysql配置文件错误" + err.Error())
+	explicitDSN := strings.TrimSpace(os.Getenv("JM_DATASAFE_DSN"))
+	result, confErr := GetFileSetting(resolveEncryptConfPath())
+	if confErr != nil && explicitDSN == "" {
+		panic("DataSafe配置文件错误" + confErr.Error())
+	}
+	if result == nil {
+		result = map[string]string{}
 	}
 	variable.Conf = result
-
-	username := variable.Conf["username"] //账号
-	password := variable.Conf["password"] //密码
-	host := variable.Conf["hostname"]     //数据库地址
-	port := variable.Conf["port"]         //端口
-	Dnname := variable.Conf["dbname"]     //数据库名
-	caPath := variable.Conf["mysql_tls_ca_file"]
-	tlsVersion := variable.Conf["mysql_tls_version"]
-	timeout := "10s" //连接超时，10s
-	//root:root@tcp(127.0.0.1:3306)/test？
-	serverDSN := gorm.BuildMysqlDSN(username, password, host, port, "", timeout, caPath, tlsVersion)
-	if err := gorm.EnsureMysqlDatabase(serverDSN, Dnname); err != nil {
-		panic("mysql数据库创建失败" + err.Error())
-	}
-	dsn := gorm.BuildMysqlDSN(username, password, host, port, Dnname, timeout, caPath, tlsVersion)
-	//checkRequiredFolders()
 	variable.ZapLog = zap_factory.CreateZapFactory(ZapLogHandler)
+
+	dsn := explicitDSN
+	if dsn == "" {
+		var err error
+		dsn, err = gorm.BuildDataSafeControlDSN(result)
+		if err != nil {
+			panic("DataSafe数据库配置错误" + err.Error())
+		}
+	}
+	if explicitDSN == "" && !gorm.IsPostgresDSN(dsn) {
+		username := variable.Conf["username"]
+		password := variable.Conf["password"]
+		host := variable.Conf["hostname"]
+		port := variable.Conf["port"]
+		dbName := variable.Conf["dbname"]
+		serverDSN := gorm.BuildMysqlDSN(
+			username, password, host, port, "", "10s",
+			variable.Conf["mysql_tls_ca_file"], variable.Conf["mysql_tls_version"],
+		)
+		if err := gorm.EnsureMysqlDatabase(serverDSN, dbName); err != nil {
+			panic("mysql数据库创建失败" + err.Error())
+		}
+	}
+	var err error
 	variable.GormDb, err = gorm.GetSqlDriver(dsn)
 	if err != nil {
-		panic("mysql数据库连接失败" + err.Error())
+		panic("DataSafe数据库连接失败" + err.Error())
 	}
 	if err := migrations.Run(variable.GormDb); err != nil {
 		panic("数据库迁移失败" + err.Error())
@@ -97,7 +109,12 @@ func Initialize() {
 	variable.Cache = cache.NewCache()
 	variable.Dir = variable.Conf["dir"]
 	variable.EncryptDir = variable.Conf["encryptDir"]
-	//fmt.Println(variable.Conf)
+	if variable.Dir == "" {
+		variable.Dir = "/srun3/"
+	}
+	if variable.EncryptDir == "" {
+		variable.EncryptDir = "/srun3/etc/srun4k-encryption/generated/"
+	}
 	// 全局角色
 	data := new(model.RabcPermission).Cache()
 	for _, datum := range data {
@@ -106,7 +123,6 @@ func Initialize() {
 	license := new(model.SsLicense)
 	license.MachineIdFirst(common.GetMachineid())
 	common.SetLicenseCode(license.LicenseCode)
-
 }
 
 func ensureConfiguredDataSource() {

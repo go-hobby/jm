@@ -905,3 +905,18 @@
 - 生成 `/srun3/data/jm-migrations/task-1798445336005574319.jsonl.jmenc`，SHA-256 校验 `OK`。
 - 根模块全量、竞态、`go vet`、DataSafe API/model 测试全部通过。
 - 最新部署二进制 SHA-256 `78679357edd15a6e0fee6407cc4acc9c56f68863c6ef2231e6fa8dc550128902`，PID `4134233`，回滚目录 `/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`。
+
+### PostgreSQL 控制库 `ss_config` 与字段长度兼容
+
+- DataSafe 控制库初始化支持 `JM_DATASAFE_DSN=postgres://...` 和 `encrypt.conf` 的 `dbtype/control_dbtype=postgresql`；PostgreSQL 使用 `pgx`，保留原 MySQL/MariaDB 默认路径。
+- 全部 DataSafe 控制表迁移在独立 PostgreSQL `ss_config_test` 上执行成功，重复运行幂等。
+- 控制面 GORM 查询移除 MySQL 专用反引号，兼容 PostgreSQL `key`、`order`、`default`、`table`、`columns` 等标识符。
+- 运行时配置快照读取按 DSN 选择 MySQL 或 PostgreSQL 驱动及标识符。
+- SQL 审计支持 PostgreSQL 建表、索引、批量写入、布尔列、`ON CONFLICT DO NOTHING` 去重、清理、密钥轮换和 ClickHouse 历史回填。
+- 表结构接口返回实际字段长度：`character varying(320)` 返回 `320`，扩容后的 `character varying(255)` 返回 `255`。
+- 在 `192.168.0.68` 临时端口使用 PostgreSQL 控制库完成管理员登录、菜单、数据源新增、策略 dry-run、真实字段扩容、SQL 审计读取、SQL 执行 INSERT/UPDATE/SELECT/DELETE。
+- SQL 执行页面对 PostgreSQL 数据源改用原生 PostgreSQL 协议连接本地代理，MySQL/MariaDB 保持原协议，并默认优先 TLS。
+- 测试完成后临时实例已停止，正式服务继续使用 MariaDB `ss_config`。
+- 根模块全量、竞态、`go vet` 与 DataSafe 相关模块测试全部通过。
+- 最新部署二进制 SHA-256 `567b6f8359e88c0a236c92218274f6d8d0d39875540b4b4018b17b3547830285`，PID `4149766`，回滚目录 `/srun3/backup/srun-proxy-pg-control-length-20261228-163843`。
+- 详细说明见 [PostgreSQL 控制库](postgresql-control-database-20261228.md)。

@@ -389,6 +389,10 @@ func isPostgresDSN(dsn string) bool {
 	return strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://")
 }
 
+func IsPostgresDSN(dsn string) bool {
+	return isPostgresDSN(dsn)
+}
+
 func dataSafeGormLogLevel() gormLog.LogLevel {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv("JM_DATASAFE_GORM_LOG_LEVEL")))
 	switch value {

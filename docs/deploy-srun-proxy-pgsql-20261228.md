@@ -8,11 +8,11 @@
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4134233`
+- 主进程 PID：`4149766`
 - 可执行文件：`/srun3/bin/jm`
-- 当前二进制 SHA-256：`78679357edd15a6e0fee6407cc4acc9c56f68863c6ef2231e6fa8dc550128902`
+- 当前二进制 SHA-256：`567b6f8359e88c0a236c92218274f6d8d0d39875540b4b4018b17b3547830285`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
-- 最新回滚目录：`/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`
+- 最新回滚目录：`/srun3/backup/srun-proxy-pg-control-length-20261228-163843`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
 - 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
@@ -41,6 +41,7 @@
 - PostgreSQL 逻辑库名映射部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
 - PostgreSQL 原生标识符与目录透传部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
 - PostgreSQL 批量任务与排空修复部署备份：`/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`
+- PostgreSQL 控制库与字段长度兼容部署备份：`/srun3/backup/srun-proxy-pg-control-length-20261228-163843`
 
 ## PostgreSQL 页面配置
 
@@ -107,4 +108,5 @@ SRUN-PROXY POSTGRES DEMO OK
 - Navicat 打开 `pg_demo_users` 时发送的带双引号 schema 查询和 `pg_class` 系统目录查询均通过，可正常读取透明解密后的表数据。
 - 全量解密任务 `1798445336005574319` 已在 PostgreSQL 数据源上重跑完成，物理表恢复明文并生成校验通过的 `.jmenc` 备份。
 - PostgreSQL 空闲会话现在可在排空超时后主动关闭，最终部署未再触发 systemd 90 秒强杀。
+- DataSafe 控制库 `ss_config`、SQL 审计和 SQL 执行动作已支持 PostgreSQL；正式环境当前仍使用原 MariaDB 控制库。
 - 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。

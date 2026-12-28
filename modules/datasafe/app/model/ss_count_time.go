@@ -27,7 +27,7 @@ type Protect struct {
 func (s *SsCountTimeModel) GetCount(key string) ([]SsCountTimeModel, []SsCountTimeModel) {
 	r := make([]SsCountTimeModel, 0)
 	//r1 := make([]SsCountTimeModel, 0)
-	variable.GormDb.Model(s).Where("`key` = ?", key).Order("created_at DESC").Limit(15).Find(&r)
+	variable.GormDb.Model(s).Where(map[string]any{"key": key}).Order("created_at DESC").Limit(15).Find(&r)
 	/*sort.Slice(r, func(i, j int) bool {
 		return r[i].CreatedAt < r[j].CreatedAt
 	})*/

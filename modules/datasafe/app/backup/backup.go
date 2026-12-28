@@ -1246,7 +1246,7 @@ func ActiveEncryptionScope(sourceID int64) ([]EncryptionTableScope, error) {
 	}
 	var strategies []model.CnfStrategyModel
 	err := variable.GormDb.Model(&model.CnfStrategyModel{}).
-		Select("`table`, `columns`").
+		Select([]string{"table", "columns"}).
 		Where("data_source_id = ? AND status = ? AND algo_type = ?", sourceID, 1, 1).
 		Find(&strategies).Error
 	if err != nil {

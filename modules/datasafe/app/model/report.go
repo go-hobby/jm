@@ -194,7 +194,8 @@ func incrementStrategyReportCounts(db *gorm.DB, strategyCounts map[reportStrateg
 	})
 	for _, key := range keys {
 		if err := db.Model(&CnfStrategyModel{}).
-			Where("data_source_id = ? and `table` = ? and `columns` = ? and algo_id = ?", key.DataSourceID, key.TableName, key.ColumnName, key.AlgoID).
+			Where("data_source_id = ?", key.DataSourceID).
+			Where(map[string]any{"table": key.TableName, "columns": key.ColumnName, "algo_id": key.AlgoID}).
 			Update("data_count", gorm.Expr("data_count + ?", strategyCounts[key])).Error; err != nil {
 			return err
 		}

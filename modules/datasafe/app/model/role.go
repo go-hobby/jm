@@ -56,7 +56,7 @@ func (c *RabcRole) List(page, size int, search string) (data []*Role, count int6
 		f.Where("name like ?", "%"+search+"%")
 	}
 	f.Count(&count)
-	f.Limit(size).Offset((page - 1) * size).Order("`id` desc").Find(&data)
+	f.Limit(size).Offset((page - 1) * size).Order("id desc").Find(&data)
 	return
 }
 func (c *RabcRole) Details(id int64) (data RabcRole) {

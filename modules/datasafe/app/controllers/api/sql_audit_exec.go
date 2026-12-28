@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	goMysql "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
@@ -119,7 +121,7 @@ func (*SQLAudit) Exec(c *gin.Context) {
 		return
 	}
 
-	db, err := openProxySQLDB(proxyAccount, source.Name)
+	db, err := openProxySQLDB(proxyAccount, &source)
 	if err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "创建代理连接失败："+err.Error(), "")
 		return
@@ -154,16 +156,39 @@ func sqlExecTimeout() time.Duration {
 	return timeout
 }
 
-func openProxySQLDB(account *model.CnfShardingSphereModel, databaseName string) (*sql.DB, error) {
+func openProxySQLDB(account *model.CnfShardingSphereModel, source *model.CnfDataSourceModel) (*sql.DB, error) {
 	if account == nil {
 		return nil, errors.New("proxy account is nil")
+	}
+	if source == nil || strings.TrimSpace(source.Name) == "" {
+		return nil, errors.New("logical database is required")
+	}
+	if isPostgresDataSource(source.Type) {
+		target := &url.URL{
+			Scheme: "postgres",
+			User:   url.UserPassword(account.Username, account.Password),
+			Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(variable.ProxyPort)),
+			Path:   "/" + source.Name,
+		}
+		query := target.Query()
+		query.Set("sslmode", "prefer")
+		query.Set("connect_timeout", "5")
+		query.Set("application_name", "datasafe-sql-exec")
+		target.RawQuery = query.Encode()
+		db, err := sql.Open("pgx", target.String())
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(0)
+		return db, nil
 	}
 	cfg := goMysql.NewConfig()
 	cfg.User = account.Username
 	cfg.Passwd = account.Password
 	cfg.Net = "tcp"
 	cfg.Addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(variable.ProxyPort))
-	cfg.DBName = databaseName
+	cfg.DBName = source.Name
 	cfg.ParseTime = true
 	cfg.Loc = time.Local
 	cfg.Timeout = 5 * time.Second
@@ -171,6 +196,7 @@ func openProxySQLDB(account *model.CnfShardingSphereModel, databaseName string) 
 	cfg.WriteTimeout = sqlExecTimeout()
 	cfg.MultiStatements = false
 	cfg.AllowAllFiles = false
+	cfg.TLSConfig = "preferred"
 	cfg.Params = map[string]string{"charset": "utf8mb4"}
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {

@@ -36,7 +36,7 @@ func RotateAuditEncryption(ctx context.Context, dsn, spoolDir string) (AuditRota
 		return stats, fmt.Errorf("audit key ring is empty")
 	}
 
-	db, err := sql.Open("mysql", dsn)
+	db, postgres, err := openAuditDB(dsn)
 	if err != nil {
 		return stats, err
 	}
@@ -45,10 +45,10 @@ func RotateAuditEncryption(ctx context.Context, dsn, spoolDir string) (AuditRota
 	if err := db.PingContext(ctx); err != nil {
 		return stats, err
 	}
-	if stats.SQLRecords, err = rotateSQLAuditRows(ctx, db, current, allCiphers); err != nil {
+	if stats.SQLRecords, err = rotateSQLAuditRows(ctx, db, postgres, current, allCiphers); err != nil {
 		return stats, err
 	}
-	if stats.EncryptionRecords, err = rotateEncryptionAuditRows(ctx, db, current, allCiphers); err != nil {
+	if stats.EncryptionRecords, err = rotateEncryptionAuditRows(ctx, db, postgres, current, allCiphers); err != nil {
 		return stats, err
 	}
 	if stats.SpoolFiles, err = rotateSpoolFiles(spoolDir, current, allCiphers); err != nil {
@@ -57,10 +57,14 @@ func RotateAuditEncryption(ctx context.Context, dsn, spoolDir string) (AuditRota
 	return stats, nil
 }
 
-func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, allCiphers []*valueCipher) (int64, error) {
+func rotateSQLAuditRows(ctx context.Context, db *sql.DB, postgres bool, current *valueCipher, allCiphers []*valueCipher) (int64, error) {
 	table, idColumn := "jm_sql_audit", "id"
 	var contentTable int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit_content'").Scan(&contentTable); err != nil {
+	countQuery := "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit_content'"
+	if postgres {
+		countQuery = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=CURRENT_SCHEMA() AND table_name='jm_sql_audit_content'"
+	}
+	if err := db.QueryRowContext(ctx, countQuery).Scan(&contentTable); err != nil {
 		return 0, err
 	}
 	if contentTable != 0 {
@@ -75,7 +79,7 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 		)
 		ORDER BY ` + idColumn + ` LIMIT 200`
 	for {
-		rows, err := db.QueryContext(ctx, selectQuery, lastID)
+		rows, err := db.QueryContext(ctx, bindAuditSQL(selectQuery, postgres), lastID)
 		if err != nil {
 			return rotated, err
 		}
@@ -118,7 +122,7 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 				(original_sql <> '' AND original_sql LIKE 'enc:v1:%')
 				OR (executed_sql <> '' AND executed_sql LIKE 'enc:v1:%')
 			)`
-			err := db.QueryRowContext(ctx, remainingQuery, lastID).Scan(&remaining)
+			err := db.QueryRowContext(ctx, bindAuditSQL(remainingQuery, postgres), lastID).Scan(&remaining)
 			if err != nil || remaining == 0 {
 				return rotated, err
 			}
@@ -130,7 +134,7 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 		}
 		for _, item := range pending {
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE "+table+" SET original_sql=?, executed_sql=? WHERE "+idColumn+"=?",
+				bindAuditSQL("UPDATE "+table+" SET original_sql=?, executed_sql=? WHERE "+idColumn+"=?", postgres),
 				item.original, item.executed, item.id); err != nil {
 				_ = tx.Rollback()
 				return rotated, err
@@ -143,17 +147,17 @@ func rotateSQLAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, a
 	}
 }
 
-func rotateEncryptionAuditRows(ctx context.Context, db *sql.DB, current *valueCipher, allCiphers []*valueCipher) (int64, error) {
+func rotateEncryptionAuditRows(ctx context.Context, db *sql.DB, postgres bool, current *valueCipher, allCiphers []*valueCipher) (int64, error) {
 	var rotated int64
 	var lastID int64
 	for {
-		rows, err := db.QueryContext(ctx, `SELECT id,plain_value,cipher_value
+		rows, err := db.QueryContext(ctx, bindAuditSQL(`SELECT id,plain_value,cipher_value
 			FROM jm_encrypt_audit
 			WHERE id > ? AND (
 				(plain_value <> '' AND plain_value LIKE 'enc:v1:%')
 				OR (cipher_value <> '' AND cipher_value LIKE 'enc:v1:%')
 			)
-			ORDER BY id LIMIT 200`, lastID)
+			ORDER BY id LIMIT 200`, postgres), lastID)
 		if err != nil {
 			return rotated, err
 		}
@@ -189,11 +193,11 @@ func rotateEncryptionAuditRows(ctx context.Context, db *sql.DB, current *valueCi
 		}
 		if len(pending) == 0 {
 			var remaining int
-			err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jm_encrypt_audit
+			err := db.QueryRowContext(ctx, bindAuditSQL(`SELECT COUNT(*) FROM jm_encrypt_audit
 				WHERE id > ? AND (
 					(plain_value <> '' AND plain_value LIKE 'enc:v1:%')
 					OR (cipher_value <> '' AND cipher_value LIKE 'enc:v1:%')
-				)`, lastID).Scan(&remaining)
+				)`, postgres), lastID).Scan(&remaining)
 			if err != nil || remaining == 0 {
 				return rotated, err
 			}
@@ -205,7 +209,7 @@ func rotateEncryptionAuditRows(ctx context.Context, db *sql.DB, current *valueCi
 		}
 		for _, item := range pending {
 			if _, err := tx.ExecContext(ctx,
-				"UPDATE jm_encrypt_audit SET plain_value=?, cipher_value=? WHERE id=?",
+				bindAuditSQL("UPDATE jm_encrypt_audit SET plain_value=?, cipher_value=? WHERE id=?", postgres),
 				item.plain, item.encrypted, item.id); err != nil {
 				_ = tx.Rollback()
 				return rotated, err

@@ -514,11 +514,8 @@ func (*DataSource) TableStructure(c *gin.Context) {
 	}
 	table := make([]map[string]any, 0)
 	for _, t := range tables {
-		length := 0
+		length := declaredCharacterColumnLength(t.Type)
 		flag := true
-		if strings.Contains(t.Type, "char") || strings.Contains(t.Type, "text") {
-			length = 1
-		}
 		if strings.HasSuffix(t.Field, "_like") {
 			flag = false
 		}

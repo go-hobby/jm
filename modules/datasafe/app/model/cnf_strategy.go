@@ -80,7 +80,7 @@ func (c *CnfStrategyModel) GetEncryptionAlgorithmCount(status int) (data []*Stra
 }
 
 func (c *CnfStrategyModel) GetEncryptionTop(status int) (data []map[string]any) {
-	variable.GormDb.Model(c).Select([]string{"`columns`", "data_count", "data_source_id", "`table`"}).
+	variable.GormDb.Model(c).Select([]string{"columns", "data_count", "data_source_id", "table"}).
 		Where("status = ?", status).Order("data_count desc").Limit(10).Scan(&data)
 	var dataSourceIds = make([]int64, len(data))
 	for i, datum := range data {
@@ -153,7 +153,8 @@ func (c *CnfStrategyModel) GetList(page, size, dataSourceId, status int, search 
 		sel.Where("algo_type = ?", algoType)
 	}
 	if search != "" {
-		sel.Where("(columns like ?  or  `table` like ?)", "%"+search+"%", "%"+search+"%")
+		sel.Where("(columns like ? or "+quoteDBIdentifier(sel, "table")+" like ?)",
+			"%"+search+"%", "%"+search+"%")
 	}
 	sel.Count(&count)
 	sel.Limit(size).Offset((page - 1) * size).Order("id desc").Find(&data)

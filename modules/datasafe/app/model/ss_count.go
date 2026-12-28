@@ -17,7 +17,7 @@ func (*SsCountModel) TableName() string {
 }
 
 func (s *SsCountModel) GetCount(key string) (count int64) {
-	variable.GormDb.Model(s).Where("`key` = ?", key).First(&s)
+	variable.GormDb.Model(s).Where(map[string]any{"key": key}).First(&s)
 	count = s.Value
 	return
 

@@ -103,6 +103,7 @@ type DatabaseWriter struct {
 	backpressure        bool
 	spoolDir            string
 	retention           time.Duration
+	postgres            bool
 	spoolSequence       atomic.Uint64
 	spoolMu             sync.Mutex
 	clickHouse          *clickhouse.Client
@@ -133,7 +134,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 	}
 	writeTimeout := auditWriteTimeoutFromEnv()
 	dsn = normalizeAuditDSN(dsn, writeTimeout)
-	db, err := sql.Open("mysql", dsn)
+	db, postgres, err := openAuditDB(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -159,11 +160,11 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		db.Close()
 		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_REQUIRE_ENCRYPTION=1")
 	}
-	if err := ensureAuditTables(ctx, db); err != nil {
+	if err := ensureAuditTables(ctx, db, postgres); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err := ensureAuditColumns(ctx, db); err != nil {
+	if err := ensureAuditColumns(ctx, db, postgres); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -200,7 +201,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		cipher: valueCrypt, decryptCiphers: valueCrypts,
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention, writers: writers, writeTimeout: writeTimeout,
-		recordTechnical: auditRecordTechnicalSQLFromEnv(),
+		recordTechnical: auditRecordTechnicalSQLFromEnv(), postgres: postgres,
 	}
 	if clickHouseClient == nil {
 		var maxID int64
@@ -504,8 +505,12 @@ func (w *DatabaseWriter) cleanupExpired() {
 	}
 	statement := "DELETE t FROM jm_encrypt_audit t JOIN (SELECT id FROM jm_encrypt_audit" +
 		" FORCE INDEX (idx_jm_encrypt_audit_time) WHERE created_at < ? LIMIT ?) e ON e.id=t.id"
+	if w.postgres {
+		statement = `DELETE FROM jm_encrypt_audit
+			WHERE id IN (SELECT id FROM jm_encrypt_audit WHERE created_at < $1 LIMIT $2)`
+	}
 	for batch := 0; batch < auditCleanupMaxBatches; batch++ {
-		result, err := w.db.ExecContext(context.Background(), statement, cutoff, auditCleanupBatchSize)
+		result, err := w.db.ExecContext(context.Background(), w.bindSQL(statement), cutoff, auditCleanupBatchSize)
 		if err != nil {
 			break
 		}
@@ -518,9 +523,11 @@ func (w *DatabaseWriter) cleanupExpired() {
 
 func (w *DatabaseWriter) cleanupExpiredSQLAudit(cutoff time.Time) {
 	for batch := 0; batch < auditCleanupMaxBatches; batch++ {
-		rows, err := w.db.QueryContext(context.Background(),
-			"SELECT id FROM jm_sql_audit FORCE INDEX (idx_jm_sql_audit_time) WHERE created_at < ? LIMIT ?",
-			cutoff, auditCleanupBatchSize)
+		query := "SELECT id FROM jm_sql_audit FORCE INDEX (idx_jm_sql_audit_time) WHERE created_at < ? LIMIT ?"
+		if w.postgres {
+			query = "SELECT id FROM jm_sql_audit WHERE created_at < $1 ORDER BY id LIMIT $2"
+		}
+		rows, err := w.db.QueryContext(context.Background(), w.bindSQL(query), cutoff, auditCleanupBatchSize)
 		if err != nil {
 			return
 		}
@@ -547,12 +554,12 @@ func (w *DatabaseWriter) cleanupExpiredSQLAudit(cutoff time.Time) {
 			return
 		}
 		if _, err := tx.ExecContext(context.Background(),
-			"DELETE FROM jm_sql_audit_content WHERE audit_id IN ("+placeholders+")", args...); err != nil {
+			w.bindSQL("DELETE FROM jm_sql_audit_content WHERE audit_id IN ("+placeholders+")"), args...); err != nil {
 			_ = tx.Rollback()
 			return
 		}
 		if _, err := tx.ExecContext(context.Background(),
-			"DELETE FROM jm_sql_audit WHERE id IN ("+placeholders+")", args...); err != nil {
+			w.bindSQL("DELETE FROM jm_sql_audit WHERE id IN ("+placeholders+")"), args...); err != nil {
 			_ = tx.Rollback()
 			return
 		}
@@ -759,6 +766,9 @@ func auditWriteTimeoutFromEnv() time.Duration {
 }
 
 func normalizeAuditDSN(dsn string, minimum time.Duration) string {
+	if isPostgresAuditDSN(dsn) {
+		return dsn
+	}
 	cfg, err := mysqlDriver.ParseDSN(dsn)
 	if err != nil {
 		return dsn
@@ -770,6 +780,32 @@ func normalizeAuditDSN(dsn string, minimum time.Duration) string {
 		cfg.WriteTimeout = minimum
 	}
 	return cfg.FormatDSN()
+}
+
+func (w *DatabaseWriter) bindSQL(query string) string {
+	if w == nil {
+		return query
+	}
+	return bindAuditSQL(query, w.postgres)
+}
+
+func bindAuditSQL(query string, postgres bool) string {
+	if !postgres || !strings.Contains(query, "?") {
+		return query
+	}
+	var out strings.Builder
+	out.Grow(len(query) + 16)
+	parameter := 1
+	for _, char := range query {
+		if char == '?' {
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(parameter))
+			parameter++
+			continue
+		}
+		out.WriteRune(char)
+	}
+	return out.String()
 }
 
 func (w *DatabaseWriter) auditInsertTimeout() time.Duration {
@@ -908,10 +944,10 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, metadataQuery.String(), metadataArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, w.bindSQL(metadataQuery.String()), metadataArgs...); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, contentQuery.String(), contentArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, w.bindSQL(contentQuery.String()), contentArgs...); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -919,7 +955,11 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 
 func (w *DatabaseWriter) insertEncryption(records []EncryptionRecord) error {
 	var query strings.Builder
-	query.WriteString("INSERT IGNORE INTO jm_encrypt_audit(created_at,username,client_ip,database_name,schema_name,table_name,logical_column,physical_column,algorithm,algorithm_id,operation,value_count,primary_key,plain_value,cipher_value,value_hash) VALUES ")
+	if w.postgres {
+		query.WriteString("INSERT INTO jm_encrypt_audit(created_at,username,client_ip,database_name,schema_name,table_name,logical_column,physical_column,algorithm,algorithm_id,operation,value_count,primary_key,plain_value,cipher_value,value_hash) VALUES ")
+	} else {
+		query.WriteString("INSERT IGNORE INTO jm_encrypt_audit(created_at,username,client_ip,database_name,schema_name,table_name,logical_column,physical_column,algorithm,algorithm_id,operation,value_count,primary_key,plain_value,cipher_value,value_hash) VALUES ")
+	}
 	args := make([]any, 0, len(records)*16)
 	for i, record := range records {
 		if i != 0 {
@@ -943,9 +983,12 @@ func (w *DatabaseWriter) insertEncryption(records []EncryptionRecord) error {
 			record.Algorithm, record.AlgorithmID, record.Operation, record.ValueCount,
 			record.PrimaryKey, plainValue, cipherValue, record.ValueHash)
 	}
+	if w.postgres {
+		query.WriteString(" ON CONFLICT DO NOTHING")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
-	_, err := w.db.ExecContext(ctx, query.String(), args...)
+	_, err := w.db.ExecContext(ctx, w.bindSQL(query.String()), args...)
 	return err
 }
 

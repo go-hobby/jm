@@ -54,12 +54,17 @@ func (*RabcMenu) TableName() string {
 }
 
 func (c *RabcMenu) All(sel string, where any) (data []*RabcMenu) {
-	variable.GormDb.Select(sel).Where(where).Find(&data)
+	variable.GormDb.Select(normalizeSelectColumns(sel)).Where(where).Find(&data)
 	return
 }
 
 func (c *RabcMenu) Get(sel string, where any) (data []*RabcMenu) {
-	variable.GormDb.Select(sel).Where(where).Order("`parent` asc, `order` asc, `id` asc").Find(&data)
+	db := variable.GormDb
+	db.Select(normalizeSelectColumns(sel)).Where(where).
+		Order("parent asc").
+		Order(quoteDBIdentifier(db, "order") + " asc").
+		Order("id asc").
+		Find(&data)
 	sortRabcMenus(data)
 	data = buildCategoryTree(data, 0)
 	return

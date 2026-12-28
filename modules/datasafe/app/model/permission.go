@@ -98,7 +98,7 @@ func (c *RabcPermission) Get(roleId int64, isChildren bool) *Permission {
 	sel := "`id`,`name`,`parent`,`path`,`url`,`order`,`method`,`is_menu`"
 	var where any
 	if !isChildren {
-		where = "`parent` = 0"
+		where = map[string]any{"parent": 0}
 	}
 	menu := m.All(sel, where)
 	menuMap := make(map[int64]*RabcMenu)

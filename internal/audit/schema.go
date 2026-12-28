@@ -9,7 +9,12 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 )
 
-func ensureAuditColumns(ctx context.Context, db *sql.DB) error {
+func ensureAuditColumns(ctx context.Context, db *sql.DB, postgres bool) error {
+	if postgres {
+		// PostgreSQL audit tables are created with the current schema,
+		// dialect-native indexes and no legacy MySQL-only columns.
+		return nil
+	}
 	var operationColumns int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit' AND COLUMN_NAME='operation'").Scan(&operationColumns); err != nil {
 		return err

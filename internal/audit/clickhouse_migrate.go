@@ -3,7 +3,6 @@ package audit
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -25,7 +24,7 @@ func MigrateSQLAuditToClickHouse(ctx context.Context, mysqlDSN string, client *c
 		return result, fmt.Errorf("ClickHouse audit backend is not configured")
 	}
 	if strings.TrimSpace(mysqlDSN) == "" {
-		return result, fmt.Errorf("MariaDB audit DSN is required")
+		return result, fmt.Errorf("SQL audit DSN is required")
 	}
 	if batchSize <= 0 || batchSize > 20000 {
 		batchSize = 5000
@@ -49,18 +48,24 @@ func MigrateSQLAuditToClickHouse(ctx context.Context, mysqlDSN string, client *c
 	if err != nil {
 		return result, fmt.Errorf("parse ClickHouse max audit id: %w", err)
 	}
-	mysqlDB, err := sql.Open("mysql", mysqlDSN)
+	auditDB, postgres, err := openAuditDB(mysqlDSN)
 	if err != nil {
 		return result, err
 	}
-	defer mysqlDB.Close()
-	if err := mysqlDB.PingContext(ctx); err != nil {
+	defer auditDB.Close()
+	if err := auditDB.PingContext(ctx); err != nil {
 		return result, err
 	}
 	var legacySQLColumns int
-	if err := mysqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+	legacyQuery := `SELECT COUNT(*) FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jm_sql_audit'
-		  AND COLUMN_NAME IN ('original_sql','executed_sql')`).Scan(&legacySQLColumns); err != nil {
+		  AND COLUMN_NAME IN ('original_sql','executed_sql')`
+	if postgres {
+		legacyQuery = `SELECT COUNT(*) FROM information_schema.columns
+			WHERE table_schema=CURRENT_SCHEMA() AND table_name='jm_sql_audit'
+			  AND column_name IN ('original_sql','executed_sql')`
+	}
+	if err := auditDB.QueryRowContext(ctx, legacyQuery).Scan(&legacySQLColumns); err != nil {
 		return result, err
 	}
 	selectSQL := `SELECT id,
@@ -81,8 +86,19 @@ func MigrateSQLAuditToClickHouse(ctx context.Context, mysqlDSN string, client *c
 			LEFT JOIN jm_sql_audit_content c ON c.audit_id = a.id
 			WHERE a.id > ? ORDER BY a.id LIMIT ?`
 	}
+	if postgres {
+		createdAtExpr := "to_char(a.created_at, 'YYYY-MM-DD HH24:MI:SS.US')"
+		selectSQL = `SELECT a.id, ` + createdAtExpr + `,
+			a.username, a.client_ip, a.transaction_id, a.transaction_seq, a.database_name,
+			a.command, a.operation, a.technical, c.original_sql, c.executed_sql, a.success,
+			a.error_message, a.duration_us, a.affected_rows, a.result_rows, a.process_pid,
+			a.process_name, a.process_exe, a.process_command
+			FROM jm_sql_audit a
+			LEFT JOIN jm_sql_audit_content c ON c.audit_id = a.id
+			WHERE a.id > ? ORDER BY a.id LIMIT ?`
+	}
 	for {
-		rows, err := mysqlDB.QueryContext(ctx, selectSQL, result.MaxID, batchSize)
+		rows, err := auditDB.QueryContext(ctx, bindAuditSQL(selectSQL, postgres), result.MaxID, batchSize)
 		if err != nil {
 			return result, err
 		}

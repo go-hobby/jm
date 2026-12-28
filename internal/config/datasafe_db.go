@@ -16,6 +16,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 type dataSafeSource struct {
@@ -74,7 +75,13 @@ func LoadDataSafeDatabase(ctx context.Context, dsn string, cluster *Cluster) (*S
 	if strings.TrimSpace(dsn) == "" {
 		return nil, errors.New("JM_DATASAFE_DSN is required for datasafe-db source")
 	}
-	db, err := sql.Open("mysql", dsn)
+	driver := "mysql"
+	postgres := strings.HasPrefix(strings.ToLower(strings.TrimSpace(dsn)), "postgres://") ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(dsn)), "postgresql://")
+	if postgres {
+		driver = "pgx"
+	}
+	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -82,15 +89,21 @@ func LoadDataSafeDatabase(ctx context.Context, dsn string, cluster *Cluster) (*S
 	if err := db.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("DataSafe database unavailable: %w", err)
 	}
-	rows, err := queryDataSafeRows(ctx, db)
+	rows, err := queryDataSafeRows(ctx, db, postgres)
 	if err != nil {
 		return nil, err
 	}
 	return buildDataSafeSnapshot(rows, cluster)
 }
 
-func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
+func queryDataSafeRows(ctx context.Context, db *sql.DB, postgres bool) (dataSafeRows, error) {
 	var result dataSafeRows
+	quote := func(identifier string) string {
+		if postgres {
+			return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+		}
+		return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
+	}
 	query := func(sqlText string, scan func(*sql.Rows) error) error {
 		rows, err := db.QueryContext(ctx, sqlText)
 		if err != nil {
@@ -114,7 +127,7 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe data sources: %w", err)
 	}
-	if err := query("SELECT id,name,value,`keys`,type,achieve FROM cnf_algo WHERE achieve=1 ORDER BY id", func(rows *sql.Rows) error {
+	if err := query("SELECT id,name,value,"+quote("keys")+",type,achieve FROM cnf_algo WHERE achieve=1 ORDER BY id", func(rows *sql.Rows) error {
 		var row dataSafeAlgorithm
 		if err := rows.Scan(&row.ID, &row.Name, &row.Value, &row.Keys, &row.Type, &row.Achieve); err != nil {
 			return err
@@ -124,7 +137,8 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe algorithms: %w", err)
 	}
-	if err := query("SELECT id,data_source_id,`table`,`columns`,algo_id,status,algo_type,n,m,replace_char,special_char FROM cnf_strategy WHERE status=1 ORDER BY id", func(rows *sql.Rows) error {
+	if err := query("SELECT id,data_source_id,"+quote("table")+","+quote("columns")+
+		",algo_id,status,algo_type,n,m,replace_char,special_char FROM cnf_strategy WHERE status=1 ORDER BY id", func(rows *sql.Rows) error {
 		var row dataSafeStrategy
 		if err := rows.Scan(&row.ID, &row.DataSourceID, &row.Table, &row.Columns, &row.AlgoID, &row.Status, &row.AlgoType, &row.N, &row.M, &row.ReplaceChar, &row.SpecialChar); err != nil {
 			return err

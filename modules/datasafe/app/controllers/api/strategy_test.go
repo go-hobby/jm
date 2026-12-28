@@ -22,6 +22,21 @@ func TestPostgresStrategyColumnDDL(t *testing.T) {
 	}
 }
 
+func TestDeclaredCharacterColumnLength(t *testing.T) {
+	for columnType, want := range map[string]int{
+		"character varying(320)": 320,
+		"VARCHAR(128)":           128,
+		"char(11)":               11,
+		"decimal(12,2)":          0,
+		"text":                   1,
+		"character varying":      1,
+	} {
+		if got := declaredCharacterColumnLength(columnType); got != want {
+			t.Errorf("%s: length = %d, want %d", columnType, got, want)
+		}
+	}
+}
+
 func TestPostgresDSNUsesSchemaAndTLS(t *testing.T) {
 	source := &model.CnfDataSourceModel{
 		Type: "postgres", Username: "jm_backend", Password: "p@ss",

@@ -53,6 +53,23 @@ var columnsMapping = map[string]struct{}{
 
 const maxCustomCharacterLength = 16383
 
+var declaredLengthPattern = regexp.MustCompile(`\((\d+)(?:,\s*\d+)?\)`)
+
+func declaredCharacterColumnLength(columnType string) int {
+	normalized := strings.ToLower(strings.TrimSpace(columnType))
+	if !strings.Contains(normalized, "char") && !strings.Contains(normalized, "text") {
+		return 0
+	}
+	if match := declaredLengthPattern.FindStringSubmatch(normalized); len(match) == 2 {
+		if length, err := strconv.Atoi(match[1]); err == nil && length > 0 {
+			return length
+		}
+	}
+	// text/blob-like character columns have no declared length. Keep a
+	// non-zero marker so clients know the column supports string policies.
+	return 1
+}
+
 type strategyColumnInfo struct {
 	TableName     string  `gorm:"column:TABLE_NAME"`
 	ColumnName    string  `gorm:"column:COLUMN_NAME"`
