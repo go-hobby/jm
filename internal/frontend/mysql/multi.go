@@ -121,9 +121,6 @@ func (s *session) executeQueryPlan(p *engine.Plan, cmd byte, forceMore bool) err
 	if p.Noop {
 		return s.sendLocalOK(forceMore)
 	}
-	if s.db.Source.Type == "postgres" {
-		return s.executePostgresQueryPlan(p, cmd, forceMore)
-	}
 	if err := s.connect(); err != nil {
 		return err
 	}

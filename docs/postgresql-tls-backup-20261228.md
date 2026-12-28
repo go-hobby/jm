@@ -8,6 +8,7 @@
 - 可从证书库选择 PostgreSQL CA 证书或客户端证书，也可直接填写服务器上已有的 CA 路径。
 - 编辑数据源时根据 `postgres_ssl_mode`、CA 路径或证书引用回显 TLS 状态。
 - 数据源列表的 TLS 状态同时识别 MySQL CA 与 PostgreSQL SSL 模式或证书引用。
+- 3307“当前证书”下拉框只展示带私钥的服务端证书，CA-only 证书不再出现在选项中，避免误选为代理服务端证书。
 - 前端源码位于独立仓库分支 `feature/pgsql-support-ui`，未提交、未推送；仅将构建后的 SPA 放入 `jm/modules/datasafe/web/dist`。
 
 ## 证书库与用途
@@ -63,9 +64,10 @@ UPDATE "pg_demo_users" SET "phone" = $1, "user_real_name" = $2 WHERE "id" = $3
 当前部署（TLS 关闭状态持久化修复后）：
 
 - 服务：`srun-proxy.service`，状态 `active`、`enabled`。
-- PID：`4119530`。
-- 二进制 SHA-256：`ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`。
-- 最新部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`。
+- PID：`4122518`。
+- 二进制 SHA-256：`dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`。
+- 最新部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`。
+- 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`。
 - TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`。
 - 早期证书与备份版本部署备份：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`。
 
@@ -122,6 +124,7 @@ result := variable.GormDb.Model(c).Where("id = ?", id).
 - 服务重启并热加载后重新执行 `PUT` 与 `GET`，上述结果保持一致。
 - 使用 PostgreSQL 镜像中的 `psql` 经 `192.168.0.68:3307` 原生协议查询，返回 `13800138000|张三|*****@example.com`。
 - 同一会话查询 `pg_stat_ssl` 返回 `f`，确认代理到 PostgreSQL 后端已实际切换为明文连接。
+- 前端要求 TLS 时，`psql sslmode=require` 使用 SCRAM-SHA-256 和 `y,,` GS2 头认证成功，说明 Navicat/libpq 类客户端可以正常完成 TLS 握手和密码认证。
 
 ## 验证命令
 

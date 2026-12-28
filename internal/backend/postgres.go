@@ -16,9 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PostgresConn is a session-pinned PostgreSQL connection. The frontend keeps
-// using the MySQL protocol while this adapter executes structured PostgreSQL
-// queries and materializes MySQL-compatible result packets.
+// PostgresConn is a session-pinned PostgreSQL connection used by the native
+// PostgreSQL frontend and the DataSafe backup/catalog paths.
 type PostgresConn struct {
 	*pgx.Conn
 	Schema string

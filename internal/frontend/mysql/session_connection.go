@@ -60,7 +60,10 @@ func (s *session) OnAuthFailure(*server.Conn, error) {}
 
 func (s *session) names() []string {
 	var names []string
-	for name := range s.state.DB {
+	for name, db := range s.state.DB {
+		if !isMySQLSourceType(db.Source.Type) {
+			continue
+		}
 		if s.grants["*"] || s.grants[name] {
 			names = append(names, name)
 		}
@@ -89,19 +92,6 @@ func (s *session) release(reuse bool) {
 		s.state.Pools[s.db.Name].Release(s.back, reuse && !s.broken && s.ctx.Err() == nil)
 		s.back = nil
 	}
-	if s.pg != nil {
-		if s.xaActive {
-			reuse = false
-			s.xaActive = false
-		}
-		if s.stopBack != nil {
-			s.stopBack()
-			s.stopBack = nil
-		}
-		s.state.Pools[s.db.Name].ReleasePostgres(s.pg, reuse && !s.broken && s.ctx.Err() == nil)
-		s.pg = nil
-	}
-	s.pgOrigins = nil
 	clear(s.stmts)
 	clear(s.columns)
 }
@@ -123,6 +113,9 @@ func (s *session) use(name string) error {
 	db := s.state.DB[name]
 	if db == nil || (!s.grants[name] && !s.grants["*"]) {
 		return m.NewError(m.ER_DBACCESS_DENIED_ERROR, "database access denied")
+	}
+	if !isMySQLSourceType(db.Source.Type) {
+		return m.NewError(m.ER_DBACCESS_DENIED_ERROR, "database does not use a MySQL backend")
 	}
 	if s.db == db && !s.infoSchema {
 		return nil
@@ -161,11 +154,11 @@ func (s *session) refresh() error {
 }
 
 func (s *session) connect() error {
-	if s.back != nil || s.pg != nil {
+	if s.back != nil {
 		return nil
 	}
-	if s.db.Source.Type == "postgres" {
-		return s.connectPostgres()
+	if !isMySQLSourceType(s.db.Source.Type) {
+		return m.NewError(m.ER_DBACCESS_DENIED_ERROR, "database does not use a MySQL backend")
 	}
 	c, err := s.state.Pools[s.db.Name].Acquire(s.ctx)
 	if err != nil {
@@ -185,38 +178,18 @@ func (s *session) connect() error {
 	return nil
 }
 
-func (s *session) connectPostgres() error {
-	c, err := s.state.Pools[s.db.Name].AcquirePostgres(s.ctx)
-	if err != nil {
-		return m.NewError(m.ER_CON_COUNT_ERROR, "backend unavailable")
+func isMySQLSourceType(sourceType string) bool {
+	switch strings.ToLower(strings.TrimSpace(sourceType)) {
+	case "", "mysql", "mariadb":
+		return true
+	default:
+		return false
 	}
-	targetSchema := s.db.Source.Schema
-	if s.infoSchema {
-		targetSchema = "information_schema"
-	}
-	if err := c.UseSchema(s.ctx, targetSchema); err != nil {
-		s.state.Pools[s.db.Name].ReleasePostgres(c, false)
-		return s.backendError(err)
-	}
-	s.pg = c
-	s.pgOrigins = nil
-	if socket := c.PgConn().Conn(); socket != nil {
-		s.stopBack = context.AfterFunc(s.ctx, func() { _ = socket.Close() })
-	}
-	return nil
 }
 
 // configureDDLLockTimeout prevents schema changes from waiting indefinitely
 // behind long-lived application transactions and stalling client reads.
 func (s *session) configureDDLLockTimeout() error {
-	if s.db.Source.Type == "postgres" {
-		_, err := s.pg.Exec(s.ctx, fmt.Sprintf("SET lock_timeout = '%ds'", ddlLockWaitTimeoutSeconds()))
-		if err != nil {
-			s.broken = true
-			return s.backendError(err)
-		}
-		return nil
-	}
 	result, err := s.back.Execute(fmt.Sprintf("SET SESSION lock_wait_timeout = %d", ddlLockWaitTimeoutSeconds()))
 	if err != nil {
 		s.broken = true

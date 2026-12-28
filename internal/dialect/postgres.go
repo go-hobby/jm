@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// PostgresToken is an exported lexical token used by backend adapters that
-// need to rewrite MySQL-compatible statements for PostgreSQL.
+// PostgresToken is an exported lexical token used by the planner's PostgreSQL
+// renderer.
 type PostgresToken struct {
 	Kind  PostgresTokenKind
 	Text  string
@@ -30,9 +30,9 @@ const (
 	PostgresSymbol
 )
 
-// TranslatePostgres converts the MySQL orientation emitted by the planner to
-// PostgreSQL: backtick identifiers, positional parameters, LIMIT offset/count,
-// and the START TRANSACTION spelling. Lexical content inside literals and
+// TranslatePostgres converts the planner's canonical SQL into PostgreSQL
+// syntax: quoted identifiers, positional parameters, LIMIT offset/count, and
+// the START TRANSACTION spelling. Lexical content inside literals and
 // comments is preserved byte for byte.
 func TranslatePostgres(sqlText string) (string, error) {
 	tokens, err := LexPostgres(sqlText)

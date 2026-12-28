@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable PostgreSQL backend integration suite for the MySQL-compatible proxy.
+# Disposable PostgreSQL backend suite for the native PostgreSQL proxy path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -43,7 +43,6 @@ export JM_TEST_POSTGRES_DATABASE="jm_test"
     ./internal/config \
     ./internal/dialect \
     ./internal/engine \
-    ./internal/frontend/mysql \
     ./internal/frontend/postgres
 
 (

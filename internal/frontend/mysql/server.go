@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/go-hobby/jm/internal/audit"
-	"github.com/go-hobby/jm/internal/backend"
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/engine"
@@ -105,7 +104,6 @@ type session struct {
 	state                       *cluster.State
 	front                       *server.Conn
 	back                        *client.Conn
-	pg                          *backend.PostgresConn
 	db                          *config.Database
 	ip, user, password, pending string
 	grants                      map[string]bool
@@ -133,7 +131,6 @@ type session struct {
 	rowBuf                      []byte
 	backReadBuf                 []byte
 	frontOut                    *bufio.Writer
-	pgOrigins                   map[uint64]pgColumnOrigin
 }
 
 func (s *session) run(conn net.Conn, cfg *tls.Config, allowPlaintext bool) {
@@ -291,30 +288,6 @@ func (s *session) tableColumns(table string) ([]string, error) {
 	if names := s.columns[table]; names != nil {
 		return names, nil
 	}
-	if s.db.Source.Type == "postgres" {
-		rows, err := s.pg.QueryRows(s.ctx, `
-			SELECT column_name
-			FROM information_schema.columns
-			WHERE table_schema = $1 AND table_name = $2
-			ORDER BY ordinal_position`, s.db.Source.Schema, table)
-		if err != nil {
-			return nil, s.backendError(err)
-		}
-		defer rows.Close()
-		var names []string
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				return nil, s.backendError(err)
-			}
-			names = append(names, name)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, s.backendError(err)
-		}
-		s.columns[table] = names
-		return names, nil
-	}
 	q := "SELECT * FROM `" + strings.ReplaceAll(table, "`", "``") + "` LIMIT 0"
 	result, err := s.back.Execute(q)
 	if err != nil {
@@ -348,9 +321,6 @@ func (s *session) handle(data []byte) error {
 		table, wild, _ := strings.Cut(string(data[1:]), "\x00")
 		if strings.ContainsAny(table, ".\x00") {
 			return malformed
-		}
-		if s.db.Source.Type == "postgres" {
-			return s.postgresFieldList(table, wild)
 		}
 		if err := s.connect(); err != nil {
 			return err
@@ -418,9 +388,6 @@ func (s *session) handle(data []byte) error {
 		switch cmd {
 		case m.COM_STMT_CLOSE:
 			delete(s.stmts, id)
-			if st.pgName != "" {
-				return s.backendError(s.pg.Deallocate(s.ctx, st.pgName))
-			}
 			return s.backendError(st.stmt.Close())
 		case m.COM_STMT_RESET:
 			if st.cursorActive {
@@ -449,26 +416,6 @@ func (s *session) handle(data []byte) error {
 			if err := s.resetBackendCursor(st); err != nil {
 				return err
 			}
-		}
-		if s.db.Source.Type == "postgres" {
-			if err := s.connect(); err != nil {
-				return err
-			}
-			epoch := s.rt.Epoch.Load()
-			if epoch != st.epoch {
-				if err := s.repreparePostgres(st, epoch); err != nil {
-					return err
-				}
-			} else {
-				s.rt.Hits.Add(1)
-			}
-			needSQLAudit := s.rt.SQLAuditEnabled()
-			s.auditActive = needSQLAudit
-			s.auditCommand = "COM_STMT_EXECUTE"
-			s.auditOriginal = st.plan.Original
-			s.auditExecuted = st.plan.SQL
-			needPairs := s.rt.EncryptionAuditEnabled() && st.plan.Operation == "ENCRYPT" && !st.plan.SkipEncrypt
-			return s.executePostgresPrepared(st, data, needSQLAudit, needPairs)
 		}
 		if epoch := s.rt.Epoch.Load(); epoch != st.epoch {
 			replacement, err := s.back.Prepare(st.plan.SQL)
@@ -516,9 +463,6 @@ func (s *session) backendError(err error) error {
 	var sqlerr *m.MyError
 	if errors.As(err, &sqlerr) {
 		return sqlerr
-	}
-	if mapped := postgresMySQLError(err); mapped != nil {
-		return mapped
 	}
 	s.broken = true
 	return err

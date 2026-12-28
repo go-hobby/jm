@@ -50,13 +50,11 @@ DataSafe 使用独立 `go.mod`，后端、数据库迁移、路由和编译后�
 | --- | --- |
 | `server.go` | 监听接入、会话主循环、协议命令分派、查询审计边界 |
 | `session_connection.go` | 认证、账户授权、数据库切换、运行配置刷新、后端连接获取和 DDL 锁超时 |
-| `postgres_execution.go` | PostgreSQL 连接上的结构化执行、结果集和预处理协议适配 |
-| `postgres_compat.go` | PostgreSQL 系统变量、SHOW、事务会话和错误码兼容 |
 | `transaction_batch.go` | 事务审计标识和 DDL 等待配置 |
 | `prepare.go` 及关联文件 | 预处理语句执行 |
 | 其他规则文件 | SQL 分类、连接上下文、脱敏和协议兼容处理 |
 
-PostgreSQL 方言翻译位于 `internal/dialect/postgres.go`，后端连接池位于 `internal/backend/postgres.go`；这两个文件与 MySQL/MariaDB 实现并列，不改变原 MySQL 转发分支。
+MySQL 前端只暴露和连接 MySQL/MariaDB 数据源，其他数据源在授权选库阶段被过滤或拒绝。原生 PostgreSQL wire 前端位于 `internal/frontend/postgres`，只连接 PostgreSQL 数据源，不共享 MySQL 协议转换层。PostgreSQL 方言翻译位于 `internal/dialect/postgres.go`，后端连接池位于 `internal/backend/postgres.go`。
 
 ## 维护原则
 

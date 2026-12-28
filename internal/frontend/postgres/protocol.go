@@ -144,6 +144,7 @@ func authRequest(code uint32) []byte {
 type scramServer struct {
 	password        string
 	clientFirstBare string
+	gs2Header       string
 	serverFirst     string
 	salt            []byte
 	rounds          int
@@ -158,7 +159,12 @@ func newSCRAMServer(password string) (*scramServer, error) {
 }
 
 func (s *scramServer) first(clientFirst string) (string, error) {
-	if !strings.HasPrefix(clientFirst, "n,,") {
+	switch {
+	case strings.HasPrefix(clientFirst, "n,,"), strings.HasPrefix(clientFirst, "y,,"):
+		// n,, means the client does not support channel binding. y,, means it
+		// supports channel binding but the server did not advertise PLUS.
+		s.gs2Header = clientFirst[:3]
+	default:
 		return "", errors.New("unsupported SCRAM channel binding")
 	}
 	s.clientFirstBare = clientFirst[3:]
@@ -187,6 +193,17 @@ func (s *scramServer) final(clientFinal string) (string, error) {
 		return "", errors.New("SCRAM proof is missing")
 	}
 	withoutProof := clientFinal[:proofIndex]
+	channelBinding := ""
+	for _, field := range strings.Split(withoutProof, ",") {
+		if strings.HasPrefix(field, "c=") {
+			channelBinding = field[2:]
+			break
+		}
+	}
+	expectedBinding := base64.StdEncoding.EncodeToString([]byte(s.gs2Header))
+	if channelBinding != expectedBinding {
+		return "", errors.New("SCRAM channel binding mismatch")
+	}
 	proof, err := base64.StdEncoding.DecodeString(clientFinal[proofIndex+3:])
 	if err != nil {
 		return "", errors.New("invalid SCRAM proof")

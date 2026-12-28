@@ -20,10 +20,10 @@ type Dialect interface {
 }
 type MySQL struct{}
 
-// Postgres uses the MySQL parser to validate and transform statements sent by
-// MySQL-compatible clients. Engine planning rewrites protected columns and
-// values first; TranslatePostgres converts the resulting SQL for the
-// PostgreSQL backend.
+// Postgres uses the shared planner parser to validate and transform native
+// PostgreSQL statements after frontend parameters are normalized. Engine
+// planning rewrites protected columns and values first, then TranslatePostgres
+// renders the result for the PostgreSQL backend.
 type Postgres struct{}
 
 func (Postgres) Parse(q string) (ast.StmtNode, error) { return (MySQL{}).Parse(q) }

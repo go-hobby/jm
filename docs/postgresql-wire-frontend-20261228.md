@@ -3,8 +3,9 @@
 ## 入口与协议复用
 
 - 3307 现在是双协议入口：
-  - MySQL 客户端继续使用 MySQL 协议访问 MySQL/MariaDB 或 PostgreSQL 后端。
+  - MySQL 客户端继续使用 MySQL 协议，只能访问 MySQL/MariaDB 后端。
   - PostgreSQL 客户端使用原生 PostgreSQL wire protocol 直接访问 `postgres` 类型逻辑库。
+- 不支持跨协议访问。MySQL 前端过滤 PostgreSQL 数据源并在选库时拒绝，PostgreSQL 前端拒绝 MySQL/MariaDB 数据源。
 - 监听器收到连接后等待最多 40 ms 探测客户端首包：
   - PostgreSQL 客户端先发送 StartupMessage、SSLRequest 或 CancelRequest，识别后进入 PostgreSQL 协议前端。
   - MySQL 客户端等待服务端握手，超时后进入原 MySQL 前端。
@@ -22,6 +23,7 @@
 - 认证支持 SCRAM-SHA-256：
   - 服务端发送 AuthenticationSASL。
   - 校验 PBKDF2-HMAC-SHA256 ClientProof。
+  - 支持 `n,,` 和 `y,,` GS2 头，并校验客户端 `c=` channel-binding 值，兼容 libpq 默认 `channel_binding=prefer`。
   - 返回 ServerSignature 和 AuthenticationOk。
   - 使用 DataSafe 账号、口令、数据库授权、IP 黑白名单和授权码缓存。
 - Startup 参数处理：
@@ -89,9 +91,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 当前二进制 SHA-256：`ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`
-- 当前 PID：`4119530`
-- 最新部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
+- 当前二进制 SHA-256：`dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`
+- 当前 PID：`4122518`
+- 最新部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
+- 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
 - TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 - 原生双协议首次部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
 - 使用 PostgreSQL 镜像中的 `psql` 通过 PostgreSQL 协议连接 `192.168.0.68:3307`：
@@ -115,9 +118,11 @@ SELECT current_database(), version()
 ```
 
 - 原生 PostgreSQL LIKE 查询命中加密手机号。
-- 同时使用 Connector/J 通过 MySQL 协议连接同一 3307 和同一 `postgres_demo`，查询结果一致，确认双协议入口未破坏 MySQL 兼容。
+- 早期 MySQL 协议访问 `postgres_demo` 的兼容路径已按最终范围要求移除，当前该连接应被拒绝；MySQL 协议回归使用 `srun4k` 等 MySQL/MariaDB 数据源。
 - 3307 前端 TLS 协商与 PostgreSQL SSLRequest 均使用 TLS 1.3。
 - 关闭数据源 TLS 后，使用 PostgreSQL 原生协议查询成功，`pg_stat_ssl` 返回 `f`，代理到后端实际使用明文连接。
+- 3307 当前要求前端 TLS 时，`psql sslmode=require` 通过 TLS 和 SCRAM 认证成功，加密表查询返回 `13800138000|张三|*****@example.com`。
+- 使用 MariaDB 客户端以 MySQL 协议连接同一 `postgres_demo` 被拒绝，确认跨协议路径已移除。
 
 ## Navicat PostgreSQL 连接
 
@@ -137,5 +142,6 @@ SELECT current_database(), version()
 
 - PostgreSQL 扩展协议中，单个 Execute 的 `maxRows` 分页游标尚未实现，当前会返回完整结果。
 - CancelRequest 暂未映射到后端取消键。
+- 当前未宣告 `SCRAM-SHA-256-PLUS`。libpq 默认 `channel_binding=prefer` 可通过 `n,,`/`y,,` 正常连接，强制 `channel_binding=require` 的客户端暂不支持。
 - 二进制结果格式覆盖常见整数、浮点、字节和文本类型，日期时间二进制结果仍有限制。
 - 命中加密配置表的复杂 PostgreSQL-only SQL 仍受现有 TiDB MySQL parser 约束；未命中配置表的 PostgreSQL 原生 SQL 直接透传。

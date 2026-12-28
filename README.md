@@ -1,6 +1,6 @@
 # srun-proxy · Go 数据库加密代理
 
-按《Go 版加密代理架构设计》首期范围实现的可运行版本。前端兼容 MySQL 文本/二进制预处理协议及原生 PostgreSQL wire 协议，后端支持 MySQL、MariaDB 和 PostgreSQL。当前适合隔离联调与回归测试。完整业务验收和上线前检查见[验证记录](docs/validation.md)。
+按《Go 版加密代理架构设计》实现的可运行版本。3307 同时接收 MySQL 文本/二进制预处理协议和原生 PostgreSQL wire 协议，只支持同协议后端配对：MySQL/MariaDB 客户端访问 MySQL/MariaDB，PostgreSQL 客户端访问 PostgreSQL，不进行跨协议转换。完整业务验收和上线前检查见[验证记录](docs/validation.md)。
 
 ## 本机连接
 
@@ -78,13 +78,13 @@ bin/jm -mode restore -backup backup.jsonl
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。
 - 代理监听端口保存在 `ss_config.cnf_proxy_setting.proxy_port`，默认 `3307`，下次启动后生效。显式 `-listen host:port` 会覆盖配置端口，`-listen-host` 用于指定未设置 `-listen` 时的监听地址，systemd 默认使用 `0.0.0.0` 加配置端口。
 - MySQL 代理 `3307` 的 TLS 完全由 DataSafe“证书与 TLS”页面托管，可生成、上传、指定服务器已有路径、切换、下载和配置最低 TLS 版本。修改后点击“保存并重启服务”生效。3307 不读取 `JM_FRONTEND_TLS_*`，也不使用固定证书 `/etc/jm/tls/frontend.crt`。DataSafe 管理端 `8089` 不提供页面证书管理，继续只读取 `/etc/jm/jm.env` 的 `JM_DATASAFE_TLS_CERT` 和 `JM_DATASAFE_TLS_KEY`。详细说明见 [3307 代理 TLS 证书页面管理](docs/proxy-tls-certificate-management-2026-12-27.md)。
-- MySQL 8.4 客户端兼容可通过 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 启用前端的 `caching_sha2_password` 握手，默认仍为 `mysql_native_password`。MySQL/MariaDB 路径已支持 XA、服务端游标、多语句、多结果和存储过程；PostgreSQL 后端采用结构化执行路径，当前支持 CRUD、预处理、加密、脱敏、LIKE、事务、多语句、JOIN/子查询和 PostgreSQL 兼容 DDL，但明确拒绝 XA、服务端游标以及 `REPLACE`/`ON DUPLICATE KEY`，详见 [PostgreSQL 后端支持](docs/postgresql-backend-support-2026-12-28.md)。
+- MySQL 8.4 客户端兼容可通过 `JM_FRONTEND_AUTH_PLUGIN=caching_sha2` 启用前端的 `caching_sha2_password` 握手，默认仍为 `mysql_native_password`。MySQL/MariaDB 路径已支持 XA、服务端游标、多语句、多结果和存储过程；PostgreSQL 原生路径支持加密、脱敏、LIKE、事务、预处理和 PostgreSQL 兼容 DDL，但明确拒绝 XA、服务端游标以及跨协议访问，详见 [PostgreSQL 原生协议前端](docs/postgresql-wire-frontend-20261228.md)。
 - 支持 ShardingSphere 风格 SQL HINT，例如 `/* SHARDINGSPHERE_HINT: ENCRYPT=false, MASK=false */ SELECT ...`，可按单条语句跳过加密改写或查询脱敏；预处理语句和多语句分别保存各自 HINT，详见 [SQL HINT](docs/sql-hint.md)。
 
 ## 请求与状态
 
 1. `cmd/jm` 是唯一主入口，组装 DataSafe 管理端、代理运行时、HTTP 服务、审计和集群。`internal/config` 校验规则，启动时探测后端并读取表清单。有授权的客户端可只读浏览 `information_schema`；代理会把后端物理库名和密文列名映射回逻辑名称，切换回业务库时恢复业务会话。
-2. `internal/frontend/mysql` 完成握手、账号和库授权。每个前端会话按需独占后端连接；MySQL/MariaDB 保持原始请求和响应转发，PostgreSQL 通过 `pgx` 结构化执行并把结果转换回 MySQL 文本/二进制协议。PostgreSQL 连接归还前释放 prepared statement、回滚未结束事务并重置会话；断开时重置失败就销毁连接。
+2. `internal/frontend/mysql` 完成 MySQL 握手、账号和库授权，并保持 MySQL/MariaDB 原始请求和响应转发。`internal/frontend/postgres` 完成原生 PostgreSQL Startup、SCRAM、Simple Query 和扩展查询协议，独立管理 PostgreSQL 会话。MySQL 前端过滤并拒绝 PostgreSQL 数据源，PostgreSQL 前端拒绝 MySQL/MariaDB 数据源，两个协议都不做跨协议翻译。
 3. `internal/dialect` 封装 TiDB Parser 和 SQL 生成。`internal/engine` 绑定表列、定位参数、改写字面量与 DDL。加密表的无列名 INSERT 按会话获取列序并生成显式列清单。无法确定语义的受保护表达式会返回错误。
 4. 执行时只转换命中的值，逐行处理结果，用 64 KiB 写缓冲输出。普通列保留原始编码。预处理语句缓存参数类型和后端句柄，支持重复绑定、NULL、长数据和 RESET。DDL 使列序缓存和预处理句柄失效，下次执行重新准备。建表、加列会跳过虚拟 LIKE 列 `@@@`，删除或修改这类虚拟列不会改动后端物理表。
 5. `internal/crypto` 实现与定制 Java 版匹配的 AES、SM4、SM4-A、RC4 和三种 LIKE 变体。AES 与 RC4 使用 Base64，SM4 使用小写十六进制。LIKE 格式为 `掩码|^|载荷|^|`。算法仅用于旧数据兼容，尤其不要把 RC4 作为新系统的默认选择。更改配置不会重加密已有数据。

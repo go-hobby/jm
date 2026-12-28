@@ -1,10 +1,12 @@
 # PostgreSQL 后端代理支持
 
+> 2026-12-28 范围收口：用户最终确认不需要 MySQL 协议转 PostgreSQL，也不需要 PostgreSQL 协议转 MySQL/MariaDB。`internal/frontend/mysql` 中的 PostgreSQL 兼容层已经移除，当前仅保留 MySQL 客户端→MySQL/MariaDB 和 PostgreSQL 客户端→PostgreSQL 两条原生链路。以下涉及 MySQL 协议访问 PostgreSQL 的历史章节仅用于记录早期实现，不代表当前能力。
+
 ## 目标与分支
 
 - 分支：`feature/pgsql-support`
-- 目标：保持现有 MySQL 协议入口不变，让 Java、PHP、Go、Navicat、DBeaver 等 MySQL 客户端可以继续连接代理，由代理把请求执行到 PostgreSQL 后端。
-- MySQL/MariaDB 继续走原有原始协议转发路径；PostgreSQL 使用独立的结构化执行路径，避免改变现有 MySQL 行为。
+- 当前目标：3307 按客户端协议分派到独立前端，MySQL 协议只访问 MySQL/MariaDB，原生 PostgreSQL 协议只访问 PostgreSQL。
+- 不做 MySQL→PostgreSQL 或 PostgreSQL→MySQL/MariaDB 的协议、SQL 方言和结果集转换。
 
 ## 配置方式
 
@@ -68,6 +70,8 @@ DataSafe 控制面已同步支持：
 - `ON DUPLICATE KEY UPDATE`
 
 ### 3. 结构化执行与结果集
+
+> 本节描述的 `internal/frontend/mysql/postgres_execution.go` 和 `postgres_compat.go` 已在协议范围收口中删除，以下内容仅保留为历史记录。
 
 新增 `internal/frontend/mysql/postgres_execution.go` 和 `postgres_compat.go`：
 
@@ -176,7 +180,8 @@ jdbc:postgresql://192.168.0.68:55432/jm_test?currentSchema=public&sslmode=disabl
 
 ## 当前边界
 
-- 初始版本前端仅支持 MySQL 协议；后续已在 3307 增加原生 PostgreSQL wire 协议复用入口，可直接接收 psql/libpq/Navicat PostgreSQL 客户端，见 [postgresql-wire-frontend-20261228.md](postgresql-wire-frontend-20261228.md)。
+- 3307 已增加原生 PostgreSQL wire 协议复用入口，可直接接收 psql/libpq/Navicat PostgreSQL 客户端，见 [postgresql-wire-frontend-20261228.md](postgresql-wire-frontend-20261228.md)。
+- 不支持跨协议访问。仅有 PostgreSQL 数据源授权的账号通过 MySQL 协议登录会返回 `no authorized database`，显式选择 PostgreSQL 逻辑库会返回 `database does not use a MySQL backend`；PostgreSQL 客户端连接 MySQL/MariaDB 数据源会返回 `database does not use a PostgreSQL backend`。
 - 单逻辑库、单个 PostgreSQL 后端；跨库/多后端路由尚未实现。
 - PostgreSQL 后端暂不支持 XA、服务端游标（`COM_STMT_FETCH`）、PostgreSQL 专有 `COPY`、`LISTEN/NOTIFY`、存储过程多结果和 MySQL 专有 DDL。
 - 复杂 MySQL SQL 仍受 TiDB MySQL parser 的限制；PostgreSQL-only 语法（如 `::type`、`RETURNING`、自定义操作符）不会自动变成 MySQL 客户端语法。

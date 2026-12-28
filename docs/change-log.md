@@ -859,3 +859,14 @@
 - `192.168.0.68:8089` 实际提供的新资源为 `assets/TlsCertificates.22c4a8f8.js` 和入口 `assets/index.3f841b5b.js`，确认包含“代理 TLS（3307）”与 `Proxy TLS (3307)`，不再包含旧标题。
 - 根模块 `go test ./...`、`go vet ./...` 和 DataSafe `app/controllers/api`、`web` 测试通过。
 - 最新部署二进制 SHA-256 `ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`，PID `4119530`，回滚目录 `/srun3/backup/srun-proxy-tls-label-20261228-154054`。
+
+### 协议范围收口与代理证书展示修复
+
+- 3307 最终只保留原生匹配链路：MySQL 协议客户端访问 MySQL/MariaDB 后端，原生 PostgreSQL 协议客户端访问 PostgreSQL 后端，不提供 MySQL→PostgreSQL 或 PostgreSQL→MySQL/MariaDB 的协议、SQL 和结果集转换。
+- 删除 `internal/frontend/mysql/postgres_compat.go`、`postgres_execution.go` 及对应测试，共移除约 1900 行跨协议兼容代码；MySQL 前端会话不再持有 PostgreSQL 后端或 PostgreSQL 预处理状态。
+- MySQL 前端 `SHOW DATABASES`/默认选库过滤 PostgreSQL 数据源，显式选择时返回 `database does not use a MySQL backend`；仅有 PostgreSQL 授权的账号经 MySQL 协议登录返回 `no authorized database`。新增 `TestMySQLFrontendOnlyUsesMySQLBackends`。
+- 修复强制 TLS 下 PostgreSQL SCRAM 兼容：接受 libpq 默认 `channel_binding=prefer` 使用的 `y,,` GS2 头，并校验客户端 `c=` channel-binding 值。新增单元测试覆盖 `n,,`、`y,,` 和错误绑定值。
+- 3307“当前证书”下拉过滤 `ca_only` 证书，`postgres-demo-ca` 只保留在证书库列表中用于 PostgreSQL 数据源校验，不再显示为 3307 的不可选证书。
+- `192.168.0.68` 实测：`psql sslmode=require` 通过 TLS 与 SCRAM 查询加密表成功，继续返回透明解密数据；MariaDB 客户端以 MySQL 协议连接 `postgres_demo` 返回 `ERROR 1045 no authorized database`；页面资源确认包含 `!r.ca_only` 过滤逻辑。
+- 根模块 `go test ./...`、`go vet ./...`、关键包 `-race` 测试和 DataSafe API/web/migrations 测试全部通过。
+- 最终部署二进制 SHA-256 `dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`，PID `4122518`，回滚目录 `/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`。

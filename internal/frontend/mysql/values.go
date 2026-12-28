@@ -101,7 +101,6 @@ func stringValue(raw []byte, t byte, unsigned bool) (string, error) {
 type prepared struct {
 	plan         *engine.Plan
 	stmt         *client.Stmt
-	pgName       string
 	types        []byte
 	long         map[int][]byte
 	size         int

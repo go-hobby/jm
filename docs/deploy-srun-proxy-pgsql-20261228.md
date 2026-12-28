@@ -1,16 +1,18 @@
 # srun-proxy PostgreSQL 版本部署与页面配置验证
 
+> 2026-12-28 范围收口：本文中 Connector/J 经 MySQL 协议访问 `postgres_demo` 的记录属于早期兼容阶段，不再代表当前支持范围。最终版本只支持 MySQL 协议→MySQL/MariaDB 和 PostgreSQL 协议→PostgreSQL。
+
 ## 部署结果（当前运行版本）
 
 - 目标主机：`192.168.0.68`
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4119530`
+- 主进程 PID：`4122518`
 - 可执行文件：`/srun3/bin/jm`
-- 当前二进制 SHA-256：`ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`
+- 当前二进制 SHA-256：`dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
-- 最新回滚目录：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
+- 最新回滚目录：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
 - 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
@@ -35,6 +37,7 @@
   - 包含旧 `jm`、旧 systemd 单元、`/etc/jm/jm.env` 和替换前校验值
 - TLS 关闭状态持久化修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
+- 协议范围收口与 SCRAM 兼容部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 
 ## PostgreSQL 页面配置
 
@@ -95,4 +98,6 @@ SRUN-PROXY POSTGRES DEMO OK
 - 页面关闭 PostgreSQL 数据源 TLS 后，`postgres_ssl_mode=disable`、`tls_certificate_id=0`、`ca_path=""` 已持久保存。
 - 经 3307 原生 PostgreSQL 协议查询成功，`pg_stat_ssl` 返回 `f`，确认后端连接已切换为明文。
 - 证书页不再把 3307 称为“MySQL 代理 TLS”，统一显示为“代理 TLS（3307）”和英文 `Proxy TLS (3307)`。
+- 3307 证书下拉不再展示 CA-only 证书；`postgres-demo-ca` 继续保留在证书列表供 PostgreSQL 数据源校验使用。
+- MySQL 协议访问 `postgres_demo` 已拒绝，原生 PostgreSQL TLS 连接和 SCRAM 认证通过。
 - 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。
