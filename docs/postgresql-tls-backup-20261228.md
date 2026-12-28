@@ -64,9 +64,10 @@ UPDATE "pg_demo_users" SET "phone" = $1, "user_real_name" = $2 WHERE "id" = $3
 当前部署（TLS 关闭状态持久化修复后）：
 
 - 服务：`srun-proxy.service`，状态 `active`、`enabled`。
-- PID：`4126107`。
-- 二进制 SHA-256：`229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`。
-- 最新部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`。
+- PID：`4128903`。
+- 二进制 SHA-256：`f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`。
+- 最新部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`。
+- 逻辑库名映射部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`。
 - 协议范围收口与 SCRAM 修复部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`。
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`。
 - TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`。

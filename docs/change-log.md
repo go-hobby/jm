@@ -881,3 +881,14 @@
 - `192.168.0.68` 实测：`current_database()` 返回 `postgres_demo`，标准查询、`datname AS catalog_name` 和多列查询均只返回逻辑库，直接连接 `jm_test` 继续返回 `database access denied`。
 - 根模块全量、竞态、`go vet` 和 DataSafe 相关测试通过。
 - 最新部署二进制 SHA-256 `229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`，PID `4126107`，回滚目录 `/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`。
+
+### PostgreSQL 原生标识符与系统目录兼容
+
+- 修复 Navicat 打开加密表 `pg_demo_users` 时出现 `invalid or unsupported SQL`。
+- 原生 PostgreSQL 前端在进入规划器前将双引号标识符转换为内部格式，`"public"."pg_demo_users"` 可正常改写和透明解密。
+- 引擎允许 PostgreSQL 数据源使用物理 schema 限定表名，例如 `public`，不再误判为跨库访问。
+- 判断加密表引用改为 token 级识别，只匹配 Word/QuotedIdentifier；系统目录 SQL 中作为字符串条件出现的 `'pg_demo_users'` 不再触发加密规划，直接透传 PostgreSQL。
+- 新增标识符转换、schema 限定、字符串字面量误判和目录透传单元测试，并更新 PostgreSQL 原生集成断言。
+- `192.168.0.68` 使用审计记录中的两条原始 Navicat SQL 复测通过，`SELECT * FROM "public"."pg_demo_users" ORDER BY id LIMIT 10` 返回 `13800138000 | 张三 | *****@example.com`。
+- 根模块全量、竞态、`go vet` 通过。部署时旧进程因已有 Navicat 长连接在 systemd 90 秒停止超时后被终止并自动启动新版本。
+- 最新部署二进制 SHA-256 `f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`，PID `4128903`，回滚目录 `/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`。

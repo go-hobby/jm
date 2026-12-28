@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-hobby/jm/internal/cluster"
@@ -96,5 +97,55 @@ func TestDatabaseNameProjectionIndexSupportsAlias(t *testing.T) {
 		if got := databaseNameProjectionIndex(query); got != want {
 			t.Errorf("%s: projection index = %d, want %d", query, got, want)
 		}
+	}
+}
+
+func TestPostgresSQLForPlannerNormalizesQuotedIdentifiers(t *testing.T) {
+	input := `SELECT * FROM "public"."pg_demo_users" WHERE id = $1 LIMIT 0`
+	want := "SELECT * FROM `public`.`pg_demo_users` WHERE id = ? LIMIT 0"
+	if got := postgresSQLForPlanner(input); got != want {
+		t.Fatalf("planner SQL = %q, want %q", got, want)
+	}
+}
+
+func TestPlanQueryIgnoresConfiguredTableNameInLiteral(t *testing.T) {
+	db := &config.Database{
+		Name: "postgres_demo",
+		Source: config.Source{
+			Type: "postgres", Schema: "public",
+		},
+		Tables: map[string]*config.Table{
+			"pg_demo_users": {},
+		},
+	}
+	session := &session{db: db}
+	query := "SELECT c.relname FROM pg_class c WHERE c.relname = 'pg_demo_users'"
+	plan, err := session.planQuery(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.SQL != query || !plan.SkipEncrypt || !plan.SkipMask {
+		t.Fatalf("catalog query was not passed through: %+v", plan)
+	}
+}
+
+func TestPlanQueryAcceptsSchemaQualifiedQuotedTable(t *testing.T) {
+	db := &config.Database{
+		Name: "postgres_demo",
+		Source: config.Source{
+			Type: "postgres", Schema: "public",
+		},
+		Tables: map[string]*config.Table{
+			"pg_demo_users": {},
+		},
+	}
+	session := &session{db: db}
+	plan, err := session.planQuery(`SELECT * FROM "public"."pg_demo_users" LIMIT 0`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Table != "pg_demo_users" ||
+		!strings.Contains(plan.SQL, `"public"."pg_demo_users"`) {
+		t.Fatalf("schema-qualified table plan = %+v", plan)
 	}
 }

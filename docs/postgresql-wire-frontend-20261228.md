@@ -73,6 +73,8 @@
 - 字段加密审计复用 `Runtime.RecordEncryption`。
 - `current_database()` 改写为当前逻辑库名，例如 `postgres_demo`。
 - `pg_database.datname` 查询结果按当前账号授权和物理库映射转换为逻辑库名，过滤无权逻辑库对应的物理库行，并保留原查询的过滤条件、列顺序、别名和其他投影列。
+- 规划加密表前将原生 PostgreSQL 双引号标识符转换为内部规划格式，并接受 `public` 等数据源物理 schema 限定，例如 `"public"."pg_demo_users"`。
+- 判断 SQL 是否访问配置表时只识别 Word 或 QuotedIdentifier，不把字符串字面量 `'pg_demo_users'` 当作表引用。Navicat 查询 `pg_class`、`pg_index` 等系统目录时可正常透传。
 
 ## 验证
 
@@ -93,9 +95,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 当前二进制 SHA-256：`229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`
-- 当前 PID：`4126107`
-- 最新部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
+- 当前二进制 SHA-256：`f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`
+- 当前 PID：`4128903`
+- 最新部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
+- 逻辑库名映射部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
 - 协议范围收口与 SCRAM 修复部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
 - TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
@@ -127,6 +130,7 @@ SELECT current_database(), version()
 - 3307 当前要求前端 TLS 时，`psql sslmode=require` 通过 TLS 和 SCRAM 认证成功，加密表查询返回 `13800138000|张三|*****@example.com`。
 - 使用 MariaDB 客户端以 MySQL 协议连接同一 `postgres_demo` 被拒绝，确认跨协议路径已移除。
 - `psql` 经代理执行 `current_database()` 返回 `postgres_demo`，执行 `SELECT datname FROM pg_database ...` 及带别名、多列的 `pg_database` 查询都只返回 `postgres_demo`，直接连接物理库名 `jm_test` 继续被拒绝。
+- Navicat 审计记录中的 `SELECT * FROM "public"."pg_demo_users" LIMIT 0` 和查询 `pg_class` 的长系统目录 SQL 已原样复测成功，`SELECT * FROM "public"."pg_demo_users" ORDER BY id LIMIT 10` 返回透明解密数据。
 
 ## Navicat PostgreSQL 连接
 

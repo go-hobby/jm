@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/go-hobby/jm/internal/config"
 	"github.com/go-hobby/jm/internal/dialect"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -30,6 +31,28 @@ func isDatabaseCatalogQuery(sqlText string) bool {
 		}
 	}
 	return hasDatabaseCatalog && hasDatname
+}
+
+func postgresSQLReferencesTable(sqlText string, tables map[string]*config.Table) bool {
+	if len(tables) == 0 {
+		return false
+	}
+	tokens, err := dialect.LexPostgres(sqlText)
+	if err != nil {
+		return false
+	}
+	for _, token := range tokens {
+		if token.Kind != dialect.PostgresWord && token.Kind != dialect.PostgresQuotedIdentifier {
+			continue
+		}
+		identifier := strings.ToLower(postgresIdentifierName(token.Text))
+		for table := range tables {
+			if identifier == strings.ToLower(table) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *session) logicalDatabaseMapping() map[string][]string {

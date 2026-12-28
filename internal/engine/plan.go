@@ -203,7 +203,9 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 			p.Info = true
 			return nil
 		}
-		if s.O != db.Name {
+		physicalPostgresSchema := db.Source.Type == "postgres" &&
+			strings.EqualFold(s.O, db.Source.Schema)
+		if s.O != db.Name && !physicalPostgresSchema {
 			return errors.New("cross-database statement denied")
 		}
 		*s = ast.NewCIStr(db.Source.Schema)

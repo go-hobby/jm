@@ -123,6 +123,13 @@ func TestPostgresPlanning(t *testing.T) {
 	if _, ok := plan.Bindings[1]; !ok {
 		t.Fatalf("phone parameter was not bound: %+v", plan.Bindings)
 	}
+	plan, err = Build(db, "SELECT * FROM `public`.`jm_people` LIMIT 0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.SQL, `"public"."jm_people"`) {
+		t.Fatalf("PostgreSQL schema-qualified plan = %s", plan.SQL)
+	}
 	join, err := Build(db, "SELECT p.phone,d.name FROM jm_people p JOIN jm_departments d ON d.id=p.id WHERE p.phone='13800138000'")
 	if err != nil {
 		t.Fatal(err)

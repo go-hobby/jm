@@ -8,11 +8,11 @@
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4126107`
+- 主进程 PID：`4128903`
 - 可执行文件：`/srun3/bin/jm`
-- 当前二进制 SHA-256：`229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`
+- 当前二进制 SHA-256：`f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
-- 最新回滚目录：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
+- 最新回滚目录：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
 - 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
@@ -39,6 +39,7 @@
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
 - 协议范围收口与 SCRAM 兼容部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 - PostgreSQL 逻辑库名映射部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
+- PostgreSQL 原生标识符与目录透传部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
 
 ## PostgreSQL 页面配置
 
@@ -102,4 +103,5 @@ SRUN-PROXY POSTGRES DEMO OK
 - 3307 证书下拉不再展示 CA-only 证书；`postgres-demo-ca` 继续保留在证书列表供 PostgreSQL 数据源校验使用。
 - MySQL 协议访问 `postgres_demo` 已拒绝，原生 PostgreSQL TLS 连接和 SCRAM 认证通过。
 - `current_database()` 和 `pg_database.datname` 查询返回逻辑库名 `postgres_demo`，Navicat 数据库树不再展示不可连接的物理库 `jm_test`。
+- Navicat 打开 `pg_demo_users` 时发送的带双引号 schema 查询和 `pg_class` 系统目录查询均通过，可正常读取透明解密后的表数据。
 - 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。

@@ -400,15 +400,7 @@ func (s *session) rawPlan(sqlText, operation string) *engine.Plan {
 }
 
 func (s *session) planQuery(sqlText string) (*engine.Plan, error) {
-	lower := strings.ToLower(sqlText)
-	touchesConfiguredTable := false
-	for table := range s.db.Tables {
-		if strings.Contains(lower, table) {
-			touchesConfiguredTable = true
-			break
-		}
-	}
-	if !touchesConfiguredTable {
+	if !postgresSQLReferencesTable(sqlText, s.db.Tables) {
 		operation := "QUERY"
 		words := leadingWords(sqlText)
 		if len(words) > 0 {
@@ -423,7 +415,7 @@ func (s *session) planQuery(sqlText string) (*engine.Plan, error) {
 		}
 		return s.rawPlan(sqlText, operation), nil
 	}
-	plannerSQL := postgresParamsToQuestionMarks(sqlText)
+	plannerSQL := postgresSQLForPlanner(sqlText)
 	plan, err := engine.PlanSQL(s.db, plannerSQL, nil)
 	if err != nil {
 		return nil, err
@@ -432,13 +424,20 @@ func (s *session) planQuery(sqlText string) (*engine.Plan, error) {
 	return plan, nil
 }
 
-func postgresParamsToQuestionMarks(sqlText string) string {
+func postgresSQLForPlanner(sqlText string) string {
 	tokens, err := dialect.LexPostgres(sqlText)
 	if err != nil {
 		return sqlText
 	}
 	var out strings.Builder
 	for index := 0; index < len(tokens); index++ {
+		if tokens[index].Kind == dialect.PostgresQuotedIdentifier {
+			identifier := postgresIdentifierName(tokens[index].Text)
+			out.WriteByte('`')
+			out.WriteString(strings.ReplaceAll(identifier, "`", "``"))
+			out.WriteByte('`')
+			continue
+		}
 		if tokens[index].Text == "$" && index+1 < len(tokens) &&
 			tokens[index+1].Kind == dialect.PostgresNumber {
 			if _, err := strconv.Atoi(tokens[index+1].Text); err == nil {
