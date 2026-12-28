@@ -82,7 +82,11 @@ func (c *CnfDataSourceModel) Del(id int64) (err error) {
 }
 
 func (c *CnfDataSourceModel) Edit(id int64, data any) (err error) {
-	result := variable.GormDb.Model(c).Where("id = ?", id).UpdateColumns(data)
+	// Select("*") is required so switching TLS off can persist zero values such
+	// as tls_certificate_id=0 and clear legacy certificate paths. Never allow a
+	// full-field update to overwrite the primary key or creation timestamp.
+	result := variable.GormDb.Model(c).Where("id = ?", id).
+		Select("*").Omit("id", "created_at").UpdateColumns(data)
 	if result.Error != nil {
 		return result.Error
 	}

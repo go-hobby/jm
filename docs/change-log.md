@@ -839,3 +839,13 @@
 - `192.168.0.68` 部署 SHA-256 `a832cc19b2172b3cae73bd722b197ec44597c3040b4e8576f989ff1be495fca8`，PID `4113893`。
 - 远端使用 `psql` 通过 PostgreSQL 协议连接 `192.168.0.68:3307/postgres_demo` 查询加密表成功，同时 Connector/J MySQL 协议访问同一端口成功。
 - 详细记录见 [postgresql-wire-frontend-20261228.md](postgresql-wire-frontend-20261228.md)。
+
+### PostgreSQL TLS 关闭状态持久化修复
+
+- 修复数据源关闭 TLS 后仍被判定为启用的问题。根因是 GORM 对结构体执行 `UpdateColumns` 会忽略零值，`ca_path=""` 与 `tls_certificate_id=0` 没有写入数据库，残留证书 ID 会让页面和运行时继续认为 TLS 已启用。
+- `CnfDataSourceModel.Edit` 改为 `Select("*").Omit("id", "created_at").UpdateColumns(data)`，既能持久保存空字符串和零值，又不会覆盖主键和创建时间。
+- 新增 `TestEditDataSourcePersistsTLSDisabledZeroValues` 回归测试，验证 `postgres_ssl_mode=disable`、`tls_certificate_id=0`、`ca_path=""` 均落库，`updated_at` 正常更新，`created_at` 保持不变。
+- `192.168.0.68` 通过页面对应的 `PUT /admin/dataSource` 实际关闭 `postgres_demo` 的 TLS 后，再次 `GET` 回读为 `disable / 0 / 空`，服务重启后配置仍保持关闭。
+- 重启后通过 3307 原生 PostgreSQL 协议查询加密表成功，返回 `13800138000|张三|*****@example.com`。同会话查询 `pg_stat_ssl` 返回 `f`，确认代理到 PostgreSQL 后端实际切换为明文连接。
+- 最终部署二进制 SHA-256 `924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`，PID `4116753`，回滚目录 `/srun3/backup/srun-proxy-tls-createdat-20261228-153409`。
+- 数据源 `created_at` 曾因中间修复版本使用全字段更新而被写成 `0`，已验证问题并恢复为 `1798441460`，最终版本确认后续编辑不再改变创建时间。

@@ -20,6 +20,8 @@
 | PostgreSQL 服务端校验 | CA 公钥证书 | 支持仅上传 CA，不含私钥 |
 | PostgreSQL 客户端 mTLS | 客户端证书 + 私钥 + CA | PostgreSQL 必须信任对应 CA |
 
+证书库可以统一保存和切换不同用途的证书，但一张叶证书不能跨用途直接复用。3307 服务端证书用于客户端验证代理身份，不是 CA，也不能作为 PostgreSQL 客户端证书。若需要精简证书数量，可以让同一 CA 分别签发 3307 服务端证书、PostgreSQL 客户端证书，但每张证书仍需满足各自的 SAN、扩展密钥用途和后端信任链要求。
+
 实现内容：
 
 - `cnf_data_source` 新增 `postgres_ssl_mode` 和 `tls_certificate_id`，字段备注分别为“PostgreSQL SSL模式”和“关联TLS证书ID”。
@@ -58,12 +60,13 @@ UPDATE "pg_demo_users" SET "phone" = $1, "user_real_name" = $2 WHERE "id" = $3
 
 ## 192.168.0.68 实测
 
-当前部署：
+当前部署（TLS 关闭状态持久化修复后）：
 
 - 服务：`srun-proxy.service`，状态 `active`、`enabled`。
-- PID：`4110372`。
-- 二进制 SHA-256：`0ab07c2c65a674d41a44a4322df6e43c5b27b8f307f661afd0fba29ba275c8a6`。
-- 备份目录：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`。
+- PID：`4116753`。
+- 二进制 SHA-256：`924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`。
+- 最新部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`。
+- 早期证书与备份版本部署备份：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`。
 
 页面与服务验证：
 
@@ -95,12 +98,36 @@ PostgreSQL TLS 验证：
 - 手动破坏 PostgreSQL 中 `phone`、`user_real_name` 后执行恢复，结果为“恢复成功，成功 1 条”。
 - 恢复后经 3307 查询返回 `phone=13800138000 name=张三 email=*****@example.com`。
 
+## 关闭 TLS 状态持久化修复
+
+页面关闭 PostgreSQL 数据源 TLS 后，配置没有完整保存。根因是 GORM 使用结构体执行 `UpdateColumns` 时会忽略零值字段，导致前端提交的 `ca_path=""` 和 `tls_certificate_id=0` 没有写入数据库。`postgres_ssl_mode=disable` 是非空字符串，能够保存，但数据源列表仍会因为残留的证书 ID 显示为启用 TLS，再次编辑时又会恢复 TLS 开关。
+
+修复位于 `modules/datasafe/app/model/cnf_data_source.go`：
+
+```go
+result := variable.GormDb.Model(c).Where("id = ?", id).
+	Select("*").Omit("id", "created_at").UpdateColumns(data)
+```
+
+- `Select("*")` 让显式提交的空字符串和 `0` 能覆盖旧值。
+- `Omit("id", "created_at")` 防止整对象更新改写主键和创建时间。
+- 新增 `TestEditDataSourcePersistsTLSDisabledZeroValues`，同时校验 TLS 关闭字段已落库、更新时间已更新、创建时间保持不变。
+
+`192.168.0.68` 实测结果：
+
+- 通过 `PUT /admin/dataSource` 提交 `postgres_ssl_mode=disable`、`tls_certificate_id=0`、`ca_path=""`。
+- 再次 `GET /admin/dataSource` 回读为 `postgres_ssl_mode=disable`、`tls_certificate_id=0`、`ca_path=""`。
+- 数据源 `created_at` 保持 `1798441460`，`updated_at` 正常更新。
+- 服务重启并热加载后重新执行 `PUT` 与 `GET`，上述结果保持一致。
+- 使用 PostgreSQL 镜像中的 `psql` 经 `192.168.0.68:3307` 原生协议查询，返回 `13800138000|张三|*****@example.com`。
+- 同一会话查询 `pg_stat_ssl` 返回 `f`，确认代理到 PostgreSQL 后端已实际切换为明文连接。
+
 ## 验证命令
 
 ```sh
 go test -count=1 ./internal/config ./internal/backend
 cd modules/datasafe
-go test -count=1 ./utils/gorm ./app/tlsmanager ./app/controllers/api ./app/backup ./migrations
+go test -count=1 ./app/model ./utils/gorm ./app/tlsmanager ./app/controllers/api ./app/backup ./migrations
 ```
 
 以上测试均通过，包含：

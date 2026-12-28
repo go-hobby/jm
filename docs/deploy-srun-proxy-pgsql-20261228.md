@@ -1,15 +1,16 @@
 # srun-proxy PostgreSQL 版本部署与页面配置验证
 
-## 部署结果
+## 部署结果（当前运行版本）
 
 - 目标主机：`192.168.0.68`
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4113893`
+- 主进程 PID：`4116753`
 - 可执行文件：`/srun3/bin/jm`
-- 新二进制 SHA-256：`a832cc19b2172b3cae73bd722b197ec44597c3040b4e8576f989ff1be495fca8`
+- 当前二进制 SHA-256：`924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
+- 最新回滚目录：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
 - 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
@@ -32,6 +33,7 @@
 - 证书与备份版本部署备份：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`
 - 原生 PostgreSQL 双协议版本部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
   - 包含旧 `jm`、旧 systemd 单元、`/etc/jm/jm.env` 和替换前校验值
+- TLS 关闭状态持久化修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 
 ## PostgreSQL 页面配置
 
@@ -86,7 +88,9 @@ SRUN-PROXY POSTGRES DEMO OK
 
 ## 当前状态
 
-- `srun-proxy.service` 当前运行新 PostgreSQL 支持版本。
+- `srun-proxy.service` 当前运行 PostgreSQL 双协议与 TLS 关闭状态修复版本。
 - 旧 `srun-jm.service` 已停用并移除。
 - `192.168.0.68:55432` 的 `jm-postgres-test` 与页面数据源 `postgres_demo` 已连通。
+- 页面关闭 PostgreSQL 数据源 TLS 后，`postgres_ssl_mode=disable`、`tls_certificate_id=0`、`ca_path=""` 已持久保存。
+- 经 3307 原生 PostgreSQL 协议查询成功，`pg_stat_ssl` 返回 `f`，确认后端连接已切换为明文。
 - 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。

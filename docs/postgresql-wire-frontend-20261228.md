@@ -89,9 +89,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 二进制 SHA-256：`a832cc19b2172b3cae73bd722b197ec44597c3040b4e8576f989ff1be495fca8`
-- PID：`4113893`
-- 部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
+- 当前二进制 SHA-256：`924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`
+- 当前 PID：`4116753`
+- 最新部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
+- 原生双协议首次部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
 - 使用 PostgreSQL 镜像中的 `psql` 通过 PostgreSQL 协议连接 `192.168.0.68:3307`：
 
 ```text
@@ -115,6 +116,7 @@ SELECT current_database(), version()
 - 原生 PostgreSQL LIKE 查询命中加密手机号。
 - 同时使用 Connector/J 通过 MySQL 协议连接同一 3307 和同一 `postgres_demo`，查询结果一致，确认双协议入口未破坏 MySQL 兼容。
 - 3307 前端 TLS 协商与 PostgreSQL SSLRequest 均使用 TLS 1.3。
+- 关闭数据源 TLS 后，使用 PostgreSQL 原生协议查询成功，`pg_stat_ssl` 返回 `f`，代理到后端实际使用明文连接。
 
 ## Navicat PostgreSQL 连接
 
