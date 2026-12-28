@@ -5,7 +5,7 @@
 - 构建命令：`make package-linux-amd64`
 - 安装包：`dist/pack-v2.0.0.tgz`
 - 安装包大小：约 22 MB
-- 安装包 SHA-256：`f29007062bbc987a0176712f670998ac02a3fb4fa6791fc26696a3b78e55f9e5`
+- 安装包 SHA-256：`a978f74326ad5ef40dbf7981d038d6f3375b60d85250bee04a38ce1c4f179bcc`
 - 包内 Linux amd64 二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
 - 包内二进制与构建目录二进制校验一致。
 
