@@ -55,7 +55,7 @@ type options struct {
 
 func main() {
 	var opts options
-	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, migrate-audit-schema, decrypt-audit-value, migrate-sql-audit-clickhouse, backup-encrypt, or backup-decrypt")
+	flag.StringVar(&opts.mode, "mode", "server", "server, plan, migrate, verify, restore, rotate-audit-key, migrate-audit-schema, decrypt-audit-value, migrate-sql-audit-clickhouse, migrate-control-db, backup-encrypt, or backup-decrypt")
 	flag.StringVar(&opts.conf, "conf", "", "optional proxy bootstrap directory")
 	flag.StringVar(&opts.listen, "listen", "", "optional MySQL proxy address; overrides the configured proxy port")
 	flag.StringVar(&opts.listenHost, "listen-host", envDefault("JM_PROXY_LISTEN_HOST", "127.0.0.1"), "MySQL proxy listen host when -listen is not set")
@@ -84,7 +84,7 @@ func main() {
 		return
 	}
 	mode := strings.ToLower(opts.mode)
-	if mode != "backup-encrypt" && mode != "backup-decrypt" && mode != "decrypt-audit-value" {
+	if mode != "backup-encrypt" && mode != "backup-decrypt" && mode != "decrypt-audit-value" && mode != "migrate-control-db" {
 		dshost.Initialize()
 	}
 	var err error
@@ -109,6 +109,8 @@ func main() {
 		} else {
 			err = runClickHouseAuditBackfill(opts)
 		}
+	case "migrate-control-db":
+		err = runControlDBMigration(opts.batch)
 	case "decrypt-audit-value":
 		err = runDecryptAuditValue()
 	default:

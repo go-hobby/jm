@@ -948,3 +948,20 @@
 - 详细说明见 [SQL 执行记录存储](postgresql-sql-audit-storage-20261228.md)。
 - 正式实例 `192.168.0.68` 当前控制库为 MariaDB，接口返回 `control_sql_audit_storage=mysql`、`sql_audit_storage=mysql`、`effective_sql_audit_storage=mysql`，响应中不再包含 `postgres_audit_*` 字段。
 - 最终部署 SHA-256 `333adb8d6d7aedbec91fbb4d3799efa0dff96d5d46fb8ec2babc17d74dba77bd`，PID `4160827`，回滚目录 `/srun3/backup/srun-proxy-follow-control-storage-20261228-170105`。
+
+### PostgreSQL 控制库正式切换（192.168.0.68）
+
+- 统一 `jm` 新增一次性迁移模式 `-mode migrate-control-db`，通过 `JM_CONTROL_MIGRATE_SOURCE_DSN` 和 `JM_CONTROL_MIGRATE_TARGET_DSN` 执行控制库迁移。
+- 迁移工具会先执行目标审计表和 DataSafe 迁移，再在源 MariaDB `REPEATABLE READ READ ONLY` 快照和目标 PostgreSQL 单事务之间复制 22 张控制表。
+- 复制过程支持 `TINYINT(1)` 到 `BOOLEAN`、整数宽度、文本和 `DATETIME(6)` 到 `TIMESTAMPTZ` 转换，并完成逐表行数、SHA-256 内容摘要、自增序列和 `ANALYZE` 校验。
+- 正式切换前在 `ss_config_test` 上完成一次端到端演练，22 张表、13,439 行全部校验通过。
+- 正式库 `192.168.0.68:55432/ss_config` 使用独立角色 `jm_control_pg`，角色无 `SUPERUSER`、`CREATEDB`、`CREATEROLE` 权限，数据库属主为 `jm_control_pg`。
+- 为控制库生成独立生产 CA 和服务端证书，使用 `sslmode=verify-full` 和 `/etc/jm/tls/postgres-control-ca.crt` 校验 TLS 连接。
+- `/etc/jm/jm.env` 的 `JM_DATASAFE_DSN` 与 `JM_SQL_AUDIT_DSN` 已同时切换到正式 PostgreSQL `ss_config`。原 MariaDB `ss_config` 与 `encrypt.conf` 保留作为回滚源。
+- 正式切换复制 22 张表、13,595 行，逐表源端与目标端摘要全部一致。`cnf_proxy_setting.sql_audit_storage` 已更新为 `postgresql`。
+- 切换演练和正式迁移期间发现 SELinux 手工替换二进制后上下文为 `default_t` 会导致 systemd `203/EXEC`，执行 `chcon -u system_u -r object_r -t bin_t /srun3/bin/jm` 后恢复。后续手工部署已记录该约束。
+- 正式服务启动后 `8089` 接口返回 `control_sql_audit_storage=postgresql`、`sql_audit_storage=postgresql`、`effective_sql_audit_storage=postgresql`，管理员登录、数据源、策略、任务、TLS 证书和 SQL 审计列表均正常。
+- 通过 `3307` 使用代理应用账号和 TLS 执行测试查询后，PostgreSQL `jm_sql_audit` 与 `jm_sql_audit_content` 同步增加 1 行，MariaDB `jm_sql_audit` 行数保持不变。重启 `srun-proxy.service` 后再次验证仍使用 PostgreSQL 控制库。
+- 根模块 `go test ./...`、`go vet ./...` 和 DataSafe 模块测试全部通过。
+- 最新部署二进制 SHA-256 `6ff7cd0ea780011594134ce52cde5536fd4da4aaf2c00e2ab963d6b289c4dc8c`，PID `4168482`，回滚目录 `/srun3/backup/jm-pg-control-cutover-20261228-171042`。
+- 详细记录见 [PostgreSQL 控制库正式切换](postgresql-control-db-formal-cutover-20261228.md)。
