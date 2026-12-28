@@ -870,3 +870,14 @@
 - `192.168.0.68` 实测：`psql sslmode=require` 通过 TLS 与 SCRAM 查询加密表成功，继续返回透明解密数据；MariaDB 客户端以 MySQL 协议连接 `postgres_demo` 返回 `ERROR 1045 no authorized database`；页面资源确认包含 `!r.ca_only` 过滤逻辑。
 - 根模块 `go test ./...`、`go vet ./...`、关键包 `-race` 测试和 DataSafe API/web/migrations 测试全部通过。
 - 最终部署二进制 SHA-256 `dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`，PID `4122518`，回滚目录 `/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`。
+
+### PostgreSQL 逻辑库名虚拟化
+
+- 修复 Navicat 等 PostgreSQL 客户端在代理连接下看到物理库 `jm_test`、`postgres`、`template1`，点击 `jm_test` 后又被代理拒绝的问题。
+- `pg_database` 查询继续在后端执行原有过滤和投影，代理按当前账号授权将返回行的 `datname` 从物理库名映射为逻辑库名，并过滤没有对应授权逻辑库的物理库行。
+- 支持 `datname` 的标准列名、别名和多列投影，通过 SELECT 投影位置和 PostgreSQL 表列元数据识别目标列。
+- `current_database()` 与 `pg_catalog.current_database()` 改写为当前逻辑库名，避免客户端把物理库名当作用户连接目标。
+- 新增 `catalog_test.go`，集成测试增加 `current_database()` 与 `pg_database` 逻辑列表断言。
+- `192.168.0.68` 实测：`current_database()` 返回 `postgres_demo`，标准查询、`datname AS catalog_name` 和多列查询均只返回逻辑库，直接连接 `jm_test` 继续返回 `database access denied`。
+- 根模块全量、竞态、`go vet` 和 DataSafe 相关测试通过。
+- 最新部署二进制 SHA-256 `229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`，PID `4126107`，回滚目录 `/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`。

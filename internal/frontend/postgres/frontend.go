@@ -469,6 +469,8 @@ func (s *session) simpleQuery(sqlText string) {
 		s.sendReady()
 		return
 	}
+	originalSQL := sqlText
+	sqlText = s.rewriteCurrentDatabase(sqlText)
 	if err := s.connect(); err != nil {
 		s.sendError("08006", err.Error(), "")
 		s.sendReady()
@@ -476,11 +478,12 @@ func (s *session) simpleQuery(sqlText string) {
 	}
 	plan, err := s.planQuery(sqlText)
 	if err != nil {
-		s.recordSQL(sqlText, sqlText, "QUERY", err, started, 0, 0, nil)
+		s.recordSQL(originalSQL, sqlText, "QUERY", err, started, 0, 0, nil)
 		s.sendError("42601", err.Error(), "")
 		s.sendReady()
 		return
 	}
+	plan.Original = originalSQL
 	if len(plan.Pairs) != 0 {
 		s.rt.RecordEncryption(s.user, s.ip, s.db, plan, plan.Pairs)
 	}
@@ -499,55 +502,42 @@ func (s *session) executePlan(plan *engine.Plan, args []any, formats []int16, de
 	defer rows.Close()
 	descriptions := rows.FieldDescriptions()
 	fields := s.describeFields(plan, descriptions)
+	datnameIndex := -1
+	var logicalDatabases map[string][]string
+	if isDatabaseCatalogQuery(plan.Original) || isDatabaseCatalogQuery(plan.SQL) {
+		datnameIndex = databaseNameProjectionIndex(plan.Original)
+		if datnameIndex < 0 || datnameIndex >= len(descriptions) {
+			datnameIndex = databaseNameColumnIndex(descriptions)
+		}
+		if datnameIndex >= 0 {
+			logicalDatabases = s.logicalDatabaseMapping()
+		}
+	}
 	if len(fields) > 0 && describe {
 		s.sendRowDescription(fields, formats)
 	}
 	var rowCount int64
 	for rows.Next() {
 		values := rows.RawValues()
-		packet := make([]byte, 2)
-		binary.BigEndian.PutUint16(packet, uint16(len(fields)))
-		for index := range fields {
-			if index >= len(values) || values[index] == nil {
-				packet = append(packet, 0xff, 0xff, 0xff, 0xff)
-				continue
+		if datnameIndex >= 0 {
+			physical := ""
+			if datnameIndex < len(values) && values[datnameIndex] != nil {
+				physical = string(values[datnameIndex])
 			}
-			value := values[index]
-			if fields[index].column != nil {
-				text := string(value)
-				var err error
-				if fields[index].column.Codec != nil && !fields[index].skipDecrypt {
-					text, err = fields[index].column.Codec.Decrypt(text)
-				}
-				if err == nil && fields[index].column.Mask != nil && !fields[index].skipMask {
-					text = fields[index].column.Mask(text)
-				}
-				if err != nil {
-					s.sendError("XX000", err.Error(), "")
+			for _, logical := range logicalDatabases[physical] {
+				logicalValues := append([][]byte(nil), values...)
+				logicalValues[datnameIndex] = []byte(logical)
+				if code, err := s.writeDataRow(fields, formats, logicalValues); err != nil {
+					if code != "" {
+						s.sendError(code, err.Error(), "")
+					}
 					return rowCount, rowCount, err
 				}
-				value = []byte(text)
+				rowCount++
 			}
-			format := int16(0)
-			if len(formats) == 1 {
-				format = formats[0]
-			} else if index < len(formats) {
-				format = formats[index]
-			}
-			if format == 1 {
-				encoded, err := encodeBinaryValue(fields[index].typeOID, value)
-				if err != nil {
-					s.sendError("0A000", err.Error(), "")
-					return rowCount, rowCount, err
-				}
-				value = encoded
-			}
-			length := make([]byte, 4)
-			binary.BigEndian.PutUint32(length, uint32(len(value)))
-			packet = append(packet, length...)
-			packet = append(packet, value...)
+			continue
 		}
-		if err := s.conn.writeMessage('D', packet); err != nil {
+		if _, err := s.writeDataRow(fields, formats, values); err != nil {
 			return rowCount, rowCount, err
 		}
 		rowCount++
@@ -568,6 +558,50 @@ func (s *session) executePlan(plan *engine.Plan, args []any, formats []int16, de
 	affected := rows.CommandTag().RowsAffected()
 	s.recordSQL(plan.Original, plan.SQL, plan.Operation, nil, started, affected, rowCount, nil)
 	return affected, rowCount, nil
+}
+
+func (s *session) writeDataRow(fields []fieldMeta, formats []int16, values [][]byte) (string, error) {
+	packet := make([]byte, 2)
+	binary.BigEndian.PutUint16(packet, uint16(len(fields)))
+	for index := range fields {
+		if index >= len(values) || values[index] == nil {
+			packet = append(packet, 0xff, 0xff, 0xff, 0xff)
+			continue
+		}
+		value := values[index]
+		if fields[index].column != nil {
+			text := string(value)
+			var err error
+			if fields[index].column.Codec != nil && !fields[index].skipDecrypt {
+				text, err = fields[index].column.Codec.Decrypt(text)
+			}
+			if err == nil && fields[index].column.Mask != nil && !fields[index].skipMask {
+				text = fields[index].column.Mask(text)
+			}
+			if err != nil {
+				return "XX000", err
+			}
+			value = []byte(text)
+		}
+		format := int16(0)
+		if len(formats) == 1 {
+			format = formats[0]
+		} else if index < len(formats) {
+			format = formats[index]
+		}
+		if format == 1 {
+			encoded, err := encodeBinaryValue(fields[index].typeOID, value)
+			if err != nil {
+				return "0A000", err
+			}
+			value = encoded
+		}
+		length := make([]byte, 4)
+		binary.BigEndian.PutUint32(length, uint32(len(value)))
+		packet = append(packet, length...)
+		packet = append(packet, value...)
+	}
+	return "", s.conn.writeMessage('D', packet)
 }
 
 func commandTag(plan *engine.Plan, fieldCount int, rows int64) string {
@@ -655,6 +689,8 @@ func (s *session) parseMessage(body []byte) {
 		s.protocolError("42P05", "prepared statement already exists")
 		return
 	}
+	originalQuery := query
+	query = s.rewriteCurrentDatabase(query)
 	if err := s.connect(); err != nil {
 		s.protocolError("08006", err.Error())
 		return
@@ -664,6 +700,7 @@ func (s *session) parseMessage(body []byte) {
 		s.protocolError("42601", err.Error())
 		return
 	}
+	plan.Original = originalQuery
 	s.nextStatement.Add(1)
 	backendName := fmt.Sprintf("srun_proxy_%d_%d", time.Now().UnixNano(), s.nextStatement.Load())
 	description, err := s.back.Prepare(s.ctx, backendName, plan.SQL)
@@ -681,7 +718,7 @@ func (s *session) parseMessage(body []byte) {
 		}
 	}
 	st := &statement{
-		name: name, original: query, plan: plan, paramOIDs: paramOIDs,
+		name: name, original: originalQuery, plan: plan, paramOIDs: paramOIDs,
 		fields: fields, backendName: backendName,
 	}
 	s.prepared[name] = st

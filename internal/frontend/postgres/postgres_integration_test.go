@@ -141,6 +141,31 @@ func TestNativePostgresFrontendIntegration(t *testing.T) {
 		!strings.Contains(strings.ToLower(version), "postgresql") {
 		t.Fatalf("native pass-through query = %q, %v", version, err)
 	}
+	var currentDatabase string
+	if err := client.QueryRow(ctx, "SELECT current_database()").Scan(&currentDatabase); err != nil ||
+		currentDatabase != "demo" {
+		t.Fatalf("logical current_database() = %q, %v", currentDatabase, err)
+	}
+	rows, err := client.Query(ctx,
+		"SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var databases []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		databases = append(databases, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if len(databases) != 1 || databases[0] != "demo" {
+		t.Fatalf("logical pg_database list = %v, want [demo]", databases)
+	}
 	if _, err := client.Exec(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}

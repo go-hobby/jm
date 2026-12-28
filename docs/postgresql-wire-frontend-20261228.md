@@ -71,6 +71,8 @@
   - ReadyForQuery 状态根据 pgx `TxStatus` 返回 `I/T/E`。
 - SQL 审计继续写入统一审计通道。
 - 字段加密审计复用 `Runtime.RecordEncryption`。
+- `current_database()` 改写为当前逻辑库名，例如 `postgres_demo`。
+- `pg_database.datname` 查询结果按当前账号授权和物理库映射转换为逻辑库名，过滤无权逻辑库对应的物理库行，并保留原查询的过滤条件、列顺序、别名和其他投影列。
 
 ## 验证
 
@@ -91,9 +93,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 当前二进制 SHA-256：`dd2d61495fe025d21b36304e9fb3829514bbfcfe2f3dfa7e9d74638ef09aae9f`
-- 当前 PID：`4122518`
-- 最新部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
+- 当前二进制 SHA-256：`229215c79f2f4931b4ced351ed234ff9846e2d462bc89ffb3fdd73a7e8ed30ef`
+- 当前 PID：`4126107`
+- 最新部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
+- 协议范围收口与 SCRAM 修复部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
 - TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 - 原生双协议首次部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
@@ -123,6 +126,7 @@ SELECT current_database(), version()
 - 关闭数据源 TLS 后，使用 PostgreSQL 原生协议查询成功，`pg_stat_ssl` 返回 `f`，代理到后端实际使用明文连接。
 - 3307 当前要求前端 TLS 时，`psql sslmode=require` 通过 TLS 和 SCRAM 认证成功，加密表查询返回 `13800138000|张三|*****@example.com`。
 - 使用 MariaDB 客户端以 MySQL 协议连接同一 `postgres_demo` 被拒绝，确认跨协议路径已移除。
+- `psql` 经代理执行 `current_database()` 返回 `postgres_demo`，执行 `SELECT datname FROM pg_database ...` 及带别名、多列的 `pg_database` 查询都只返回 `postgres_demo`，直接连接物理库名 `jm_test` 继续被拒绝。
 
 ## Navicat PostgreSQL 连接
 
