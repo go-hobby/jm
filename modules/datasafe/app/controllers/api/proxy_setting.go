@@ -27,6 +27,7 @@ type proxySettingPayload struct {
 	ClickHouseUsername       string `json:"clickhouse_username"`
 	ClickHousePassword       string `json:"clickhouse_password,omitempty"`
 	ClickHousePasswordSet    bool   `json:"clickhouse_password_set"`
+	RecordTechnicalSQL       *bool  `json:"record_technical_sql,omitempty"`
 	DataSourceMaxPoolSize    int    `json:"datasource_max_pool_size"`
 }
 
@@ -93,6 +94,9 @@ func (*ProxySetting) Save(c *gin.Context) {
 	if params.ClickHousePassword != "" {
 		setting.ClickHousePassword = params.ClickHousePassword
 	}
+	if params.RecordTechnicalSQL != nil {
+		setting.RecordTechnicalSQL = *params.RecordTechnicalSQL
+	}
 	if setting.SQLAuditStorage == model.SQLAuditStorageClickHouse {
 		client, err := clickhouse.New(clickhouse.Config{
 			URL: setting.ClickHouseURL, Database: setting.ClickHouseDatabase,
@@ -146,6 +150,7 @@ func proxySettingResponse(setting model.CnfProxySettingModel) proxySettingPayloa
 		ClickHouseDatabase:       setting.ClickHouseDatabase,
 		ClickHouseUsername:       setting.ClickHouseUsername,
 		ClickHousePasswordSet:    setting.ClickHousePassword != "",
+		RecordTechnicalSQL:       &setting.RecordTechnicalSQL,
 		DataSourceMaxPoolSize:    setting.DataSourceMaxPoolSize,
 	}
 }

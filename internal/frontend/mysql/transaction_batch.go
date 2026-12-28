@@ -74,11 +74,13 @@ func classifyTransactionControl(sqlText string) transactionBoundary {
 	return transactionNone
 }
 
-// isTechnicalAuditStatement marks protocol preparation and transaction
-// bookkeeping records that should be available in the full audit trail but
-// hidden from the default business-SQL view.
+// isTechnicalAuditStatement marks protocol bookkeeping and transaction
+// control records. They are omitted from storage by default and can be
+// enabled explicitly for full protocol diagnostics.
 func isTechnicalAuditStatement(command, sqlText string) bool {
-	if command == "COM_STMT_PREPARE" {
+	switch command {
+	case "COM_STMT_PREPARE", "COM_STMT_CLOSE", "COM_STMT_RESET", "COM_STMT_FETCH",
+		"COM_STMT_SEND_LONG_DATA", "COM_PING", "COM_QUIT":
 		return true
 	}
 	if command != "COM_QUERY" {

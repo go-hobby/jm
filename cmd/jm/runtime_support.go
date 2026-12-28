@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,6 +86,7 @@ func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
 		clickHouseConfig.URL = storage.URL
 	}
 	clickhouse.SetRuntimeConfig(clickHouseConfig)
+	_ = os.Setenv("JM_AUDIT_RECORD_TECHNICAL_SQL", strconv.FormatBool(storage.RecordTechnicalSQL))
 	writer, err := audit.NewDatabaseWriter(ctx, dsn)
 	if err != nil {
 		return errors.New("initialize SQL audit writer: " + err.Error())

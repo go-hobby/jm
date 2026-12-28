@@ -137,3 +137,38 @@ CREATE DATABASE IF NOT EXISTS `jm_audit`;
 - 回滚目录：`/srun3/backup/jm-srun-ck-cred-20261228-1140`
 - 迁移记录已写入 `schema_migrations`。
 - 目标机原先已有页面配置 `jm_audit`，升级后账号、密码长度、URL、数据库和 MySQL 存储类型均保持不变。
+
+## 七、技术 SQL 默认不落库
+
+为了进一步降低 1,000 QPS 场景下的写入和存储量，新增配置：
+
+```text
+cnf_proxy_setting.record_technical_sql
+```
+
+行为：
+
+- 默认值为 `0`。
+- 设为 `0` 时，事务控制、预处理、关闭语句、重置、游标抓取、长数据发送、PING、QUIT 等技术记录在写入队列前直接丢弃。
+- 业务 `COM_QUERY` 和 `COM_STMT_EXECUTE` 保持正常记录。
+- 设为 `1` 并重启 `srun-jm.service` 后，恢复完整协议技术记录。
+- 历史已经写入的技术记录不删除，仍可在页面勾选“显示事务控制/准备记录”查看。
+- 新增指标 `jm_database_audit_suppressed_technical_total`，用于观察被默认策略过滤的记录数。
+
+相关迁移：
+
+```text
+202612280026_configure_sql_audit_technical_recording
+```
+
+### 部署与实测
+
+- 新二进制 SHA-256：`de5c217ad84acd46efed0bb82495c79d19c20df15049519b6b518b8855680002`
+- 回滚目录：`/srun3/backup/jm-no-technical-audit-ui-20261228-1340`
+- 前期后端验证二进制的 SHA-256 为 `4e500e546a8099961823d5ef262f2b520a6098a69ebe78b9c3d76dbe5f007a72`，最终版包含相同后端逻辑和嵌入式页面开关。
+- `.34` 配置值验证为 `0`。
+- 通过代理执行带预处理的事务查询。
+- `jm_database_audit_suppressed_technical_total` 增加 `3`。
+- 新增审计记录中 `technical=1` 的数量为 `0`。
+- 业务 `COM_STMT_EXECUTE` 仍正常写入。
+- DataSafe 运行设置页面已嵌入“技术控制 SQL 记录”开关，默认关闭；独立前端仓库没有提交或推送。

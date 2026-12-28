@@ -56,6 +56,12 @@ func TestTechnicalAuditStatements(t *testing.T) {
 		sql     string
 	}{
 		{"COM_STMT_PREPARE", "SELECT 1"},
+		{"COM_STMT_CLOSE", ""},
+		{"COM_STMT_RESET", ""},
+		{"COM_STMT_FETCH", ""},
+		{"COM_STMT_SEND_LONG_DATA", ""},
+		{"COM_PING", ""},
+		{"COM_QUIT", ""},
 		{"COM_QUERY", "START TRANSACTION"},
 		{"COM_QUERY", "ROLLBACK"},
 		{"COM_QUERY", "ROLLBACK TO SAVEPOINT before_update"},

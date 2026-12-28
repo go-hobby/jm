@@ -46,10 +46,10 @@ func TestProxySettingClickHouseStorage(t *testing.T) {
 		}
 	})
 	defaultSetting, err := model.LoadProxySetting()
-	if err != nil || defaultSetting.SQLAuditStorage != model.SQLAuditStorageMySQL {
+	if err != nil || defaultSetting.SQLAuditStorage != model.SQLAuditStorageMySQL || defaultSetting.RecordTechnicalSQL {
 		t.Fatalf("default audit storage = %+v err=%v", defaultSetting, err)
 	}
-	payload := `{"proxy_port":3307,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"DataSafe 2.0.0","sql_audit_storage":"clickhouse","clickhouse_url":"` + clickhouseServer.URL + `","clickhouse_database":"jm_audit","clickhouse_username":"writer","clickhouse_password":"ch-secret-value"}`
+	payload := `{"proxy_port":3307,"proxy_server_version":"8.0.33","proxy_server_version_suffix":"DataSafe 2.0.0","sql_audit_storage":"clickhouse","clickhouse_url":"` + clickhouseServer.URL + `","clickhouse_database":"jm_audit","clickhouse_username":"writer","clickhouse_password":"ch-secret-value","record_technical_sql":true}`
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
@@ -60,7 +60,7 @@ func TestProxySettingClickHouseStorage(t *testing.T) {
 		t.Fatalf("save response = %d %s", recorder.Code, recorder.Body.String())
 	}
 	setting, err := model.LoadProxySetting()
-	if err != nil || setting.SQLAuditStorage != model.SQLAuditStorageClickHouse || setting.ClickHouseURL != clickhouseServer.URL || setting.ClickHousePassword != "ch-secret-value" {
+	if err != nil || setting.SQLAuditStorage != model.SQLAuditStorageClickHouse || setting.ClickHouseURL != clickhouseServer.URL || setting.ClickHousePassword != "ch-secret-value" || !setting.RecordTechnicalSQL {
 		t.Fatalf("saved setting = %+v err=%v", setting, err)
 	}
 	getRecorder := httptest.NewRecorder()
@@ -68,8 +68,20 @@ func TestProxySettingClickHouseStorage(t *testing.T) {
 	getContext.Request = httptest.NewRequest(http.MethodGet, "/admin/proxy-settings", nil)
 	(&ProxySetting{}).Get(getContext)
 	if !bytes.Contains(getRecorder.Body.Bytes(), []byte(`"clickhouse_password_set":true`)) ||
+		!bytes.Contains(getRecorder.Body.Bytes(), []byte(`"record_technical_sql":true`)) ||
 		bytes.Contains(getRecorder.Body.Bytes(), []byte("ch-secret-value")) {
 		t.Fatalf("get response leaked or missed password state: %s", getRecorder.Body.String())
+	}
+
+	// Older frontends may omit the new field. Preserve the persisted value.
+	legacyRecorder := httptest.NewRecorder()
+	legacyContext, _ := gin.CreateTestContext(legacyRecorder)
+	legacyContext.Request = httptest.NewRequest(http.MethodPut, "/admin/proxy-settings", bytes.NewBufferString(payload[:len(payload)-len(`,"record_technical_sql":true`)]+"}"))
+	legacyContext.Request.Header.Set("Content-Type", "application/json")
+	(&ProxySetting{}).Save(legacyContext)
+	setting, err = model.LoadProxySetting()
+	if err != nil || !setting.RecordTechnicalSQL {
+		t.Fatalf("legacy save cleared record_technical_sql: %+v err=%v", setting, err)
 	}
 }
 

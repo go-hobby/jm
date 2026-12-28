@@ -149,11 +149,12 @@ func ResetStrategyDataCount(ids []int64) error {
 }
 
 type SQLAuditStorageSettings struct {
-	Backend  string
-	URL      string
-	Database string
-	Username string
-	Password string
+	Backend            string
+	URL                string
+	Database           string
+	Username           string
+	Password           string
+	RecordTechnicalSQL bool
 }
 
 func LoadSQLAuditStorageSettings() (SQLAuditStorageSettings, error) {
@@ -169,7 +170,7 @@ func LoadSQLAuditStorageSettings() (SQLAuditStorageSettings, error) {
 	return SQLAuditStorageSettings{
 		Backend: setting.SQLAuditStorage, URL: setting.ClickHouseURL,
 		Database: setting.ClickHouseDatabase, Username: setting.ClickHouseUsername,
-		Password: setting.ClickHousePassword,
+		Password: setting.ClickHousePassword, RecordTechnicalSQL: setting.RecordTechnicalSQL,
 	}, nil
 }
 

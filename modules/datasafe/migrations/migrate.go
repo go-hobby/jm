@@ -233,6 +233,16 @@ var registeredMigrations = []migration{
 		description: "seed ClickHouse credentials from the Srun statistics configuration",
 		up:          seedClickHouseCredentialsFromSrunConf,
 	},
+	{
+		version:     "202612280026_configure_sql_audit_technical_recording",
+		description: "store technical SQL audit records only when explicitly enabled",
+		up: func(db *gorm.DB) error {
+			if err := addColumnIfMissing(db, &cnfProxySetting{}, "RecordTechnicalSQL"); err != nil {
+				return err
+			}
+			return applyModelColumnComments(db, &cnfProxySetting{})
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

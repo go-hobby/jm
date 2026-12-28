@@ -70,6 +70,8 @@ TTL created_at + INTERVAL 7 DAY DELETE;
 
 保留天数跟随 `JM_AUDIT_RETENTION_DAYS`，默认 7 天。ClickHouse 使用分区和 TTL 自动清理，不需要每次批量 `DELETE`。
 
+技术协议记录默认不写入审计存储。预处理、关闭语句、事务控制等技术记录会在入库前丢弃，避免占用 ClickHouse 容量。如需完整协议追踪，可在 `cnf_proxy_setting` 将 `record_technical_sql` 设为 `1` 并重启服务。
+
 新写入 ID 使用微秒时间戳加序号，保持全局递增。历史 MariaDB 自增 ID 小于 `2^60`，回填水位只统计这一区间的旧 ID，因此切回 MySQL 一段时间后再次切到 ClickHouse 仍可从上次 MariaDB 水位继续补齐。
 
 SQL 文本仍使用 AES-GCM `enc:v1:` 加密，读取端通过当前及历史审计密钥解密；ClickHouse 保存密文，不接触审计明文密钥。

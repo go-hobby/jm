@@ -78,6 +78,9 @@ func TestRunWithSQLite(t *testing.T) {
 	if proxySetting.ProxyServerVersion != "8.0.33" || proxySetting.ProxyServerVersionSuffix != "DataSafe 2.0.0" {
 		t.Fatalf("default proxy version = %q suffix=%q", proxySetting.ProxyServerVersion, proxySetting.ProxyServerVersionSuffix)
 	}
+	if proxySetting.RecordTechnicalSQL {
+		t.Fatal("technical SQL audit recording must be disabled by default")
+	}
 
 	var algorithms []cnfAlgo
 	if err := db.Order("id").Find(&algorithms).Error; err != nil {

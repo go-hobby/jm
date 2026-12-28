@@ -27,6 +27,7 @@ const auditCleanupBatchSize = 1000
 const auditCleanupMaxBatches = 20
 const defaultAuditWriteTimeout = 30 * time.Second
 const maxAuditWriteTimeout = 5 * time.Minute
+const EnvRecordTechnicalSQL = "JM_AUDIT_RECORD_TECHNICAL_SQL"
 
 var openSpoolFile = os.OpenFile
 
@@ -88,26 +89,28 @@ type auditBatch struct {
 // the client query path. If the audit database is unavailable, records are
 // counted as dropped and the proxy continues serving queries.
 type DatabaseWriter struct {
-	db               *sql.DB
-	queue            chan databaseEnvelope
-	spoolQueue       chan databaseEnvelope
-	done             chan struct{}
-	spoolDone        chan struct{}
-	Dropped          atomic.Uint64
-	Spooled          atomic.Uint64
-	cipher           *valueCipher
-	decryptCiphers   []*valueCipher
-	encryptSQL       bool
-	backpressure     bool
-	spoolDir         string
-	retention        time.Duration
-	spoolSequence    atomic.Uint64
-	spoolMu          sync.Mutex
-	clickHouse       *clickhouse.Client
-	clickHouseLastID atomic.Uint64
-	sqlAuditLastID   atomic.Int64
-	writers          int
-	writeTimeout     time.Duration
+	db                  *sql.DB
+	queue               chan databaseEnvelope
+	spoolQueue          chan databaseEnvelope
+	done                chan struct{}
+	spoolDone           chan struct{}
+	Dropped             atomic.Uint64
+	Spooled             atomic.Uint64
+	SuppressedTechnical atomic.Uint64
+	cipher              *valueCipher
+	decryptCiphers      []*valueCipher
+	encryptSQL          bool
+	backpressure        bool
+	spoolDir            string
+	retention           time.Duration
+	spoolSequence       atomic.Uint64
+	spoolMu             sync.Mutex
+	clickHouse          *clickhouse.Client
+	clickHouseLastID    atomic.Uint64
+	sqlAuditLastID      atomic.Int64
+	writers             int
+	writeTimeout        time.Duration
+	recordTechnical     bool
 }
 
 func (w *DatabaseWriter) SpoolQueueDepth() int {
@@ -197,6 +200,7 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		cipher: valueCrypt, decryptCiphers: valueCrypts,
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention, writers: writers, writeTimeout: writeTimeout,
+		recordTechnical: auditRecordTechnicalSQLFromEnv(),
 	}
 	if clickHouseClient == nil {
 		var maxID int64
@@ -280,6 +284,10 @@ func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
 	if w == nil {
 		return
 	}
+	if record.Technical && !w.recordTechnical {
+		w.SuppressedTechnical.Add(1)
+		return
+	}
 	if record.Timestamp.IsZero() {
 		record.Timestamp = time.Now().UTC()
 	}
@@ -293,6 +301,15 @@ func (w *DatabaseWriter) RecordSQL(record SQLRecord) {
 	default:
 		w.enqueueSpool(databaseEnvelope{SQL: &record})
 	}
+}
+
+func auditRecordTechnicalSQLFromEnv() bool {
+	value := strings.TrimSpace(os.Getenv(EnvRecordTechnicalSQL))
+	if value == "" {
+		return false
+	}
+	enabled, err := strconv.ParseBool(value)
+	return err == nil && enabled
 }
 
 func (w *DatabaseWriter) RecordEncryption(record EncryptionRecord) {

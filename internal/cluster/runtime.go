@@ -420,6 +420,7 @@ func (r *Runtime) HTTP() http.Handler {
 		if r.DBAudit != nil {
 			fmt.Fprintf(w, "jm_database_audit_dropped_total %d\n", r.DBAudit.Dropped.Load())
 			fmt.Fprintf(w, "jm_database_audit_spooled_total %d\n", r.DBAudit.Spooled.Load())
+			fmt.Fprintf(w, "jm_database_audit_suppressed_technical_total %d\n", r.DBAudit.SuppressedTechnical.Load())
 			fmt.Fprintf(w, "jm_database_audit_spool_queue_depth %d\n", r.DBAudit.SpoolQueueDepth())
 			fmt.Fprintf(w, "jm_database_audit_queue_depth %d\n", r.DBAudit.QueueDepth())
 		}

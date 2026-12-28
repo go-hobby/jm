@@ -28,6 +28,44 @@ func TestAuditRetentionConfiguration(t *testing.T) {
 	}
 }
 
+func TestTechnicalSQLRecordingDefaultsOff(t *testing.T) {
+	t.Setenv(EnvRecordTechnicalSQL, "")
+	writer := &DatabaseWriter{queue: make(chan databaseEnvelope, 2)}
+	writer.RecordSQL(SQLRecord{OriginalSQL: "START TRANSACTION", Technical: true})
+	if writer.SuppressedTechnical.Load() != 1 {
+		t.Fatalf("suppressed technical = %d, want 1", writer.SuppressedTechnical.Load())
+	}
+	if len(writer.queue) != 0 {
+		t.Fatalf("technical record entered queue: depth=%d", len(writer.queue))
+	}
+	writer.RecordSQL(SQLRecord{OriginalSQL: "SELECT 1", ExecutedSQL: "SELECT 1"})
+	if len(writer.queue) != 1 || writer.SuppressedTechnical.Load() != 1 {
+		t.Fatalf("business record queue=%d suppressed=%d", len(writer.queue), writer.SuppressedTechnical.Load())
+	}
+}
+
+func TestTechnicalSQLRecordingCanBeEnabled(t *testing.T) {
+	t.Setenv(EnvRecordTechnicalSQL, "true")
+	writer := &DatabaseWriter{queue: make(chan databaseEnvelope, 1), recordTechnical: true}
+	writer.RecordSQL(SQLRecord{OriginalSQL: "COM_STMT_CLOSE", Technical: true})
+	if len(writer.queue) != 1 || writer.SuppressedTechnical.Load() != 0 {
+		t.Fatalf("technical record queue=%d suppressed=%d", len(writer.queue), writer.SuppressedTechnical.Load())
+	}
+}
+
+func TestTechnicalSQLRecordingConfiguration(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": false, "false": false, "0": false, "true": true, "1": true, "invalid": false,
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(EnvRecordTechnicalSQL, value)
+			if got := auditRecordTechnicalSQLFromEnv(); got != want {
+				t.Fatalf("technical recording for %q = %v, want %v", value, got, want)
+			}
+		})
+	}
+}
+
 func TestAuditFallbackSpoolingDoesNotBlockRecordCallers(t *testing.T) {
 	directory := t.TempDir()
 	writer := &DatabaseWriter{

@@ -79,8 +79,9 @@ var schemaColumnComments = map[string]map[string]string{
 		"proxy_server_version": "MySQL握手版本", "proxy_server_version_suffix": "MySQL握手版本后缀",
 		"sql_audit_storage": "SQL审计存储类型", "clickhouse_url": "ClickHouse地址",
 		"clickhouse_database": "ClickHouse数据库", "clickhouse_username": "ClickHouse账号",
-		"clickhouse_password": "ClickHouse密码", "datasource_max_pool_size": "后端连接池上限",
-		"created_at": "创建时间戳", "updated_at": "更新时间戳",
+		"clickhouse_password": "ClickHouse密码", "record_technical_sql": "是否记录技术控制SQL",
+		"datasource_max_pool_size": "后端连接池上限",
+		"created_at":               "创建时间戳", "updated_at": "更新时间戳",
 	},
 	"cnf_tls_certificate": {
 		"id": "主键ID", "name": "证书名称", "source": "证书来源",

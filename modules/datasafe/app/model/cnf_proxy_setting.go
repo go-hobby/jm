@@ -41,6 +41,7 @@ type CnfProxySettingModel struct {
 	ClickHouseDatabase       string `json:"clickhouse_database" gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
 	ClickHouseUsername       string `json:"clickhouse_username" gorm:"column:clickhouse_username;size:128;not null;default:''"`
 	ClickHousePassword       string `json:"-" gorm:"column:clickhouse_password;size:255;not null;default:''"`
+	RecordTechnicalSQL       bool   `json:"record_technical_sql" gorm:"column:record_technical_sql;not null;default:false"`
 	DataSourceMaxPoolSize    int    `json:"datasource_max_pool_size" gorm:"column:datasource_max_pool_size;not null;default:64"`
 	CreatedAt                int64  `json:"created_at" gorm:"column:created_at;not null"`
 	UpdatedAt                int64  `json:"updated_at" gorm:"column:updated_at;not null"`
@@ -61,6 +62,7 @@ func DefaultProxySetting() CnfProxySettingModel {
 		CommandExecutorSize:   0,
 		SQLAuditStorage:       SQLAuditStorageMySQL,
 		ClickHouseDatabase:    DefaultClickHouseDatabase,
+		RecordTechnicalSQL:    false,
 		DataSourceMaxPoolSize: DefaultDataSourceMaxPoolSize,
 	}
 }
