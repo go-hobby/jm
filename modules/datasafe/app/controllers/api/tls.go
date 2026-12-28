@@ -176,7 +176,7 @@ func (*TLS) SaveSettings(c *gin.Context) {
 			return
 		}
 		if strings.TrimSpace(cert.KeyPath) == "" {
-			response.Fail(c, consts.ValidatorParamsCheckFailCode, "CA 证书没有私钥，不能用于 MySQL 代理 TLS", "")
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, "CA 证书没有私钥，不能用于代理 TLS", "")
 			return
 		}
 	}
@@ -214,7 +214,7 @@ func (*TLS) DeleteCertificate(c *gin.Context) {
 		return
 	}
 	if setting.FrontendCertificateID == cert.ID {
-		response.Fail(c, consts.ServerOccurredErrorCode, "该证书正在用于 MySQL 代理 TLS，请先切换证书", "")
+		response.Fail(c, consts.ServerOccurredErrorCode, "该证书正在用于代理 TLS，请先切换证书", "")
 		return
 	}
 	if inUse, err := model.TLSCertificateInUse(cert.ID); err != nil {

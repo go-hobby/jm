@@ -849,3 +849,13 @@
 - 重启后通过 3307 原生 PostgreSQL 协议查询加密表成功，返回 `13800138000|张三|*****@example.com`。同会话查询 `pg_stat_ssl` 返回 `f`，确认代理到 PostgreSQL 后端实际切换为明文连接。
 - 最终部署二进制 SHA-256 `924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`，PID `4116753`，回滚目录 `/srun3/backup/srun-proxy-tls-createdat-20261228-153409`。
 - 数据源 `created_at` 曾因中间修复版本使用全字段更新而被写成 `0`，已验证问题并恢复为 `1798441460`，最终版本确认后续编辑不再改变创建时间。
+
+### 代理 TLS 命名统一
+
+- 3307 已同时支持 MySQL 协议和原生 PostgreSQL 协议，证书页不再使用仅指向 MySQL 的标题。
+- 证书页卡片标题由“MySQL 代理 TLS（3307）”改为“代理 TLS（3307）”，页面说明、路由描述和中文校验提示同步改为协议无关表述。
+- 英文翻译同步更新为 `Proxy TLS (3307)` 与 `Manage proxy (3307) ...`，保留 PostgreSQL 数据库 CA/客户端证书说明。
+- 独立前端仓库分支 `feature/pgsql-support-ui` 已修改并重新构建，源码未提交、未推送，只将 SPA 构建产物更新到 `jm/modules/datasafe/web/dist`。
+- `192.168.0.68:8089` 实际提供的新资源为 `assets/TlsCertificates.22c4a8f8.js` 和入口 `assets/index.3f841b5b.js`，确认包含“代理 TLS（3307）”与 `Proxy TLS (3307)`，不再包含旧标题。
+- 根模块 `go test ./...`、`go vet ./...` 和 DataSafe `app/controllers/api`、`web` 测试通过。
+- 最新部署二进制 SHA-256 `ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`，PID `4119530`，回滚目录 `/srun3/backup/srun-proxy-tls-label-20261228-154054`。

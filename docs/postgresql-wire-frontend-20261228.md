@@ -89,9 +89,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 当前二进制 SHA-256：`924812bcbb9e717448fffca57db72b13b6e9aac26efca235c892a604b659c8be`
-- 当前 PID：`4116753`
-- 最新部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
+- 当前二进制 SHA-256：`ec3bca5e308b3c9effa4e0ea2297560a0803241c5479a62065cdbeed063e6994`
+- 当前 PID：`4119530`
+- 最新部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`
+- TLS 关闭状态修复部署备份：`/srun3/backup/srun-proxy-tls-createdat-20261228-153409`
 - 原生双协议首次部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
 - 使用 PostgreSQL 镜像中的 `psql` 通过 PostgreSQL 协议连接 `192.168.0.68:3307`：
 

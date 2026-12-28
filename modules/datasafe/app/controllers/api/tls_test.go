@@ -137,7 +137,7 @@ func TestProxyTLSAPICertificateLifecycle(t *testing.T) {
 		t.Fatalf("overview exposed private key path: %s", overview.Data)
 	}
 	if len(overviewData.Settings) != 3 {
-		t.Fatalf("overview settings should contain only MySQL proxy TLS fields: %#v", overviewData.Settings)
+		t.Fatalf("overview settings should contain only proxy TLS fields: %#v", overviewData.Settings)
 	}
 	if strings.Contains(string(overview.Data), `"env"`) ||
 		strings.Contains(string(overview.Data), "JM_FRONTEND_TLS") {
