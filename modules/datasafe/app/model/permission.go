@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+const SuperAdminRoleID int64 = 1
+
+func IsSuperAdminRole(roleID int64) bool {
+	return roleID == SuperAdminRoleID
+}
+
 type RabcPermission struct {
 	ID          int64  `json:"id" gorm:"id"`                   // 主键ID
 	RoleId      int64  `json:"role_id" gorm:"role_id"`         // 角色ID
@@ -47,7 +53,9 @@ func (c *RabcPermission) All() []Permission {
 		for i2, r := range menuMap {
 			var ne RabcMenu
 			ne = *r
-			if _, ok := rabcMenu[i2]; ok {
+			if IsSuperAdminRole(datum.RoleId) {
+				ne.Exist = true
+			} else if _, ok := rabcMenu[i2]; ok {
 				ne.Exist = true
 			}
 			permission[i].Menu = append(permission[i].Menu, &ne)
@@ -118,7 +126,9 @@ func (c *RabcPermission) Get(roleId int64, isChildren bool) *Permission {
 	for i2, r := range menuMap {
 		var ne RabcMenu
 		ne = *r
-		if _, ok := rabcMenu[i2]; ok {
+		if IsSuperAdminRole(roleId) {
+			ne.Exist = true
+		} else if _, ok := rabcMenu[i2]; ok {
 			ne.Exist = true
 		}
 		permission.Menu = append(permission.Menu, &ne)

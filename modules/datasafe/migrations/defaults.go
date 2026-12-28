@@ -386,6 +386,46 @@ func seedProxyTLSConfiguration(db *gorm.DB) error {
 	return nil
 }
 
+func seedTLSCertificateDetailPermission(db *gorm.DB) error {
+	var detailMenu rabcMenu
+	for _, menu := range defaultMenus() {
+		if menu.ID == 52 {
+			detailMenu = menu
+			break
+		}
+	}
+	if detailMenu.ID == 0 {
+		return fmt.Errorf("TLS certificate detail menu definition is missing")
+	}
+	if err := createDefaultIfMissing(db, &detailMenu, detailMenu.ID); err != nil {
+		return err
+	}
+	var permissions []rabcPermission
+	if err := db.Where("role_id IN ?", []int64{1, 2}).Find(&permissions).Error; err != nil {
+		return fmt.Errorf("load role permissions for TLS certificate download: %w", err)
+	}
+	for index := range permissions {
+		seen := make(map[int64]bool)
+		parts := make([]string, 0)
+		for _, value := range strings.Split(permissions[index].MenuIDs, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil || id <= 0 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			parts = append(parts, strconv.FormatInt(id, 10))
+		}
+		if !seen[detailMenu.ID] {
+			parts = append(parts, strconv.FormatInt(detailMenu.ID, 10))
+		}
+		if err := db.Model(&rabcPermission{}).Where("id = ?", permissions[index].ID).
+			Update("menu_ids", strings.Join(parts, ",")).Error; err != nil {
+			return fmt.Errorf("grant TLS certificate download permission to role %d: %w", permissions[index].RoleID, err)
+		}
+	}
+	return nil
+}
+
 func defaultAlgorithms() ([]cnfAlgo, error) {
 	rows := []cnfAlgo{
 		defaultAlgorithm(1, "AES算法", "AES", 1, 2),
@@ -497,6 +537,7 @@ func defaultMenus() []rabcMenu {
 		defaultMenu(49, "生成或上传证书", 48, "/tlsCertificates", "/admin/tls/certificates", 21, "POST", 0),
 		defaultMenu(50, "切换或指定证书", 48, "/tlsCertificates", "/admin/tls/settings", 22, "PUT", 0),
 		defaultMenu(51, "删除证书", 48, "/tlsCertificates", "/admin/tls/certificates", 23, "DELETE", 0),
+		defaultMenu(52, "下载证书", 48, "/tlsCertificates", "/admin/tls/certificates/detail", 24, "GET", 0),
 	}
 }
 

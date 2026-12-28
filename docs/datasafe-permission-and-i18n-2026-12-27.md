@@ -100,3 +100,29 @@
 - 根页面响应包含 `no-store, no-cache, must-revalidate`。
 - `srun-jm.service` 为 `active`，`/readyz=ready`。
 - 经代理查询 `srun4k.users` 返回 43,790 行。
+
+## 2026-12-28 证书下载权限与超级管理员全权限
+
+问题原因：
+
+- 页面“下载”和“下载 CA”调用 `GET /admin/tls/certificates/detail`。
+- RBAC 菜单表此前只有 TLS 的 48 至 51 四项，没有登记该下载接口。
+- 鉴权中间件按 `METHOD + URL` 精确匹配，因此超级管理员也返回“权限不足”。
+- 正在使用的证书删除按钮本身处于禁用状态，删除接口后端也会拒绝删除活动证书。
+
+修改：
+
+- 新增菜单权限 52“下载证书”，对应 `GET /admin/tls/certificates/detail`。
+- 迁移 `202612280027_add_tls_certificate_download_permission` 自动授权给超级管理员和普通管理员。
+- 鉴权层对角色 ID `1` 的超级管理员直接放行，不依赖逐项 `menu_ids`。
+- 权限树为超级管理员默认标记全部菜单和操作为可用，未来新增功能会自动出现在前端按钮权限中。
+- 普通管理员仍严格按角色菜单权限校验。
+- 英文权限名称补充为 `Download certificate`、`Generate or upload certificate`、`Switch or specify certificate` 和 `Delete certificate`。
+
+验证：
+
+- `.34` 迁移成功，菜单 52 已写入角色 1 和角色 2。
+- 超级管理员实际调用证书详情接口返回 `code=200`，证书与 CA PEM 均正常返回。
+- 单元测试覆盖超级管理员绕过未登记权限、普通管理员继续受限，以及超级管理员权限树自动包含新菜单。
+- 最终二进制 SHA-256：`fd6b4f40fa6c7638b2d4e956bc628b272b9139f67cc3e3eea620d66a53fc17a0`。
+- 回滚目录：`/srun3/backup/jm-superadmin-tls-perm-20261228-1420`。

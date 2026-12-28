@@ -65,7 +65,7 @@ func TestRunWithSQLite(t *testing.T) {
 	}
 
 	assertRowCount(t, db, &cnfAlgo{}, 14)
-	assertRowCount(t, db, &rabcMenu{}, 51)
+	assertRowCount(t, db, &rabcMenu{}, 52)
 	assertRowCount(t, db, &rabcRole{}, 2)
 	assertRowCount(t, db, &rabcPermission{}, 2)
 	assertRowCount(t, db, &ssUser{}, 1)
@@ -123,7 +123,7 @@ func TestRunWithSQLite(t *testing.T) {
 	if !strings.Contains(","+administratorPermission.MenuIDs+",", ",47,") {
 		t.Fatalf("ordinary administrator missing service restart permission: %s", administratorPermission.MenuIDs)
 	}
-	for _, id := range []string{"48", "49", "50", "51"} {
+	for _, id := range []string{"48", "49", "50", "51", "52"} {
 		if !strings.Contains(","+superPermission.MenuIDs+",", ","+id+",") {
 			t.Fatalf("super administrator missing TLS permission %s: %s", id, superPermission.MenuIDs)
 		}

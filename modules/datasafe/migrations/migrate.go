@@ -243,6 +243,11 @@ var registeredMigrations = []migration{
 			return applyModelColumnComments(db, &cnfProxySetting{})
 		},
 	},
+	{
+		version:     "202612280027_add_tls_certificate_download_permission",
+		description: "grant the TLS certificate download endpoint to administrator roles",
+		up:          seedTLSCertificateDetailPermission,
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

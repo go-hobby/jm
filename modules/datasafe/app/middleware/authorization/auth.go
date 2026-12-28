@@ -71,6 +71,9 @@ var whiteList = map[string]struct{}{
 }
 
 func auth(roleId int64, method, url string) error {
+	if model.IsSuperAdminRole(roleId) {
+		return nil
+	}
 	if _, ok := whiteList[fmt.Sprintf("%s_%s", url, method)]; ok {
 		return nil
 	}
