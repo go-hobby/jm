@@ -163,8 +163,8 @@ cnf_proxy_setting.record_technical_sql
 
 ### 部署与实测
 
-- 新二进制 SHA-256：`de5c217ad84acd46efed0bb82495c79d19c20df15049519b6b518b8855680002`
-- 回滚目录：`/srun3/backup/jm-no-technical-audit-ui-20261228-1340`
+- 新二进制 SHA-256：`799ea82de6a308858ce33d18474b8ac187704654686755a5b24964e6935bda2b`
+- 回滚目录：`/srun3/backup/jm-technical-i18n-20261228-1400`
 - 前期后端验证二进制的 SHA-256 为 `4e500e546a8099961823d5ef262f2b520a6098a69ebe78b9c3d76dbe5f007a72`，最终版包含相同后端逻辑和嵌入式页面开关。
 - `.34` 配置值验证为 `0`。
 - 通过代理执行带预处理的事务查询。
@@ -172,3 +172,4 @@ cnf_proxy_setting.record_technical_sql
 - 新增审计记录中 `technical=1` 的数量为 `0`。
 - 业务 `COM_STMT_EXECUTE` 仍正常写入。
 - DataSafe 运行设置页面已嵌入“技术控制 SQL 记录”开关，默认关闭；独立前端仓库没有提交或推送。
+- 页面支持中英文切换。英文标签为 `Technical control SQL records`、`Record technical control SQL`，说明文本已加入英文翻译词典。
