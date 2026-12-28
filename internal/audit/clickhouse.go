@@ -35,6 +35,9 @@ type clickHouseSQLRecord struct {
 }
 
 func ensureClickHouseSQLAuditTable(ctx context.Context, client *clickhouse.Client, retentionDays int) error {
+	if err := client.EnsureDatabase(ctx); err != nil {
+		return err
+	}
 	table, err := client.Table("jm_sql_audit")
 	if err != nil {
 		return err

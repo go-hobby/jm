@@ -22,7 +22,7 @@ ClickHouse 只承载 SQL 执行记录，不改变字段加密、脱敏、批量�
 
 - 审计存储类型：`mysql` 或 `clickhouse`，默认 `mysql`。
 - ClickHouse 地址：HTTP 或 HTTPS 地址，例如 `http://127.0.0.1:8123`。
-- ClickHouse 数据库：默认 `jm_audit`。
+- ClickHouse 数据库：默认 `jm_audit`。数据库不存在时，服务首次以 ClickHouse 模式启动会自动创建。
 - ClickHouse 用户名、密码：专用审计账号。
 - 密码不回显；编辑时留空表示保持原密码。
 - 切换到 ClickHouse 时保存会执行 `SELECT 1` 连通性测试。
@@ -31,7 +31,7 @@ ClickHouse 只承载 SQL 执行记录，不改变字段加密、脱敏、批量�
 
 ## ClickHouse 表结构
 
-首次以 ClickHouse 模式启动时自动创建：
+首次以 ClickHouse 模式启动时，程序先检查配置的审计库。库不存在时会执行 `CREATE DATABASE IF NOT EXISTS`，随后创建审计表：
 
 ```sql
 CREATE TABLE IF NOT EXISTS jm_audit.jm_sql_audit
@@ -63,6 +63,8 @@ PARTITION BY toYYYYMMDD(created_at)
 ORDER BY id
 TTL created_at + INTERVAL 7 DAY DELETE;
 ```
+
+数据库已经存在时不会重复执行建库，也不会因此要求账号额外具备 `CREATE DATABASE` 权限。只有库确实不存在且账号无权创建时，服务才会返回明确的建库失败信息。
 
 保留天数跟随 `JM_AUDIT_RETENTION_DAYS`，默认 7 天。ClickHouse 使用分区和 TTL 自动清理，不需要每次批量 `DELETE`。
 

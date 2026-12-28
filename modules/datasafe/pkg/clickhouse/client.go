@@ -142,6 +142,36 @@ func (c *Client) Table(name string) (string, error) {
 	return "`" + c.database + "`.`" + name + "`", nil
 }
 
+// EnsureDatabase creates the configured audit database when it is absent.
+// Existing databases are detected first so a restricted audit account does
+// not need CREATE DATABASE privilege merely to start the service.
+func (c *Client) EnsureDatabase(ctx context.Context) error {
+	if c == nil {
+		return fmt.Errorf("ClickHouse audit client is not configured")
+	}
+	if !identifierPattern.MatchString(c.database) {
+		return fmt.Errorf("%s contains an invalid database identifier", EnvDatabase)
+	}
+	payload, err := c.Query(ctx,
+		"SELECT count() FROM system.databases WHERE name = {database:String} FORMAT TabSeparated",
+		map[string]string{"database": c.database},
+	)
+	if err != nil {
+		return fmt.Errorf("check ClickHouse audit database %q: %w", c.database, err)
+	}
+	switch strings.TrimSpace(string(payload)) {
+	case "1":
+		return nil
+	case "0":
+		if err := c.Exec(ctx, "CREATE DATABASE IF NOT EXISTS `"+c.database+"`", nil, nil); err != nil {
+			return fmt.Errorf("create ClickHouse audit database %q: %w", c.database, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unexpected ClickHouse database existence response %q", strings.TrimSpace(string(payload)))
+	}
+}
+
 func (c *Client) Ping(ctx context.Context) error {
 	body, err := c.Query(ctx, "SELECT 1 FORMAT TabSeparated", nil)
 	if err != nil {

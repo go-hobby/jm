@@ -82,6 +82,71 @@ func TestClientReportsHTTPFailure(t *testing.T) {
 	}
 }
 
+func TestEnsureDatabaseSkipsExistingDatabase(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		queries = append(queries, request.URL.Query().Get("query"))
+		if request.URL.Query().Get("param_database") != "jm_audit" {
+			t.Fatalf("param_database = %q", request.URL.Query().Get("param_database"))
+		}
+		_, _ = writer.Write([]byte("1\n"))
+	}))
+	defer server.Close()
+	client, err := New(Config{URL: server.URL, Database: "jm_audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 || !strings.Contains(queries[0], "system.databases") {
+		t.Fatalf("queries = %#v", queries)
+	}
+}
+
+func TestEnsureDatabaseCreatesMissingDatabase(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		query := request.URL.Query().Get("query")
+		queries = append(queries, query)
+		if strings.Contains(query, "system.databases") {
+			_, _ = writer.Write([]byte("0\n"))
+			return
+		}
+		_, _ = writer.Write([]byte("OK\n"))
+	}))
+	defer server.Close()
+	client, err := New(Config{URL: server.URL, Database: "jm_audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 2 || queries[1] != "CREATE DATABASE IF NOT EXISTS `jm_audit`" {
+		t.Fatalf("queries = %#v", queries)
+	}
+}
+
+func TestEnsureDatabaseReportsCreateFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Query().Get("query"), "system.databases") {
+			_, _ = writer.Write([]byte("0\n"))
+			return
+		}
+		http.Error(writer, "Code: 497. Not enough privileges", http.StatusForbidden)
+	}))
+	defer server.Close()
+	client, err := New(Config{URL: server.URL, Database: "jm_audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = client.EnsureDatabase(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `create ClickHouse audit database "jm_audit"`) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestActiveConfigUsesRuntimeSetting(t *testing.T) {
 	t.Cleanup(ResetRuntimeConfigForTest)
 	t.Setenv(EnvURL, "http://env:8123")

@@ -1,0 +1,118 @@
+# SQL 审计存储与查询优化记录
+
+- 日期：2026-12-28
+- 目标主机：`192.168.0.34`
+- 目标：降低 MariaDB 审计表查询抖动，并补齐 ClickHouse 审计库自动创建能力
+
+## 一、问题
+
+- MariaDB `jm_sql_audit` 已增长到约 152 万行，`jm_sql_audit_content` 约 126 万行。
+- 默认审计列表的 `count(*)` 强制走字段较宽的 `idx_jm_sql_audit_search`。
+- 选择“显示技术记录”时会分别统计业务记录和技术记录，扫描两次百万行表。
+- ClickHouse 模式只自动创建 `jm_sql_audit` 表，没有创建配置的审计数据库。
+- 新安装如果没有预建 `jm_audit`，切到 ClickHouse 启动会失败。
+
+## 二、代码修改
+
+### MariaDB 审计计数优化
+
+- 默认计数改走更窄的覆盖索引 `idx_jm_sql_audit_technical_operation_status`。
+- 按操作类型筛选的计数继续使用该索引。
+- 只按成功或失败状态筛选时继续使用能匹配 `technical, success` 前缀的 `idx_jm_sql_audit_search`。
+- “显示技术记录”改为执行一次全量条件计数，不再拆成两次统计。
+- 列表读取、分页、返回字段和总数语义保持不变。
+
+### ClickHouse 自动建库
+
+- `clickhouse.Client` 新增 `EnsureDatabase`。
+- 先查询 `system.databases`，目标库存在时直接跳过。
+- 目标库不存在时执行：
+
+```sql
+CREATE DATABASE IF NOT EXISTS `jm_audit`;
+```
+
+- 建库成功后再创建 `jm_sql_audit` 表和更新 TTL。
+- 数据库已经存在时不会重复要求账号具备 `CREATE DATABASE` 权限。
+- 数据库不存在且当前 ClickHouse 账号无建库权限时，返回包含数据库名和所需授权范围的明确错误。
+- 服务启动和 `migrate-sql-audit-clickhouse` 回填都会执行同一套自动初始化逻辑。
+
+相关文件：
+
+- `modules/datasafe/app/model/sql_audit.go`
+- `modules/datasafe/pkg/clickhouse/client.go`
+- `internal/audit/clickhouse.go`
+- `docs/sql-audit-clickhouse.md`
+
+## 三、自动化测试
+
+新增测试覆盖：
+
+- 默认计数选择窄覆盖索引。
+- 操作、状态和加密搜索选择正确索引。
+- 普通列表不强制索引，保留优化器选择。
+- ClickHouse 数据库已存在时不执行建库。
+- ClickHouse 数据库不存在时先建库再继续初始化。
+- 建库权限不足时返回明确错误。
+- 自动初始化顺序为检查库、建库、建表、更新 TTL。
+
+执行结果：
+
+- DataSafe 模块除手工测试包 `data-safe/test` 外的全部测试通过。
+- ClickHouse、SQL 审计模型和数据源控制器的竞态测试通过。
+- 根模块 `go test ./... -count=1` 全部通过。
+- `data-safe/test` 中原有手工测试 `TestF` 依赖未初始化的全局数据库，会产生空指针，本次未修改该手工测试文件。
+
+## 四、线上验证
+
+### 部署
+
+- 新二进制 SHA-256：`d156b98f4dba8c065f722d59ae090c8291cf53b2c3cefc67fdf8ac0a7e91f778`
+- 旧二进制 SHA-256：`85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`
+- 备份目录：`/srun3/backup/jm-audit-opt-20261228-1127`
+- 部署后 `srun-jm.service` active，新 PID `3142353`，`NRestarts=0`。
+- `3307`、`8089`、`9307` 均正常监听，错误日志为空。
+
+### 8089 查询耗时
+
+优化前预热后：
+
+- 默认审计列表：约 `185 ms`
+- `success + QUERY` 筛选：约 `423 ms`
+
+优化后：
+
+- 默认审计列表：约 `171 ms`
+- `success + QUERY` 筛选：约 `181 ms`
+
+直接 SQL 对比默认 `count(*)`：
+
+- 宽索引 `idx_jm_sql_audit_search`：`315 ms`、`298 ms`、`251 ms`
+- 窄索引 `idx_jm_sql_audit_technical_operation_status`：`169 ms`、`171 ms`、`214 ms`
+
+线上筛选请求从此前约 `2.21 秒`冷查询降到约 `0.18 秒`，本次复测没有再出现此前日志中的 `8.31 秒`长尾。
+
+### ClickHouse 自动建库
+
+- 现有 `jm_audit.jm_sql_audit` 继续正常读取，没有删除或重建。
+- `CHECK GRANT CREATE DATABASE ON jm_audit.*` 返回 `1`。
+- 使用无权限临时库名验证时，ClickHouse 正确拒绝越权建库，程序返回明确的授权范围提示。
+- 自动建库的正常路径由 HTTP 集成测试完整覆盖。
+
+## 五、当前生效存储
+
+本次上线没有更改运行设置，当前仍由 MariaDB 承载 SQL 审计。
+
+检查时数据：
+
+- MariaDB `jm_sql_audit` 约 `1,522,077` 行，最新时间 2026-12-28 11:25:06。
+- ClickHouse `jm_audit.jm_sql_audit` 为 `289,946` 行，最新时间 2026-12-27 14:51:43，是此前切回 MySQL 后保留的历史数据。
+
+要让当前主机实际获得 ClickHouse 的存储和压缩收益，还需：
+
+1. 在运行设置中保存 ClickHouse 配置。
+2. 停止 `srun-jm.service`，阻止 MariaDB 新增审计。
+3. 执行 MariaDB 到 ClickHouse 的增量回填并核对行数。
+4. 切换运行设置并重启服务。
+
+本次仅部署能力，没有自动切换当前存储，避免改变既有 SQL 审计查询来源。

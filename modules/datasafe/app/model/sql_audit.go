@@ -47,7 +47,7 @@ func (*SQLAuditRecord) TableName() string {
 
 const sqlAuditMetadataColumns = "a.id,a.created_at,a.username,a.client_ip,a.transaction_id,a.transaction_seq,a.database_name,a.command,a.operation,a.technical,a.success,a.error_message,a.duration_us,a.affected_rows,a.result_rows,a.process_pid,a.process_name,a.process_exe,a.process_command"
 
-func sqlAuditIndexHint(encrypted bool, search, operation string, count bool) string {
+func sqlAuditIndexHint(encrypted bool, status, search, operation string, count bool) string {
 	if variable.GormDb == nil || variable.GormDb.Dialector.Name() != "mysql" {
 		return ""
 	}
@@ -63,7 +63,13 @@ func sqlAuditIndexHint(encrypted bool, search, operation string, count bool) str
 	if strings.TrimSpace(operation) != "" {
 		return " FORCE INDEX (idx_jm_sql_audit_technical_operation_status)"
 	}
-	return " FORCE INDEX (idx_jm_sql_audit_search)"
+	if strings.TrimSpace(status) != "" {
+		return " FORCE INDEX (idx_jm_sql_audit_search)"
+	}
+	// The search index is much wider than needed for an unfiltered count.
+	// Both indexes cover technical=false, while this one is significantly
+	// narrower and reduces the number of index pages that must be scanned.
+	return " FORCE INDEX (idx_jm_sql_audit_technical_operation_status)"
 }
 
 func filteredSQLAuditQuery(status, operation, search string, encrypted, joinContent bool, indexHint string) *gorm.DB {
@@ -139,7 +145,7 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	joinContent := search != "" && !encrypted
 	var total int64
 	include := len(includeTechnical) > 0 && includeTechnical[0]
-	countHint := sqlAuditIndexHint(encrypted, search, operation, true)
+	countHint := sqlAuditIndexHint(encrypted, status, search, operation, true)
 	countQuery := func(technical *bool) *gorm.DB {
 		query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, countHint)
 		if technical != nil {
@@ -148,13 +154,10 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 		return query
 	}
 	if include {
-		for _, technical := range []bool{false, true} {
-			var part int64
-			value := technical
-			if err := countQuery(&value).Count(&part).Error; err != nil {
-				return nil, 0, err
-			}
-			total += part
+		// A single count over both technical and business records costs less
+		// than scanning the same large table twice and gives the same total.
+		if err := countQuery(nil).Count(&total).Error; err != nil {
+			return nil, 0, err
 		}
 	} else {
 		value := false
@@ -163,7 +166,7 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 		}
 	}
 	rows := make([]SQLAuditRecord, 0)
-	listHint := sqlAuditIndexHint(encrypted, search, operation, false)
+	listHint := sqlAuditIndexHint(encrypted, status, search, operation, false)
 	query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, listHint)
 	if !include {
 		query = query.Where("a.technical = ?", false)
