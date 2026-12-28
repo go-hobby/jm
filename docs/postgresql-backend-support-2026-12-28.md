@@ -186,7 +186,7 @@ jdbc:postgresql://192.168.0.68:55432/jm_test?currentSchema=public&sslmode=disabl
 - PostgreSQL 后端暂不支持 XA、服务端游标（`COM_STMT_FETCH`）、PostgreSQL 专有 `COPY`、`LISTEN/NOTIFY`、存储过程多结果和 MySQL 专有 DDL。
 - 复杂 MySQL SQL 仍受 TiDB MySQL parser 的限制；PostgreSQL-only 语法（如 `::type`、`RETURNING`、自定义操作符）不会自动变成 MySQL 客户端语法。
 - PostgreSQL 原生 DDL 可直接执行；含 `AUTO_INCREMENT`、`ENGINE=...`、`ON UPDATE CURRENT_TIMESTAMP` 的 MySQL DDL 目前不保证自动翻译，应改用 PostgreSQL 兼容 DDL。
-- 现有批量加密/解密 CLI（`-mode migrate/decrypt/verify/restore`）和 DataSafe 任务执行器的底层 SQL 仍按 MySQL 方言编写；本次完成的是代理运行时与 DataSafe PostgreSQL 数据源/策略配置支持，批量迁移 PostgreSQL 数据应在后续任务中单独验证。
+- 批量加密/解密 CLI（`-mode migrate/decrypt/verify/restore`）和 DataSafe 全量任务执行器已支持 PostgreSQL：使用 `pgx`、PostgreSQL TLS DSN、双引号标识符、`$1` 占位符和 PostgreSQL 系统目录容量/主键查询。真实验证见 [PostgreSQL 全量加密与解密任务支持](postgresql-batch-decrypt-20261228.md)。
 - PostgreSQL `sslmode=allow/prefer` 已接受为配置值，但不实现 libpq 的明文回退协商；生产环境应使用 `require`、`verify-ca` 或 `verify-full`。
 - 当前 SPA 编译产物中的数据源类型下拉框不在本次 `jm` 分支前端修改范围内；后端 API 和 DataSafe 控制面已接受 PostgreSQL 类型，前端下拉项应在独立前端分支发布。
 - 后续已在独立前端分支 `feature/pgsql-support-ui` 完成 PostgreSQL 下拉、Schema、SSL 模式、证书选择与 CA 上传，并将构建产物嵌入 `jm`，见 [postgresql-tls-backup-20261228.md](postgresql-tls-backup-20261228.md)。

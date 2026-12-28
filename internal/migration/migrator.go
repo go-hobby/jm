@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/go-hobby/jm/internal/config"
 
 	dsgorm "data-safe/utils/gorm"
 	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 type Record struct {
@@ -47,6 +49,14 @@ type Migrator struct {
 	Snapshot *config.Snapshot
 }
 
+type sqlDialect struct {
+	postgres bool
+}
+
+func dialectFor(source config.Source) sqlDialect {
+	return sqlDialect{postgres: strings.EqualFold(strings.TrimSpace(source.Type), "postgres")}
+}
+
 func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 	if options.BackupPath == "" {
 		return 0, fmt.Errorf("backup path is required")
@@ -63,12 +73,8 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 	migrated := 0
 	for _, databaseName := range sortedDatabaseNames(m.Snapshot, options.Database) {
 		db := m.Snapshot.DB[databaseName]
-		dsn, err := dataSource(db.Source)
-		if err != nil {
-			backup.Close()
-			return migrated, err
-		}
-		connection, err := sql.Open("mysql", dsn)
+		dialect := dialectFor(db.Source)
+		connection, err := openMigrationDB(db.Source)
 		if err != nil {
 			backup.Close()
 			return migrated, err
@@ -79,7 +85,7 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 				continue
 			}
 			if len(table.Primary) == 0 {
-				primary, primaryErr := loadPrimaryKeys(ctx, connection, db.Source.Schema, tableName)
+				primary, primaryErr := loadPrimaryKeys(ctx, connection, dialect, db.Source.Schema, tableName)
 				if primaryErr != nil {
 					connection.Close()
 					backup.Close()
@@ -92,7 +98,7 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 				backup.Close()
 				return migrated, fmt.Errorf("table %s has no primary key; online encryption aborted", tableName)
 			}
-			records, readErr := buildRecords(ctx, connection, db, tableName, table)
+			records, readErr := buildRecords(ctx, connection, dialect, db, tableName, table)
 			if readErr != nil {
 				connection.Close()
 				backup.Close()
@@ -118,7 +124,7 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 			if options.DryRun || len(records) == 0 {
 				continue
 			}
-			if err := validateCiphertextCapacity(ctx, connection, db.Source.Schema, tableName, table, records); err != nil {
+			if err := validateCiphertextCapacity(ctx, connection, dialect, db.Source.Schema, tableName, table, records); err != nil {
 				connection.Close()
 				backup.Close()
 				return migrated, err
@@ -130,7 +136,7 @@ func (m *Migrator) Migrate(ctx context.Context, options Options) (int, error) {
 				if end > len(records) {
 					end = len(records)
 				}
-				if err := applyEncrypted(ctx, connection, db.Source.Schema, tableName, table, records[start:end]); err != nil {
+				if err := applyEncrypted(ctx, connection, dialect, db.Source.Schema, tableName, table, records[start:end]); err != nil {
 					backup.Close()
 					connection.Close()
 					return migrated, fmt.Errorf("apply batch after row %d: %w", start, err)
@@ -171,12 +177,8 @@ func (m *Migrator) Decrypt(ctx context.Context, options Options) (int, error) {
 	decrypted := 0
 	for _, databaseName := range sortedDatabaseNames(m.Snapshot, options.Database) {
 		db := m.Snapshot.DB[databaseName]
-		dsn, err := dataSource(db.Source)
-		if err != nil {
-			backup.Close()
-			return decrypted, err
-		}
-		connection, err := sql.Open("mysql", dsn)
+		dialect := dialectFor(db.Source)
+		connection, err := openMigrationDB(db.Source)
 		if err != nil {
 			backup.Close()
 			return decrypted, err
@@ -187,7 +189,7 @@ func (m *Migrator) Decrypt(ctx context.Context, options Options) (int, error) {
 				continue
 			}
 			if len(table.Primary) == 0 {
-				primary, primaryErr := loadPrimaryKeys(ctx, connection, db.Source.Schema, tableName)
+				primary, primaryErr := loadPrimaryKeys(ctx, connection, dialect, db.Source.Schema, tableName)
 				if primaryErr != nil {
 					connection.Close()
 					backup.Close()
@@ -200,7 +202,7 @@ func (m *Migrator) Decrypt(ctx context.Context, options Options) (int, error) {
 				backup.Close()
 				return decrypted, fmt.Errorf("table %s has no primary key; online decryption aborted", tableName)
 			}
-			records, readErr := buildDecryptRecords(ctx, connection, db, tableName, table)
+			records, readErr := buildDecryptRecords(ctx, connection, dialect, db, tableName, table)
 			if readErr != nil {
 				connection.Close()
 				backup.Close()
@@ -233,7 +235,7 @@ func (m *Migrator) Decrypt(ctx context.Context, options Options) (int, error) {
 				if end > len(records) {
 					end = len(records)
 				}
-				if err := applyPlain(ctx, connection, db.Source.Schema, tableName, table, records[start:end]); err != nil {
+				if err := applyPlain(ctx, connection, dialect, db.Source.Schema, tableName, table, records[start:end]); err != nil {
 					backup.Close()
 					connection.Close()
 					return decrypted, fmt.Errorf("decrypt batch after row %d: %w", start, err)
@@ -271,6 +273,7 @@ func (m *Migrator) Verify(ctx context.Context, options Options) (int, error) {
 		if !ok {
 			return verified, fmt.Errorf("database %s missing from snapshot", record.Database)
 		}
+		dialect := dialectFor(db.Source)
 		connection, err := migrationConnection(connections, db.Name, db.Source)
 		if err != nil {
 			return verified, err
@@ -279,7 +282,7 @@ func (m *Migrator) Verify(ctx context.Context, options Options) (int, error) {
 		if table == nil {
 			return verified, fmt.Errorf("table %s missing from snapshot", record.Table)
 		}
-		values, err := selectCurrent(ctx, connection, db.Source.Schema, record.Table, table, record.Primary, sortedKeys(record.Original))
+		values, err := selectCurrent(ctx, connection, dialect, db.Source.Schema, record.Table, table, record.Primary, sortedKeys(record.Original))
 		if err != nil {
 			return verified, err
 		}
@@ -327,12 +330,13 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 		if !ok {
 			return restored, fmt.Errorf("database %s missing from snapshot", record.Database)
 		}
+		dialect := dialectFor(db.Source)
 		connection, err := migrationConnection(connections, db.Name, db.Source)
 		if err != nil {
 			return restored, err
 		}
 		table := db.Tables[strings.ToLower(record.Table)]
-		values, err := selectCurrent(ctx, connection, db.Source.Schema, record.Table, table, record.Primary, sortedKeys(record.Original))
+		values, err := selectCurrent(ctx, connection, dialect, db.Source.Schema, record.Table, table, record.Primary, sortedKeys(record.Original))
 		if err == nil && !options.ForceRestore {
 			for column, expected := range record.Cipher {
 				currentExpected := expected
@@ -349,7 +353,7 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 			if record.Operation == "decrypt" {
 				restoreValues = record.Cipher
 			}
-			err = updateRow(ctx, connection, db.Source.Schema, record.Table, table, record.Primary, restoreValues)
+			err = updateRow(ctx, connection, dialect, db.Source.Schema, record.Table, table, record.Primary, restoreValues)
 		}
 		if err != nil {
 			return restored, err
@@ -359,13 +363,13 @@ func (m *Migrator) Restore(ctx context.Context, options Options) (int, error) {
 	return restored, nil
 }
 
-func buildRecords(ctx context.Context, connection *sql.DB, db *config.Database, tableName string, table *config.Table) ([]Record, error) {
+func buildRecords(ctx context.Context, connection *sql.DB, dialect sqlDialect, db *config.Database, tableName string, table *config.Table) ([]Record, error) {
 	columns := sortedEncryptedColumns(table)
 	queryColumns := append([]string{}, table.Primary...)
 	for _, column := range columns {
 		queryColumns = append(queryColumns, table.Columns[strings.ToLower(column)].Physical)
 	}
-	rows, err := connection.QueryContext(ctx, "SELECT "+quotedList(queryColumns)+" FROM "+qualified(db.Source.Schema, tableName))
+	rows, err := connection.QueryContext(ctx, "SELECT "+dialect.quotedList(queryColumns)+" FROM "+dialect.qualified(db.Source.Schema, tableName))
 	if err != nil {
 		return nil, err
 	}
@@ -413,13 +417,13 @@ func buildRecords(ctx context.Context, connection *sql.DB, db *config.Database, 
 	return result, rows.Err()
 }
 
-func buildDecryptRecords(ctx context.Context, connection *sql.DB, db *config.Database, tableName string, table *config.Table) ([]Record, error) {
+func buildDecryptRecords(ctx context.Context, connection *sql.DB, dialect sqlDialect, db *config.Database, tableName string, table *config.Table) ([]Record, error) {
 	columns := sortedEncryptedColumns(table)
 	queryColumns := append([]string{}, table.Primary...)
 	for _, column := range columns {
 		queryColumns = append(queryColumns, table.Columns[strings.ToLower(column)].Physical)
 	}
-	rows, err := connection.QueryContext(ctx, "SELECT "+quotedList(queryColumns)+" FROM "+qualified(db.Source.Schema, tableName))
+	rows, err := connection.QueryContext(ctx, "SELECT "+dialect.quotedList(queryColumns)+" FROM "+dialect.qualified(db.Source.Schema, tableName))
 	if err != nil {
 		return nil, err
 	}
@@ -464,10 +468,10 @@ func buildDecryptRecords(ctx context.Context, connection *sql.DB, db *config.Dat
 	return result, rows.Err()
 }
 
-func applyEncrypted(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
+func applyEncrypted(ctx context.Context, connection *sql.DB, dialect sqlDialect, schema, tableName string, table *config.Table, records []Record) error {
 	return inTransaction(ctx, connection, func(tx *sql.Tx) error {
 		for _, record := range records {
-			if err := updateRowTx(ctx, tx, schema, record.Table, table, sortedKeys(record.Primary), record.Primary, record.Cipher); err != nil {
+			if err := updateRowTx(ctx, tx, dialect, schema, record.Table, table, sortedKeys(record.Primary), record.Primary, record.Cipher); err != nil {
 				return err
 			}
 		}
@@ -477,7 +481,7 @@ func applyEncrypted(ctx context.Context, connection *sql.DB, schema, tableName s
 
 // validateCiphertextCapacity verifies character columns can hold encrypted
 // values. Batch tasks never modify table definitions.
-func validateCiphertextCapacity(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
+func validateCiphertextCapacity(ctx context.Context, connection *sql.DB, dialect sqlDialect, schema, tableName string, table *config.Table, records []Record) error {
 	required := make(map[string]int)
 	for _, record := range records {
 		for column, cipher := range record.Cipher {
@@ -505,10 +509,22 @@ func validateCiphertextCapacity(ctx context.Context, connection *sql.DB, schema,
 			ColumnType    string
 			CharMaxLength sql.NullInt64
 		}
-		err := connection.QueryRowContext(ctx, `SELECT DATA_TYPE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH
-			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?`,
-			schema, tableName, physical,
-		).Scan(&info.DataType, &info.ColumnType, &info.CharMaxLength)
+		var err error
+		if dialect.postgres {
+			err = connection.QueryRowContext(ctx, `SELECT data_type,character_maximum_length
+				FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 AND column_name=$3`,
+				schema, tableName, physical,
+			).Scan(&info.DataType, &info.CharMaxLength)
+			info.ColumnType = info.DataType
+			if info.CharMaxLength.Valid {
+				info.ColumnType = fmt.Sprintf("%s(%d)", info.DataType, info.CharMaxLength.Int64)
+			}
+		} else {
+			err = connection.QueryRowContext(ctx, `SELECT DATA_TYPE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH
+				FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?`,
+				schema, tableName, physical,
+			).Scan(&info.DataType, &info.ColumnType, &info.CharMaxLength)
+		}
 		if err != nil {
 			return fmt.Errorf("read column capacity for %s.%s: %w", tableName, physical, err)
 		}
@@ -526,7 +542,7 @@ func validateCiphertextColumnCapacity(dataType, columnType string, maxLength sql
 		needed = 0
 	}
 	switch strings.ToLower(dataType) {
-	case "varchar", "char":
+	case "varchar", "char", "character varying", "character":
 		if !maxLength.Valid || maxLength.Int64 < int64(needed) {
 			return fmt.Errorf("ciphertext requires %d characters but column is %s", needed, columnType)
 		}
@@ -550,10 +566,10 @@ func validateCiphertextColumnCapacity(dataType, columnType string, maxLength sql
 	return nil
 }
 
-func applyPlain(ctx context.Context, connection *sql.DB, schema, tableName string, table *config.Table, records []Record) error {
+func applyPlain(ctx context.Context, connection *sql.DB, dialect sqlDialect, schema, tableName string, table *config.Table, records []Record) error {
 	return inTransaction(ctx, connection, func(tx *sql.Tx) error {
 		for _, record := range records {
-			if err := updateRowTx(ctx, tx, schema, record.Table, table, sortedKeys(record.Primary), record.Primary, record.Original); err != nil {
+			if err := updateRowTx(ctx, tx, dialect, schema, record.Table, table, sortedKeys(record.Primary), record.Primary, record.Original); err != nil {
 				return err
 			}
 		}
@@ -573,13 +589,13 @@ func inTransaction(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) erro
 	return tx.Commit()
 }
 
-func updateRow(ctx context.Context, db *sql.DB, schema, tableName string, table *config.Table, primaryValues, values map[string]string) error {
+func updateRow(ctx context.Context, db *sql.DB, dialect sqlDialect, schema, tableName string, table *config.Table, primaryValues, values map[string]string) error {
 	return inTransaction(ctx, db, func(tx *sql.Tx) error {
-		return updateRowTx(ctx, tx, schema, tableName, table, sortedKeys(primaryValues), primaryValues, values)
+		return updateRowTx(ctx, tx, dialect, schema, tableName, table, sortedKeys(primaryValues), primaryValues, values)
 	})
 }
 
-func updateRowTx(ctx context.Context, tx *sql.Tx, schema, tableName string, table *config.Table, primary []string, primaryValues, values map[string]string) error {
+func updateRowTx(ctx context.Context, tx *sql.Tx, dialect sqlDialect, schema, tableName string, table *config.Table, primary []string, primaryValues, values map[string]string) error {
 	var sets, conditions []string
 	var args []any
 	for _, column := range sortedKeys(values) {
@@ -587,14 +603,14 @@ func updateRowTx(ctx context.Context, tx *sql.Tx, schema, tableName string, tabl
 		if rule := table.Columns[strings.ToLower(column)]; rule != nil {
 			physical = rule.Physical
 		}
-		sets = append(sets, quoteIdentifier(physical)+"=?")
+		sets = append(sets, dialect.quoteIdentifier(physical)+"="+dialect.placeholder(len(args)+1))
 		args = append(args, values[column])
 	}
 	for _, column := range primary {
-		conditions = append(conditions, quoteIdentifier(column)+"=?")
+		conditions = append(conditions, dialect.quoteIdentifier(column)+"="+dialect.placeholder(len(args)+1))
 		args = append(args, primaryValues[column])
 	}
-	statement := "UPDATE " + qualified(schema, tableName) + " SET " + strings.Join(sets, ",") + " WHERE " + strings.Join(conditions, " AND ")
+	statement := "UPDATE " + dialect.qualified(schema, tableName) + " SET " + strings.Join(sets, ",") + " WHERE " + strings.Join(conditions, " AND ")
 	result, err := tx.ExecContext(ctx, statement, args...)
 	if err != nil {
 		return err
@@ -605,11 +621,11 @@ func updateRowTx(ctx context.Context, tx *sql.Tx, schema, tableName string, tabl
 	return nil
 }
 
-func selectCurrent(ctx context.Context, db *sql.DB, schema, tableName string, table *config.Table, primaryValues map[string]string, columns []string) (map[string]string, error) {
+func selectCurrent(ctx context.Context, db *sql.DB, dialect sqlDialect, schema, tableName string, table *config.Table, primaryValues map[string]string, columns []string) (map[string]string, error) {
 	var conditions []string
 	var args []any
 	for _, column := range sortedKeys(primaryValues) {
-		conditions = append(conditions, quoteIdentifier(column)+"=?")
+		conditions = append(conditions, dialect.quoteIdentifier(column)+"="+dialect.placeholder(len(args)+1))
 		args = append(args, primaryValues[column])
 	}
 	physicalColumns := make([]string, len(columns))
@@ -619,7 +635,7 @@ func selectCurrent(ctx context.Context, db *sql.DB, schema, tableName string, ta
 			physicalColumns[index] = rule.Physical
 		}
 	}
-	query := "SELECT " + quotedList(physicalColumns) + " FROM " + qualified(schema, tableName) + " WHERE " + strings.Join(conditions, " AND ")
+	query := "SELECT " + dialect.quotedList(physicalColumns) + " FROM " + dialect.qualified(schema, tableName) + " WHERE " + strings.Join(conditions, " AND ")
 	values := make([]sql.NullString, len(columns))
 	destinations := make([]any, len(values))
 	for index := range values {
@@ -637,8 +653,19 @@ func selectCurrent(ctx context.Context, db *sql.DB, schema, tableName string, ta
 	return result, nil
 }
 
-func loadPrimaryKeys(ctx context.Context, db *sql.DB, schema, table string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION", schema, table)
+func loadPrimaryKeys(ctx context.Context, db *sql.DB, dialect sqlDialect, schema, table string) ([]string, error) {
+	query := "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION"
+	if dialect.postgres {
+		query = `SELECT kcu.column_name
+			FROM information_schema.table_constraints tc
+			JOIN information_schema.key_column_usage kcu
+			  ON tc.constraint_name=kcu.constraint_name
+			 AND tc.table_schema=kcu.table_schema
+			 AND tc.table_name=kcu.table_name
+			WHERE tc.constraint_type='PRIMARY' AND tc.table_schema=$1 AND tc.table_name=$2
+			ORDER BY kcu.ordinal_position`
+	}
+	rows, err := db.QueryContext(ctx, query, schema, table)
 	if err != nil {
 		return nil, err
 	}
@@ -678,6 +705,21 @@ func dataSource(source config.Source) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid backend address %q: %w", source.Address, err)
 	}
+	if dialectFor(source).postgres {
+		return dsgorm.BuildPostgresDSNWithOptions(
+			source.Username,
+			source.Password,
+			host,
+			port,
+			source.Database,
+			source.Schema,
+			"10s",
+			source.SSLMode,
+			source.CAPath,
+			source.CertPath,
+			source.KeyPath,
+		), nil
+	}
 	dsn := dsgorm.BuildMysqlDSN(
 		source.Username,
 		source.Password,
@@ -691,20 +733,32 @@ func dataSource(source config.Source) (string, error) {
 	return dsgorm.EnsureMysqlTLS(dsn)
 }
 
-func migrationConnection(cache map[string]*sql.DB, databaseName string, source config.Source) (*sql.DB, error) {
-	if connection := cache[databaseName]; connection != nil {
-		return connection, nil
-	}
+func openMigrationDB(source config.Source) (*sql.DB, error) {
 	dsn, err := dataSource(source)
 	if err != nil {
 		return nil, err
 	}
-	connection, err := sql.Open("mysql", dsn)
+	driver := "mysql"
+	if dialectFor(source).postgres {
+		driver = "pgx"
+	}
+	connection, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, err
 	}
 	connection.SetMaxOpenConns(1)
 	connection.SetMaxIdleConns(1)
+	return connection, nil
+}
+
+func migrationConnection(cache map[string]*sql.DB, databaseName string, source config.Source) (*sql.DB, error) {
+	if connection := cache[databaseName]; connection != nil {
+		return connection, nil
+	}
+	connection, err := openMigrationDB(source)
+	if err != nil {
+		return nil, err
+	}
 	cache[databaseName] = connection
 	return connection, nil
 }
@@ -786,22 +840,32 @@ func sortedKeys(values map[string]string) []string {
 	return keys
 }
 
-func qualified(schema, table string) string {
-	table = quoteIdentifier(table)
+func (d sqlDialect) qualified(schema, table string) string {
+	table = d.quoteIdentifier(table)
 	if schema == "" {
 		return table
 	}
-	return quoteIdentifier(schema) + "." + table
+	return d.quoteIdentifier(schema) + "." + table
 }
 
-func quotedList(columns []string) string {
+func (d sqlDialect) quotedList(columns []string) string {
 	result := make([]string, len(columns))
 	for index, column := range columns {
-		result[index] = quoteIdentifier(column)
+		result[index] = d.quoteIdentifier(column)
 	}
 	return strings.Join(result, ",")
 }
 
-func quoteIdentifier(value string) string {
+func (d sqlDialect) quoteIdentifier(value string) string {
+	if d.postgres {
+		return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+	}
 	return "`" + strings.ReplaceAll(value, "`", "``") + "`"
+}
+
+func (d sqlDialect) placeholder(index int) string {
+	if d.postgres {
+		return "$" + strconv.Itoa(index)
+	}
+	return "?"
 }

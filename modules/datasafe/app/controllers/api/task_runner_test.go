@@ -4,6 +4,7 @@ import (
 	"context"
 	"data-safe/app/model"
 	"data-safe/app/taskrunner"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -23,6 +24,9 @@ func TestUnifiedBatchTaskLifecycle(t *testing.T) {
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := model.RecordTaskError(task.TaskId, "old", "old", "", errors.New("previous failure")); err != nil {
+		t.Fatal(err)
+	}
 	runUnifiedBatchTask(task, taskrunner.Spec{ID: task.ID, TaskID: task.TaskId, Type: 1})
 	var stored model.CnfTaskModel
 	if err := db.First(&stored, task.ID).Error; err != nil {
@@ -30,6 +34,9 @@ func TestUnifiedBatchTaskLifecycle(t *testing.T) {
 	}
 	if stored.Status != model.TaskStatusSuccess || stored.DataCount != 42 || stored.Prop != "100.00" {
 		t.Fatalf("completed task: %+v", stored)
+	}
+	if errors := model.ListTaskErrors(task.TaskId); len(errors) != 0 {
+		t.Fatalf("previous task errors were not cleared: %+v", errors)
 	}
 
 	reload := filepath.Join(t.TempDir(), "reload-proxy")

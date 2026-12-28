@@ -95,9 +95,10 @@
 ### 192.168.0.68 实测
 
 - 服务：`srun-proxy.service`
-- 当前二进制 SHA-256：`f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`
-- 当前 PID：`4128903`
-- 最新部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
+- 当前二进制 SHA-256：`78679357edd15a6e0fee6407cc4acc9c56f68863c6ef2231e6fa8dc550128902`
+- 当前 PID：`4134233`
+- 最新部署备份：`/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`
+- PostgreSQL 原生标识符与目录透传部署备份：`/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`
 - 逻辑库名映射部署备份：`/srun3/backup/srun-proxy-pg-logical-catalog2-20261228-155702`
 - 协议范围收口与 SCRAM 修复部署备份：`/srun3/backup/srun-proxy-native-pairing-scram-20261228-154819`
 - 代理 TLS 命名统一部署备份：`/srun3/backup/srun-proxy-tls-label-20261228-154054`

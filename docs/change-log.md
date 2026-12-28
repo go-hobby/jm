@@ -892,3 +892,16 @@
 - `192.168.0.68` 使用审计记录中的两条原始 Navicat SQL 复测通过，`SELECT * FROM "public"."pg_demo_users" ORDER BY id LIMIT 10` 返回 `13800138000 | 张三 | *****@example.com`。
 - 根模块全量、竞态、`go vet` 通过。部署时旧进程因已有 Navicat 长连接在 systemd 90 秒停止超时后被终止并自动启动新版本。
 - 最新部署二进制 SHA-256 `f84dd62b75f5117c9cbb8a22c9561df9b46f9febeb0cacc194342c71cb3f4196`，PID `4128903`，回滚目录 `/srun3/backup/srun-proxy-pg-quoted-catalog-20261228-160257`。
+
+### PostgreSQL 全量加解密任务支持
+
+- 修复 DataSafe 全量解密任务在 PostgreSQL 数据源上报 `invalid connection`。批量任务执行器不再固定使用 MySQL 驱动和方言。
+- `internal/migration` 引入 `pgx/v5/stdlib`，PostgreSQL 使用原生 `pgx` DSN、双引号标识符、`$1` 占位符、PostgreSQL TLS 参数和系统目录主键/容量查询；MySQL/MariaDB 行为不变。
+- 新增 PostgreSQL 方言、DSN 和 `character varying` 容量测试。
+- 任务重试时删除历史聚合错误，避免成功任务详情继续显示上次失败。
+- 修复 PostgreSQL 前端排空缺陷。会话取消时主动关闭底层连接，空闲 Navicat/psql 会话不再拖到 systemd 90 秒强杀。新增单前端与协议复用层两个排水回归测试。
+- 在 `192.168.0.68` 重跑任务 `1798445336005574319` 成功，状态“已完成”，进度 100%，影响 1 行，错误列表为空。
+- 直接检查 PostgreSQL 物理表确认 `phone=13800138000`、`user_real_name=张三`、`email=alice@example.com`；策略已停用。
+- 生成 `/srun3/data/jm-migrations/task-1798445336005574319.jsonl.jmenc`，SHA-256 校验 `OK`。
+- 根模块全量、竞态、`go vet`、DataSafe API/model 测试全部通过。
+- 最新部署二进制 SHA-256 `78679357edd15a6e0fee6407cc4acc9c56f68863c6ef2231e6fa8dc550128902`，PID `4134233`，回滚目录 `/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`。

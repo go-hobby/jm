@@ -264,6 +264,7 @@ func (*Task) Exec(c *gin.Context) {
 
 func runUnifiedBatchTask(task model.CnfTaskModel, spec taskrunner.Spec) {
 	started := time.Now()
+	_ = model.DeleteTaskErrors(task.TaskId)
 	progress := func(update taskrunner.Progress) {
 		percent := float64(0)
 		if update.Total > 0 {

@@ -61,6 +61,8 @@ func (f Frontend) Serve(ctx context.Context, listener net.Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			stopConn := context.AfterFunc(sessions, func() { _ = conn.Close() })
+			defer stopConn()
 			defer conn.Close()
 			f.Runtime.Active.Add(1)
 			defer f.Runtime.Active.Add(-1)
