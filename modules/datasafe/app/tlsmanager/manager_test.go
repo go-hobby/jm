@@ -120,6 +120,46 @@ func TestSavePEMRejectsMismatchedKey(t *testing.T) {
 	}
 }
 
+func TestSaveCAForPostgres(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("JM_TLS_MANAGED_DIR", filepath.Join(dir, "managed"))
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(77), Subject: pkix.Name{CommonName: "PostgreSQL Test CA"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	generated, err := SaveCA("postgres-ca", caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = RemoveManaged(generated.CertPath, generated.KeyPath, generated.CAPath) })
+	if generated.KeyPath != "" || generated.CertPath == "" || generated.CertPath != generated.CAPath {
+		t.Fatalf("CA-only generated paths = %+v", generated)
+	}
+	if info, err := ValidateCAFile(generated.CAPath); err != nil || info.Subject != "CN=PostgreSQL Test CA" {
+		t.Fatalf("ValidateCAFile = %+v, %v", info, err)
+	}
+	leaf, err := Generate("leaf-not-ca", "localhost", []string{"localhost"}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = RemoveManaged(leaf.CertPath, leaf.KeyPath, leaf.CAPath) })
+	if _, err := ValidateCAFile(leaf.CertPath); err == nil {
+		t.Fatal("non-CA leaf certificate was accepted as a PostgreSQL CA")
+	}
+}
+
 func TestMinTLSVersion(t *testing.T) {
 	for input, want := range map[string]uint16{"": 0x0303, "TLSv1.2": 0x0303, "TLSv1.3": 0x0304, "1.3": 0x0304} {
 		got, err := MinTLSVersion(input)

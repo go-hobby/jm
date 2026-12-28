@@ -154,3 +154,12 @@ func DeleteTLSCertificate(id int64) error {
 	}
 	return nil
 }
+
+func TLSCertificateInUse(id int64) (bool, error) {
+	var count int64
+	if err := variable.GormDb.Model(&CnfDataSourceModel{}).
+		Where("tls_certificate_id = ?", id).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}

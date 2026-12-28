@@ -225,8 +225,8 @@ func SaveSchedule(sourceID int64, enabled bool, expression string, retentionDays
 	if err := variable.GormDb.First(&source, sourceID).Error; err != nil {
 		return result, errors.New("数据源不存在")
 	}
-	if !isMySQLFamily(source.Type) {
-		return result, errors.New("当前仅支持 MySQL/MariaDB 源数据备份")
+	if !isSupportedSourceType(source.Type) {
+		return result, errors.New("当前仅支持 MySQL/MariaDB/PostgreSQL 源数据备份")
 	}
 
 	now := time.Now()
@@ -288,8 +288,8 @@ func EnqueueBackup(sourceID int64, trigger string) (model.CnfBackupRecordModel, 
 	if err := variable.GormDb.First(&source, sourceID).Error; err != nil {
 		return model.CnfBackupRecordModel{}, errors.New("数据源不存在")
 	}
-	if !isMySQLFamily(source.Type) {
-		return model.CnfBackupRecordModel{}, errors.New("当前仅支持 MySQL/MariaDB 源数据备份")
+	if !isSupportedSourceType(source.Type) {
+		return model.CnfBackupRecordModel{}, errors.New("当前仅支持 MySQL/MariaDB/PostgreSQL 源数据备份")
 	}
 	scopes, err := ActiveEncryptionScope(sourceID)
 	if err != nil {
@@ -422,7 +422,7 @@ func writeTargetedBackup(
 
 	plans := make([]backupTablePlan, 0, len(scopes))
 	for _, scope := range scopes {
-		primaryKeys, err := dsgorm.GetPrimaryKeyColumns(ctx, sourceGormDB, source.Dbname, scope.Table)
+		primaryKeys, err := dsgorm.GetPrimaryKeyColumns(ctx, sourceGormDB, sourceMetadataSchema(source), scope.Table)
 		if err != nil {
 			return 0, fmt.Errorf("读取表 %s 主键失败: %w", scope.Table, err)
 		}
@@ -448,7 +448,7 @@ func writeTargetedBackup(
 	}
 	defer tx.Rollback()
 
-	totalRows, err := writeScopedBackup(ctx, tx, source.Dbname, plans, writer)
+	totalRows, err := writeScopedBackupDialect(ctx, tx, source.Dbname, plans, writer, isPostgresSource(source.Type))
 	if err != nil {
 		return 0, err
 	}
@@ -465,6 +465,17 @@ func writeScopedBackup(
 	plans []backupTablePlan,
 	writer io.Writer,
 ) (int64, error) {
+	return writeScopedBackupDialect(ctx, tx, databaseName, plans, writer, false)
+}
+
+func writeScopedBackupDialect(
+	ctx context.Context,
+	tx *sql.Tx,
+	databaseName string,
+	plans []backupTablePlan,
+	writer io.Writer,
+	postgres bool,
+) (int64, error) {
 	encoder := json.NewEncoder(writer)
 	if err := encoder.Encode(backupLine{
 		Type:     "manifest",
@@ -477,7 +488,7 @@ func writeScopedBackup(
 
 	var totalRows int64
 	for _, plan := range plans {
-		query, columns, err := buildSelectSQL(plan)
+		query, columns, err := buildSelectSQLDialect(plan, postgres)
 		if err != nil {
 			return totalRows, err
 		}
@@ -716,12 +727,13 @@ func runRestore(record model.CnfBackupRecordModel, source model.CnfDataSourceMod
 	defer cancel()
 	failureLogger := newRestoreFailureLogger(record.ID)
 	defer failureLogger.Close()
-	restoredRows, skippedRows, err := applyScopedBackup(
+	restoredRows, skippedRows, err := applyScopedBackupDialect(
 		ctx,
 		sqlDB,
 		source.Dbname,
 		file,
 		failureLogger.Log,
+		isPostgresSource(source.Type),
 	)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
@@ -751,6 +763,17 @@ func applyScopedBackup(
 	reader io.Reader,
 	onFailure func(table string, rowNumber int64, primaryKey map[string]backupCell, cause error),
 ) (int64, int64, error) {
+	return applyScopedBackupDialect(ctx, db, databaseName, reader, onFailure, false)
+}
+
+func applyScopedBackupDialect(
+	ctx context.Context,
+	db *sql.DB,
+	databaseName string,
+	reader io.Reader,
+	onFailure func(table string, rowNumber int64, primaryKey map[string]backupCell, cause error),
+	postgres bool,
+) (int64, int64, error) {
 	if onFailure == nil {
 		onFailure = func(string, int64, map[string]backupCell, error) {}
 	}
@@ -777,7 +800,7 @@ func applyScopedBackup(
 		if _, exists := plans[plan.Table]; exists {
 			return 0, 0, fmt.Errorf("备份清单中的表 %s 重复", plan.Table)
 		}
-		if _, err := buildUpdateSQL(plan); err != nil {
+		if _, err := buildUpdateSQLDialect(plan, postgres); err != nil {
 			return 0, 0, err
 		}
 		plans[plan.Table] = plan
@@ -831,7 +854,7 @@ func applyScopedBackup(
 			}
 			statement := statements[plan.Table]
 			if statement == nil {
-				updateSQL, err := buildUpdateSQL(plan)
+				updateSQL, err := buildUpdateSQLDialect(plan, postgres)
 				if err != nil {
 					return restored, skipped, err
 				}
@@ -932,14 +955,18 @@ func restoreArguments(line backupLine, plan backupTablePlan) ([]any, error) {
 }
 
 func buildSelectSQL(plan backupTablePlan) (string, []string, error) {
-	table, err := dsgorm.QuoteIdentifier(plan.Table)
+	return buildSelectSQLDialect(plan, false)
+}
+
+func buildSelectSQLDialect(plan backupTablePlan, postgres bool) (string, []string, error) {
+	table, err := quoteBackupIdentifier(plan.Table, postgres)
 	if err != nil {
 		return "", nil, fmt.Errorf("表名无效: %w", err)
 	}
 	columns := selectColumns(plan)
 	quotedColumns := make([]string, 0, len(columns))
 	for _, column := range columns {
-		quoted, err := dsgorm.QuoteIdentifier(column)
+		quoted, err := quoteBackupIdentifier(column, postgres)
 		if err != nil {
 			return "", nil, fmt.Errorf("表 %s 字段名无效: %w", plan.Table, err)
 		}
@@ -947,7 +974,7 @@ func buildSelectSQL(plan backupTablePlan) (string, []string, error) {
 	}
 	orderColumns := make([]string, 0, len(plan.PrimaryKeys))
 	for _, column := range plan.PrimaryKeys {
-		quoted, err := dsgorm.QuoteIdentifier(column)
+		quoted, err := quoteBackupIdentifier(column, postgres)
 		if err != nil {
 			return "", nil, fmt.Errorf("表 %s 主键名无效: %w", plan.Table, err)
 		}
@@ -963,25 +990,37 @@ func buildSelectSQL(plan backupTablePlan) (string, []string, error) {
 }
 
 func buildUpdateSQL(plan backupTablePlan) (string, error) {
-	table, err := dsgorm.QuoteIdentifier(plan.Table)
+	return buildUpdateSQLDialect(plan, false)
+}
+
+func buildUpdateSQLDialect(plan backupTablePlan, postgres bool) (string, error) {
+	table, err := quoteBackupIdentifier(plan.Table, postgres)
 	if err != nil {
 		return "", fmt.Errorf("表名无效: %w", err)
 	}
 	assignments := make([]string, 0, len(plan.Columns))
+	argument := 0
+	placeholder := func() string {
+		if postgres {
+			argument++
+			return fmt.Sprintf("$%d", argument)
+		}
+		return "?"
+	}
 	for _, column := range plan.Columns {
-		quoted, err := dsgorm.QuoteIdentifier(column)
+		quoted, err := quoteBackupIdentifier(column, postgres)
 		if err != nil {
 			return "", fmt.Errorf("表 %s 字段名无效: %w", plan.Table, err)
 		}
-		assignments = append(assignments, quoted+" = ?")
+		assignments = append(assignments, quoted+" = "+placeholder())
 	}
 	conditions := make([]string, 0, len(plan.PrimaryKeys))
 	for _, column := range plan.PrimaryKeys {
-		quoted, err := dsgorm.QuoteIdentifier(column)
+		quoted, err := quoteBackupIdentifier(column, postgres)
 		if err != nil {
 			return "", fmt.Errorf("表 %s 主键名无效: %w", plan.Table, err)
 		}
-		conditions = append(conditions, quoted+" = ?")
+		conditions = append(conditions, quoted+" = "+placeholder())
 	}
 	return fmt.Sprintf(
 		"UPDATE %s SET %s WHERE %s",
@@ -989,6 +1028,18 @@ func buildUpdateSQL(plan backupTablePlan) (string, error) {
 		strings.Join(assignments, ", "),
 		strings.Join(conditions, " AND "),
 	), nil
+}
+
+func quoteBackupIdentifier(value string, postgres bool) (string, error) {
+	quoted, err := dsgorm.QuoteIdentifier(value)
+	if err != nil || !postgres {
+		return quoted, err
+	}
+	if len(quoted) >= 2 && quoted[0] == '`' && quoted[len(quoted)-1] == '`' {
+		value = strings.ReplaceAll(quoted[1:len(quoted)-1], "``", "`")
+		return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`, nil
+	}
+	return quoted, nil
 }
 
 func selectColumns(plan backupTablePlan) []string {
@@ -1073,16 +1124,42 @@ func decodeBackupCell(cell backupCell) (any, error) {
 }
 
 func openSourceDatabase(source model.CnfDataSourceModel) (*gorm.DB, *sql.DB, error) {
-	dsn := dsgorm.BuildMysqlDSN(
-		source.Username,
-		source.Password,
-		source.Ip,
-		source.Port,
-		source.Dbname,
-		"10s",
-		source.CaPath,
-		source.MysqlTLSVersion,
-	)
+	var dsn string
+	if isPostgresSource(source.Type) {
+		caPath := source.CaPath
+		certPath := ""
+		keyPath := ""
+		if source.TLSCertificateID > 0 {
+			if certificate, err := model.FindTLSCertificate(source.TLSCertificateID); err == nil {
+				if strings.TrimSpace(certificate.KeyPath) != "" {
+					certPath = certificate.CertPath
+					keyPath = certificate.KeyPath
+				}
+				if caPath == "" {
+					if strings.TrimSpace(certificate.CAPath) != "" {
+						caPath = certificate.CAPath
+					} else if strings.TrimSpace(certificate.KeyPath) == "" {
+						caPath = certificate.CertPath
+					}
+				}
+			}
+		}
+		dsn = dsgorm.BuildPostgresDSNWithOptions(
+			source.Username, source.Password, source.Ip, source.Port, source.Dbname,
+			sourceMetadataSchema(source), "10s", source.PostgresSSLMode, caPath, certPath, keyPath,
+		)
+	} else {
+		dsn = dsgorm.BuildMysqlDSN(
+			source.Username,
+			source.Password,
+			source.Ip,
+			source.Port,
+			source.Dbname,
+			"10s",
+			source.CaPath,
+			source.MysqlTLSVersion,
+		)
+	}
 	sourceGormDB, err := dsgorm.GetSqlDriver(dsn)
 	if err != nil {
 		return nil, nil, fmt.Errorf("连接源数据库失败: %w", err)
@@ -1263,6 +1340,29 @@ func isMySQLFamily(value string) bool {
 	default:
 		return false
 	}
+}
+
+func isPostgresSource(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "postgres", "postgresql", "pg", "pgx":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSupportedSourceType(value string) bool {
+	return isMySQLFamily(value) || isPostgresSource(value)
+}
+
+func sourceMetadataSchema(source model.CnfDataSourceModel) string {
+	if !isPostgresSource(source.Type) {
+		return source.Dbname
+	}
+	if schema := strings.TrimSpace(source.Schema); schema != "" {
+		return schema
+	}
+	return "public"
 }
 
 func backupTimeout() time.Duration {

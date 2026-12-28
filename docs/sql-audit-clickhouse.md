@@ -111,9 +111,9 @@ HTTP 客户端使用独立连接池，`MaxIdleConns=64`、`MaxIdleConnsPerHost=3
 生产切换步骤：
 
 1. 在运行设置中保存 ClickHouse 配置，但保持 MySQL 生效或先不重启。
-2. 停止 `srun-jm.service`，冻结 MariaDB 审计写入。
+2. 停止 `srun-proxy.service`，冻结 MariaDB 审计写入。
 3. 执行回填命令，直到 MariaDB 行数和最大 ID 与 ClickHouse 一致。
-4. 启动 `srun-jm.service`，写入和页面读取同时切换到 ClickHouse。
+4. 启动 `srun-proxy.service`，写入和页面读取同时切换到 ClickHouse。
 
 ## 2026-12-27 生产切换结果
 
@@ -145,7 +145,7 @@ HTTP 客户端使用独立连接池，`MaxIdleConns=64`、`MaxIdleConnsPerHost=3
 ## 回滚
 
 1. 在运行设置中将“审计存储类型”改回 `MySQL（默认）` 并保存。
-2. 重启 `srun-jm.service`。
+2. 重启 `srun-proxy.service`。
 3. 服务恢复使用 MariaDB `jm_sql_audit` 写入与页面读取。
 
 MariaDB 旧表在切换时未删除，可直接回滚。切换期间写入 ClickHouse 的新记录不会自动反向写入 MariaDB，回滚前如需保留这段时间的审计，应先导出 ClickHouse 数据。

@@ -6,7 +6,7 @@
 
 页面顶部原有“重载策略”只重新加载内存中的加解密策略快照，不重启操作系统进程，也不会重新初始化 SQL 审计写入器、代理端口和监听配置。
 
-运行设置中的端口、握手版本和 ClickHouse 存储配置在进程启动时读取，修改后需要重启 `srun-jm.service` 才会生效。
+运行设置中的端口、握手版本和 ClickHouse 存储配置在进程启动时读取，修改后需要重启 `srun-proxy.service` 才会生效。
 
 ## 实现
 
@@ -27,7 +27,7 @@
 - 旧进程 PID：`606851`。
 - 新进程 PID：`611027`。
 - 从提交重启到 `/readyz=ready` 约 37 秒，包括 30 秒连接排空和 systemd 拉起时间。
-- 服务重启后 `/readyz=ready`，`srun-jm.service` 保持 `active`。
+- 服务重启后 `/readyz=ready`，`srun-proxy.service` 保持 `active`。
 
 ## 页面使用
 

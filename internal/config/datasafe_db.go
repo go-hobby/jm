@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 )
@@ -25,6 +26,14 @@ type dataSafeSource struct {
 	Schema             string
 	Port               int64
 	CAPath, TLSVersion string
+	PostgresSSLMode    string
+	TLSCertificateID   int64
+}
+type dataSafeTLSCertificate struct {
+	ID                int64
+	CertPath, KeyPath string
+	CAPath            string
+	NotAfter          int64
 }
 type dataSafeAlgorithm struct {
 	ID                int64
@@ -50,11 +59,12 @@ type dataSafeSettings struct {
 	MaxPoolSize     int
 }
 type dataSafeRows struct {
-	Sources    []dataSafeSource
-	Algorithms []dataSafeAlgorithm
-	Strategies []dataSafeStrategy
-	Apps       []dataSafeApp
-	Settings   dataSafeSettings
+	Sources      []dataSafeSource
+	Algorithms   []dataSafeAlgorithm
+	Strategies   []dataSafeStrategy
+	Apps         []dataSafeApp
+	Certificates []dataSafeTLSCertificate
+	Settings     dataSafeSettings
 }
 
 // LoadDataSafeDatabase reads the DataSafe control tables directly and builds
@@ -94,9 +104,9 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 		}
 		return rows.Err()
 	}
-	if err := query("SELECT id,name,type,ip,port,dbname,schema,username,password,ca_path,mysql_tls_version FROM cnf_data_source ORDER BY id", func(rows *sql.Rows) error {
+	if err := query("SELECT id,name,type,ip,port,dbname,schema,username,password,ca_path,mysql_tls_version,postgres_ssl_mode,tls_certificate_id FROM cnf_data_source ORDER BY id", func(rows *sql.Rows) error {
 		var row dataSafeSource
-		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.IP, &row.Port, &row.DBName, &row.Schema, &row.Username, &row.Password, &row.CAPath, &row.TLSVersion); err != nil {
+		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.IP, &row.Port, &row.DBName, &row.Schema, &row.Username, &row.Password, &row.CAPath, &row.TLSVersion, &row.PostgresSSLMode, &row.TLSCertificateID); err != nil {
 			return err
 		}
 		result.Sources = append(result.Sources, row)
@@ -134,6 +144,16 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 	}); err != nil {
 		return result, fmt.Errorf("read DataSafe applications: %w", err)
 	}
+	if err := query("SELECT id,cert_path,key_path,ca_path,not_after FROM cnf_tls_certificate ORDER BY id", func(rows *sql.Rows) error {
+		var row dataSafeTLSCertificate
+		if err := rows.Scan(&row.ID, &row.CertPath, &row.KeyPath, &row.CAPath, &row.NotAfter); err != nil {
+			return err
+		}
+		result.Certificates = append(result.Certificates, row)
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read DataSafe TLS certificates: %w", err)
+	}
 	settingRows, err := db.QueryContext(ctx, "SELECT proxy_port,proxy_server_version,proxy_server_version_suffix,datasource_max_pool_size FROM cnf_proxy_setting WHERE id=1")
 	if err != nil {
 		return result, fmt.Errorf("read DataSafe proxy settings: %w", err)
@@ -156,6 +176,10 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 		algorithms[algorithm.ID] = algorithm
 	}
 	poolSize := dataSourceMaxPoolSize(input.Settings.MaxPoolSize)
+	certificates := make(map[int64]dataSafeTLSCertificate, len(input.Certificates))
+	for _, certificate := range input.Certificates {
+		certificates[certificate.ID] = certificate
+	}
 	databases := make(map[string]*Database, len(input.Sources))
 	sourceNames := make(map[int64]string, len(input.Sources))
 	for _, source := range input.Sources {
@@ -168,7 +192,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			Username: source.Username, Password: source.Password, Type: databaseType,
 			Max: poolSize, Timeout: 5000,
 			Address: fmt.Sprintf("%s:%d", source.IP, source.Port),
-			TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
+			TLS:     strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
 			TLSVersion: strings.TrimSpace(source.TLSVersion),
 		}
 		if databaseType == "postgres" {
@@ -176,14 +200,38 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			if schema == "" {
 				schema = "public"
 			}
-			sslMode := "disable"
-			if sourceValue.CAPath != "" {
-				sslMode = "verify-full"
-				sourceValue.TLS = true
+			if source.TLSCertificateID > 0 {
+				certificate, exists := certificates[source.TLSCertificateID]
+				if !exists {
+					return nil, fmt.Errorf("PostgreSQL data source %q references missing TLS certificate %d", source.Name, source.TLSCertificateID)
+				}
+				if certificate.NotAfter > 0 && certificate.NotAfter < time.Now().Unix() {
+					return nil, fmt.Errorf("PostgreSQL data source %q TLS certificate is expired", source.Name)
+				}
+				if strings.TrimSpace(certificate.KeyPath) != "" {
+					sourceValue.CertPath = certificate.CertPath
+					sourceValue.KeyPath = certificate.KeyPath
+				}
+				if strings.TrimSpace(sourceValue.CAPath) == "" {
+					if strings.TrimSpace(certificate.CAPath) != "" {
+						sourceValue.CAPath = certificate.CAPath
+					} else if strings.TrimSpace(certificate.KeyPath) == "" {
+						sourceValue.CAPath = certificate.CertPath
+					}
+				}
 			}
+			sslMode := strings.ToLower(strings.TrimSpace(source.PostgresSSLMode))
+			if sslMode == "" {
+				if sourceValue.CAPath != "" || sourceValue.CertPath != "" {
+					sslMode = "verify-full"
+				} else {
+					sslMode = "disable"
+				}
+			}
+			sourceValue.TLS = sslMode != "disable"
+			sourceValue.SSLMode = sslMode
 			sourceValue.Database = source.DBName
 			sourceValue.Schema = schema
-			sourceValue.SSLMode = sslMode
 			sourceValue.URL = fmt.Sprintf("jdbc:postgresql://%s:%d/%s?currentSchema=%s&sslmode=%s",
 				source.IP, source.Port, source.DBName, url.QueryEscape(schema), sslMode)
 		} else {
@@ -196,7 +244,7 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 			sourceValue.URL = fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL)
 		}
 		databases[source.Name] = &Database{
-			Name: source.Name,
+			Name:   source.Name,
 			Source: sourceValue,
 			Tables: make(map[string]*Table),
 		}

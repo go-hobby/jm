@@ -66,7 +66,7 @@ jm-v2.0.0-linux-amd64/
 ├── bin/jm                          统一 jm 二进制（代理 + DataSafe）
 ├── deploy/
 │   ├── install-jm.sh               仅升级二进制的兼容脚本
-│   ├── srun-jm.service
+│   ├── srun-proxy.service
 │   ├── single-node-acceptance.sh
 │   ├── backup-mariadb-encrypted.sh
 │   ├── backup-clickhouse-encrypted.sh
@@ -157,7 +157,7 @@ sudo env \
    - `/etc/jm/tls/datasafe.crt`、`datasafe.key`（未指定已有证书时自签）；
    - `/etc/jm/admin-password`（随机管理员密码，权限 `0600`）。
 5. 安装 `/srun3/bin/jm`、systemd 服务单元和 `/usr/local/sbin/jm-*` 运维脚本。
-6. 启动并启用 `srun-jm.service`。
+6. 启动并启用 `srun-proxy.service`。
 7. 等待 `livez` 和 DataSafe 管理端就绪；若尚未输入授权码，则标记 `license_pending` 而不是让安装失败。
 8. 创建数据库表后把 `admin` 初始密码改成随机密码。
 9. 检测到 `srun-mariadb.service` 和 `mariabackup` 时启用 MariaDB 加密备份定时器。
@@ -225,7 +225,7 @@ sudo ./install.sh --upgrade
 4. 保留原 `encrypt.conf` 中的 `datasource_*`、数据库 TLS 设置等字段，更新控制连接账号和目录配置。
 5. 停止并禁用 `srun-shardingsphere.service`、`srun-datasafe.service`，释放 `3307`、`8089` 端口；旧 Java 目录保留不删除。
 6. 如果旧库已有宽表 `jm_sql_audit`，先备份并执行 SQL 审计拆分迁移。
-7. 安装 `srun-jm.service`、启动统一 `jm` 进程，并验证 `livez`、DataSafe 页面和 `readyz`。
+7. 安装 `srun-proxy.service`、启动统一 `jm` 进程，并验证 `livez`、DataSafe 页面和 `readyz`。
 
 旧版本 `ss_license` 中已绑定的授权码和主机机器码保持不变，因此原授权通常可直接继续使用。若旧环境使用自定义数据库 TLS CA，安装脚本会在控制连接中保留 CA，并提示审计连接使用 `tls=skip-verify`；可在 `/etc/jm/jm.env` 中通过 `JM_SQL_AUDIT_TLS_PARAM` 调整为受信任 CA 策略。
 
@@ -234,7 +234,7 @@ sudo ./install.sh --upgrade
 ## 七、安装后验证
 
 ```sh
-systemctl is-active srun-jm.service
+systemctl is-active srun-proxy.service
 curl -fsS http://127.0.0.1:9307/livez
 curl -sS http://127.0.0.1:9307/readyz
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8089/
@@ -313,9 +313,9 @@ sudo /usr/local/sbin/jm-backup-clickhouse-encrypted
 
 ```sh
 cp -a /srun3/backup/jm-install-<时间戳>/jm /srun3/bin/jm
-cp -a /srun3/backup/jm-install-<时间戳>/srun-jm.service /etc/systemd/system/srun-jm.service
+cp -a /srun3/backup/jm-install-<时间戳>/srun-proxy.service /etc/systemd/system/srun-proxy.service
 systemctl daemon-reload
-systemctl restart srun-jm.service
+systemctl restart srun-proxy.service
 ```
 
 如果本次升级完成了 SQL 审计表拆分，旧二进制不能直接读取拆分后的新表结构。回滚时需要先从备份的 `jm_sql_audit-before-split.sql.zst` 恢复旧审计表，再回滚二进制；恢复会丢失升级后新产生的审计记录。
@@ -347,8 +347,8 @@ sudo env JM_DB_HOST=127.0.0.1 JM_DB_PORT=3306 \
 ### 服务未启动
 
 ```sh
-systemctl status srun-jm.service --no-pager
-journalctl -u srun-jm.service -n 120 --no-pager
+systemctl status srun-proxy.service --no-pager
+journalctl -u srun-proxy.service -n 120 --no-pager
 ```
 
 ### 端口无法连接

@@ -1,0 +1,112 @@
+# PostgreSQL 证书、前端选择与备份恢复支持
+
+## 数据源页面
+
+- 数据源“数据库类型”下拉框新增 `PostgreSQL`，并保留 `MySQL / MariaDB`。
+- 选择 PostgreSQL 时默认端口从 `3306` 切换为 `5432`，显示 `Schema` 输入框并默认 `public`。
+- PostgreSQL TLS 面板提供 `verify-full`、`verify-ca`、`require`、`prefer`、`allow` 五种 SSL 模式。
+- 可从证书库选择 PostgreSQL CA 证书或客户端证书，也可直接填写服务器上已有的 CA 路径。
+- 编辑数据源时根据 `postgres_ssl_mode`、CA 路径或证书引用回显 TLS 状态。
+- 数据源列表的 TLS 状态同时识别 MySQL CA 与 PostgreSQL SSL 模式或证书引用。
+- 前端源码位于独立仓库分支 `feature/pgsql-support-ui`，未提交、未推送；仅将构建后的 SPA 放入 `jm/modules/datasafe/web/dist`。
+
+## 证书库与用途
+
+证书库采用统一 PEM 管理，但不同用途不能混用：
+
+| 证书用途 | 所需材料 | 约束 |
+| --- | --- | --- |
+| MySQL 代理 3307 服务端 | 证书 + 私钥 | SAN 必须匹配客户端连接地址，CA-only 证书不能选用 |
+| PostgreSQL 服务端校验 | CA 公钥证书 | 支持仅上传 CA，不含私钥 |
+| PostgreSQL 客户端 mTLS | 客户端证书 + 私钥 + CA | PostgreSQL 必须信任对应 CA |
+
+实现内容：
+
+- `cnf_data_source` 新增 `postgres_ssl_mode` 和 `tls_certificate_id`，字段备注分别为“PostgreSQL SSL模式”和“关联TLS证书ID”。
+- 新迁移版本 `202612280028_add_postgresql_tls_data_source`。
+- 数据源连接测试、创建、编辑均校验证书存在、未过期，并校验证书/私钥必须成对。
+- `BuildPostgresDSNWithOptions` 支持 `sslmode`、`sslrootcert`、`sslcert`、`sslkey`。
+- 代理 `pgx` TLS 配置支持加载 CA 与客户端证书/私钥。
+- 证书页新增“上传 CA 证书”，上传内容必须是 `IsCA=true` 的 CA 证书。
+- CA-only 记录保存 `CertPath=CAPath`、`KeyPath=""`，证书列表显示 `PostgreSQL CA` 标识。
+- CA-only 证书不能设置为 3307 前端证书。
+- 被数据源引用的证书禁止删除，返回“该证书正在用于数据库 TLS，请先切换数据源证书”。
+- 证书页与数据源页的新文案已补充英文翻译。
+
+## PostgreSQL 数据备份与恢复
+
+现有“加密字段原值备份”扩展为 MySQL、MariaDB、PostgreSQL 通用：
+
+- 开放 PostgreSQL 数据源的计划任务、手动备份和恢复入口。
+- PostgreSQL 主键读取改用 schema 元数据查询，默认 schema 为 `public`。
+- PostgreSQL 备份 SQL 使用双引号标识符：
+
+```sql
+SELECT "id", "phone", "user_real_name" FROM "pg_demo_users" ORDER BY "id"
+```
+
+- 恢复 SQL 使用 PostgreSQL 位置参数：
+
+```sql
+UPDATE "pg_demo_users" SET "phone" = $1, "user_real_name" = $2 WHERE "id" = $3
+```
+
+- 备份源连接复用数据源的 PostgreSQL TLS 模式、CA、客户端证书/私钥。
+- JSONL 备份格式保持不变，包含清单、主键、加密字段和结束校验。
+- 恢复按主键更新，只恢复备份中的加密字段，不覆盖邮箱等未加密字段。
+- MySQL/MariaDB 的备份 SQL 行为和 JSONL 格式保持不变。
+
+## 192.168.0.68 实测
+
+当前部署：
+
+- 服务：`srun-proxy.service`，状态 `active`、`enabled`。
+- PID：`4110372`。
+- 二进制 SHA-256：`0ab07c2c65a674d41a44a4322df6e43c5b27b8f307f661afd0fba29ba275c8a6`。
+- 备份目录：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`。
+
+页面与服务验证：
+
+- 新前端资源为 `assets/index.fad47b4c.js`。
+- `/assets/DataSource.21b7014e.js` 包含 `PostgreSQL`、`postgres_ssl_mode`、`tls_certificate_id`。
+- `/assets/TlsCertificates.45311846.js` 包含 PostgreSQL CA 上传与证书选择功能。
+- 数据源 API 返回 `postgres_ssl_mode` 与 `tls_certificate_id`。
+
+PostgreSQL TLS 验证：
+
+- 在 `192.168.0.68` 为测试 PostgreSQL 配置服务器证书与测试 CA，开启 `ssl=on`。
+- 在证书页上传 CA-only 证书“postgres-demo-ca”。
+- 将数据源 `postgres_demo` 设置为 `verify-full` 并引用该 CA 证书，数据源连接测试通过。
+- 通过代理查询后，`pg_stat_ssl` 返回 `application_name=jm, ssl=t, version=TLSv1.3`。
+- 尝试删除正在被数据源使用的 CA 证书被服务端拒绝。
+
+3307 前端 TLS：
+
+- 在证书页生成 `srun-proxy-frontend-20261228`，SAN 包含 `192.168.0.68`、`127.0.0.1`、`localhost`。
+- 保存为 3307 当前证书，最低 TLS 1.2，同时允许明文。
+- 重启 `srun-proxy` 后 `openssl s_client -starttls mysql` 协商为 TLS 1.3。
+- Connector/J `requireSSL=true` 经 3307 查询 `pg_demo_users` 成功，修复了 Navicat 的 SSL 协商失败。
+
+备份恢复验证：
+
+- 通过页面 API 对 `postgres_demo` 创建两次备份，均成功，记录 1 和记录 2 均为 454 字节。
+- 第二次备份在启用 PostgreSQL TLS 后执行，确认备份源连接支持 TLS。
+- 备份范围仅包含 `pg_demo_users.phone` 和 `pg_demo_users.user_real_name`，不含未加密邮箱。
+- 手动破坏 PostgreSQL 中 `phone`、`user_real_name` 后执行恢复，结果为“恢复成功，成功 1 条”。
+- 恢复后经 3307 查询返回 `phone=13800138000 name=张三 email=*****@example.com`。
+
+## 验证命令
+
+```sh
+go test -count=1 ./internal/config ./internal/backend
+cd modules/datasafe
+go test -count=1 ./utils/gorm ./app/tlsmanager ./app/controllers/api ./app/backup ./migrations
+```
+
+以上测试均通过，包含：
+
+- PostgreSQL mTLS DSN 与客户端证书加载。
+- CA-only 证书保存、校验和拒绝普通叶证书作为 CA。
+- PostgreSQL 备份 SELECT/UPDATE SQL 方言。
+- MySQL 备份 SQL 不回退。
+- DataSafe 内存快照解析 TLS 模式、证书路径、客户端证书/私钥。

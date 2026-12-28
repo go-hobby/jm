@@ -155,7 +155,7 @@ DB_CLIENT="$(find_client || true)"
 [[ -n "$DB_CLIENT" ]] || die "未找到 MariaDB/MySQL 客户端，请先安装 mariadb-client 或设置 JM_MYSQL_CLIENT"
 DUMP_CLIENT="$(find_dump_client || true)"
 [[ -x "$PACKAGE_ROOT/bin/jm" ]] || die "安装包缺少 bin/jm"
-[[ -r "$PACKAGE_ROOT/deploy/srun-jm.service" ]] || die "安装包缺少 systemd 服务单元"
+[[ -r "$PACKAGE_ROOT/deploy/srun-proxy.service" ]] || die "安装包缺少 systemd 服务单元"
 command -v openssl >/dev/null 2>&1 || die "缺少 openssl 命令"
 command -v curl >/dev/null 2>&1 || die "缺少 curl 命令"
 if [[ "$SKIP_SYSTEMD" != "1" ]]; then
@@ -340,7 +340,7 @@ if [[ "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ]]; then
   [[ -f "$TARGET_BINARY" ]] && cp -a "$TARGET_BINARY" "$BACKUP_DIR/jm"
   [[ -f "$ENV_FILE" ]] && cp -a "$ENV_FILE" "$BACKUP_DIR/jm.env"
   [[ -f "$ENCRYPT_CONF" ]] && cp -a "$ENCRYPT_CONF" "$BACKUP_DIR/encrypt.conf"
-  [[ -f "${SYSTEMD_DIR}/srun-jm.service" ]] && cp -a "${SYSTEMD_DIR}/srun-jm.service" "$BACKUP_DIR/srun-jm.service"
+  [[ -f "${SYSTEMD_DIR}/srun-proxy.service" ]] && cp -a "${SYSTEMD_DIR}/srun-proxy.service" "$BACKUP_DIR/srun-proxy.service"
   if [[ "$MODE" == "legacy-upgrade" ]]; then
     [[ -f "$INSTALL_BASE/bin/srun4kEncryption" ]] && cp -a "$INSTALL_BASE/bin/srun4kEncryption" "$BACKUP_DIR/srun4kEncryption"
     [[ -f "$INSTALL_BASE/bin/srun4kEncryptionCli" ]] && cp -a "$INSTALL_BASE/bin/srun4kEncryptionCli" "$BACKUP_DIR/srun4kEncryptionCli"
@@ -535,7 +535,7 @@ if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -n "$DB_TRANSPO
   if [[ "${legacy_columns:-0}" != "0" && -n "${legacy_columns:-}" ]]; then
     log "检测到旧版 SQL 审计宽表，迁移前停止服务..."
     if [[ "$SKIP_SYSTEMD" != "1" ]]; then
-      systemctl stop srun-jm.service 2>/dev/null || true
+      systemctl stop srun-proxy.service 2>/dev/null || true
     fi
     if [[ "$DB_TRANSPORT" == "socket" ]]; then
       ADMIN_DSN="${DB_ADMIN_USER}:${DB_ADMIN_PASSWORD}@unix(${DB_SOCKET})/${DB_NAME}?charset=utf8mb4&parseTime=true&loc=Local"
@@ -548,14 +548,14 @@ if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -n "$DB_TRANSPO
       if ! MYSQL_PWD="${DB_ADMIN_PASSWORD:-}" "$DUMP_CLIENT" "${ADMIN_ARGS[@]}" \
           --single-transaction --skip-comments "$DB_NAME" jm_sql_audit \
           | zstd -T0 -q -o "${BACKUP_DIR}/jm_sql_audit-before-split.sql.zst"; then
-        if [[ "$SKIP_SYSTEMD" != "1" ]]; then systemctl start srun-jm.service 2>/dev/null || true; fi
+        if [[ "$SKIP_SYSTEMD" != "1" ]]; then systemctl start srun-proxy.service 2>/dev/null || true; fi
         die "旧 SQL 审计表备份失败，已取消迁移"
       fi
     else
       if ! MYSQL_PWD="${DB_ADMIN_PASSWORD:-}" "$DUMP_CLIENT" "${ADMIN_ARGS[@]}" \
           --single-transaction --skip-comments "$DB_NAME" jm_sql_audit \
           | gzip -c > "${BACKUP_DIR}/jm_sql_audit-before-split.sql.gz"; then
-        if [[ "$SKIP_SYSTEMD" != "1" ]]; then systemctl start srun-jm.service 2>/dev/null || true; fi
+        if [[ "$SKIP_SYSTEMD" != "1" ]]; then systemctl start srun-proxy.service 2>/dev/null || true; fi
         die "旧 SQL 审计表备份失败，已取消迁移"
       fi
     fi
@@ -573,7 +573,7 @@ if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -n "$DB_TRANSPO
     ); then
       warn "SQL 审计表结构迁移失败，正在尝试恢复旧服务"
       if [[ "$SKIP_SYSTEMD" != "1" ]]; then
-        systemctl start srun-jm.service 2>/dev/null || true
+        systemctl start srun-proxy.service 2>/dev/null || true
       fi
       die "SQL 审计表结构迁移失败，已保留原有二进制和备份目录 ${BACKUP_DIR}"
     fi
@@ -600,8 +600,8 @@ installation_backup_note() {
 }
 
 if [[ "$MODE" == "upgrade" && "$SKIP_SYSTEMD" != "1" && "${legacy_columns:-0}" == "0" ]]; then
-  if systemctl is-active --quiet srun-jm.service 2>/dev/null; then
-    systemctl stop srun-jm.service
+  if systemctl is-active --quiet srun-proxy.service 2>/dev/null; then
+    systemctl stop srun-proxy.service
   fi
 fi
 
@@ -635,9 +635,9 @@ if [[ "$SKIP_SYSTEMD" != "1" ]]; then
     [[ -f "$unit" ]] || continue
     install -m 0644 "$unit" "${SYSTEMD_DIR}/$(basename "$unit")"
   done
-  install -m 0644 "$PACKAGE_ROOT/deploy/srun-jm.service" "${SYSTEMD_DIR}/srun-jm.service"
+  install -m 0644 "$PACKAGE_ROOT/deploy/srun-proxy.service" "${SYSTEMD_DIR}/srun-proxy.service"
   systemctl daemon-reload
-  systemctl enable srun-jm.service >/dev/null 2>&1 || true
+  systemctl enable srun-proxy.service >/dev/null 2>&1 || true
 fi
 
 start_and_verify() {
@@ -646,7 +646,7 @@ start_and_verify() {
     PROXY_STATUS="skipped"
     return 0
   fi
-  systemctl restart srun-jm.service
+  systemctl restart srun-proxy.service
   for _ in $(seq 1 90); do
     if curl -fsS --max-time 2 http://127.0.0.1:9307/livez 2>/dev/null | grep -qx ok; then
       live=1
@@ -655,8 +655,8 @@ start_and_verify() {
     sleep 1
   done
   if [[ "$live" != "1" ]]; then
-    journalctl -u srun-jm.service -n 120 --no-pager >&2 || true
-    die "srun-jm.service 未在 90 秒内启动，请检查上面的日志"
+    journalctl -u srun-proxy.service -n 120 --no-pager >&2 || true
+    die "srun-proxy.service 未在 90 秒内启动，请检查上面的日志"
   fi
   if grep -Eq '^JM_DATASAFE_TLS_CERT="[^"]+"' "$ENV_FILE" 2>/dev/null; then
     scheme="https"
@@ -668,7 +668,7 @@ start_and_verify() {
     sleep 1
   done
   if [[ "$(curl -sk --max-time 2 -o /dev/null -w '%{http_code}' "${scheme}://127.0.0.1:8089/" 2>/dev/null || true)" != "200" ]]; then
-    journalctl -u srun-jm.service -n 120 --no-pager >&2 || true
+    journalctl -u srun-proxy.service -n 120 --no-pager >&2 || true
     die "DataSafe 管理端未在预期时间内返回 200"
   fi
   body="$(curl -sS --max-time 3 http://127.0.0.1:9307/readyz 2>/dev/null || true)"
@@ -677,7 +677,7 @@ start_and_verify() {
   elif printf '%s' "$body" | grep -q 'license invalid'; then
     PROXY_STATUS="license_pending"
   else
-    journalctl -u srun-jm.service -n 120 --no-pager >&2 || true
+    journalctl -u srun-proxy.service -n 120 --no-pager >&2 || true
     die "服务已启动，但 /readyz 返回异常：${body:-无响应}"
   fi
 }

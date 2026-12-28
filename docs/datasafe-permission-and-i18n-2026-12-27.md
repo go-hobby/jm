@@ -98,7 +98,7 @@
 - 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-brand-fix-20261227-031608/`。
 - 生产入口资源：`assets/index.cd6179e7.js`。
 - 根页面响应包含 `no-store, no-cache, must-revalidate`。
-- `srun-jm.service` 为 `active`，`/readyz=ready`。
+- `srun-proxy.service` 为 `active`，`/readyz=ready`。
 - 经代理查询 `srun4k.users` 返回 43,790 行。
 
 ## 2026-12-28 证书下载权限与超级管理员全权限

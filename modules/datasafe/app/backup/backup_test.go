@@ -46,6 +46,35 @@ func TestValidateCronRejectsInvalidExpression(t *testing.T) {
 	}
 }
 
+func TestPostgresBackupSQLDialect(t *testing.T) {
+	plan := backupTablePlan{
+		Table: "users", PrimaryKeys: []string{"id"}, Columns: []string{"phone", "email"},
+	}
+	selectSQL, columns, err := buildSelectSQLDialect(plan, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selectSQL != `SELECT "id", "phone", "email" FROM "users" ORDER BY "id"` ||
+		strings.Join(columns, ",") != "id,phone,email" {
+		t.Fatalf("PostgreSQL backup SELECT = %q columns=%v", selectSQL, columns)
+	}
+	updateSQL, err := buildUpdateSQLDialect(plan, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updateSQL != `UPDATE "users" SET "phone" = $1, "email" = $2 WHERE "id" = $3` {
+		t.Fatalf("PostgreSQL backup UPDATE = %q", updateSQL)
+	}
+	mysqlSQL, err := buildUpdateSQLDialect(plan, false)
+	if err != nil || mysqlSQL != "UPDATE `users` SET `phone` = ?, `email` = ? WHERE `id` = ?" {
+		t.Fatalf("MySQL backup UPDATE = %q, %v", mysqlSQL, err)
+	}
+	if !isSupportedSourceType("postgresql") || !isPostgresSource("postgres") ||
+		sourceMetadataSchema(model.CnfDataSourceModel{Type: "postgres", Schema: "tenant"}) != "tenant" {
+		t.Fatal("PostgreSQL backup source detection failed")
+	}
+}
+
 func TestBackupPathRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"", "../secret.jsonl", "dir/backup.jsonl", `..\secret.jsonl`} {

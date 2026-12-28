@@ -3,6 +3,7 @@ package config
 import (
 	"database/sql"
 	"testing"
+	"time"
 )
 
 func TestBuildDataSafeSnapshotInMemory(t *testing.T) {
@@ -97,7 +98,11 @@ func TestBuildDataSafeSnapshotSupportsPostgres(t *testing.T) {
 		Sources: []dataSafeSource{{
 			ID: 7, Name: "orders", Type: "postgresql", IP: "pg.internal", Port: 5432,
 			DBName: "orders_db", Schema: "tenant_a", Username: "jm_backend", Password: "secret",
-			CAPath: "/etc/ssl/pg-ca.pem",
+			CAPath: "/etc/ssl/pg-ca.pem", PostgresSSLMode: "verify-ca", TLSCertificateID: 9,
+		}},
+		Certificates: []dataSafeTLSCertificate{{
+			ID: 9, CertPath: "/etc/jm/tls/managed/client.crt", KeyPath: "/etc/jm/tls/managed/client.key",
+			CAPath: "/etc/jm/tls/managed/ca.crt", NotAfter: time.Now().Add(time.Hour).Unix(),
 		}},
 		Algorithms: []dataSafeAlgorithm{{ID: 3, Name: "AES", Value: "AES", Keys: "0123456789abcdef", Type: 1, Achieve: 1}},
 		Strategies: []dataSafeStrategy{{ID: 12, DataSourceID: 7, Table: "customers", Columns: "phone", AlgoID: 3, Status: 1, AlgoType: 1}},
@@ -109,8 +114,10 @@ func TestBuildDataSafeSnapshotSupportsPostgres(t *testing.T) {
 	}
 	source := snapshot.DB["orders"].Source
 	if source.Type != "postgres" || source.Database != "orders_db" || source.Schema != "tenant_a" ||
-		source.Address != "pg.internal:5432" || source.SSLMode != "verify-full" ||
-		source.CAPath != "/etc/ssl/pg-ca.pem" || !source.TLS {
+		source.Address != "pg.internal:5432" || source.SSLMode != "verify-ca" ||
+		source.CAPath != "/etc/ssl/pg-ca.pem" ||
+		source.CertPath != "/etc/jm/tls/managed/client.crt" ||
+		source.KeyPath != "/etc/jm/tls/managed/client.key" || !source.TLS {
 		t.Fatalf("PostgreSQL snapshot source = %+v", source)
 	}
 	column := snapshot.DB["orders"].Tables["customers"].Columns["phone"]

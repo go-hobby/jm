@@ -8,21 +8,23 @@ import (
 
 // CnfDataSourceModel 数据源表
 type CnfDataSourceModel struct {
-	ID              int64  `json:"id" gorm:"id"`     // ID
-	Name            string `json:"name" gorm:"name"` // 数据源名称
-	Type            string `json:"type" gorm:"type"` // 类型
-	Ip              string `json:"ip" gorm:"ip"`     // 数据源IP
-	Username        string `json:"username" gorm:"username"`
-	Password        string `json:"password" gorm:"password"`
-	Port            int64  `json:"port" gorm:"port"`                           // 数据源端口
-	CreatedAt       int64  `json:"created_at" gorm:"created_at"`               // 创建时间
-	UpdatedAt       int64  `json:"updated_at" gorm:"updated_at"`               // 更新时间
-	Dbname          string `json:"dbname" gorm:"dbname"`                       // 数据库名称
-	Schema          string `json:"schema" gorm:"schema"`                       // Schema
-	CaPath          string `json:"ca_path" gorm:"ca_path"`                     // CA 证书路径
-	TruststorePath  string `json:"truststore_path" gorm:"truststore_path"`     // ShardingSphere truststore路径
-	MysqlTLSVersion string `json:"mysql_tls_version" gorm:"mysql_tls_version"` // MySQL TLS版本
-	Address         string `json:"address" gorm:"-"`                           // Schema
+	ID               int64  `json:"id" gorm:"id"`     // ID
+	Name             string `json:"name" gorm:"name"` // 数据源名称
+	Type             string `json:"type" gorm:"type"` // 类型
+	Ip               string `json:"ip" gorm:"ip"`     // 数据源IP
+	Username         string `json:"username" gorm:"username"`
+	Password         string `json:"password" gorm:"password"`
+	Port             int64  `json:"port" gorm:"port"`                             // 数据源端口
+	CreatedAt        int64  `json:"created_at" gorm:"created_at"`                 // 创建时间
+	UpdatedAt        int64  `json:"updated_at" gorm:"updated_at"`                 // 更新时间
+	Dbname           string `json:"dbname" gorm:"dbname"`                         // 数据库名称
+	Schema           string `json:"schema" gorm:"schema"`                         // Schema
+	CaPath           string `json:"ca_path" gorm:"ca_path"`                       // CA 证书路径
+	TruststorePath   string `json:"truststore_path" gorm:"truststore_path"`       // ShardingSphere truststore路径
+	MysqlTLSVersion  string `json:"mysql_tls_version" gorm:"mysql_tls_version"`   // MySQL TLS版本
+	PostgresSSLMode  string `json:"postgres_ssl_mode" gorm:"postgres_ssl_mode"`   // PostgreSQL sslmode
+	TLSCertificateID int64  `json:"tls_certificate_id" gorm:"tls_certificate_id"` // 关联的TLS证书ID
+	Address          string `json:"address" gorm:"-"`                             // Schema
 }
 
 // TableName 表名称

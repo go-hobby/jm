@@ -24,20 +24,22 @@ type cnfAlgo struct {
 func (*cnfAlgo) TableName() string { return "cnf_algo" }
 
 type cnfDataSource struct {
-	ID              int64  `gorm:"column:id;primaryKey;autoIncrement"`
-	Name            string `gorm:"column:name;size:32;not null;uniqueIndex:uniq_cnf_data_source_name"`
-	Type            string `gorm:"column:type;size:32;not null;default:'mysql'"`
-	IP              string `gorm:"column:ip;size:64;not null;default:'127.0.0.1'"`
-	Port            int64  `gorm:"column:port;not null;default:3506"`
-	CreatedUnix     int64  `gorm:"column:created_at;not null"`
-	UpdatedUnix     int64  `gorm:"column:updated_at;not null"`
-	DBName          string `gorm:"column:dbname;size:64;not null;default:'srun4k'"`
-	SchemaName      string `gorm:"column:schema;size:64;not null;default:''"`
-	Username        string `gorm:"column:username;size:255;not null"`
-	Password        string `gorm:"column:password;size:255;not null"`
-	CAPath          string `gorm:"column:ca_path;size:512;not null;default:''"`
-	TruststorePath  string `gorm:"column:truststore_path;size:512;not null;default:''"`
-	MySQLTLSVersion string `gorm:"column:mysql_tls_version;size:32;not null;default:''"`
+	ID               int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	Name             string `gorm:"column:name;size:32;not null;uniqueIndex:uniq_cnf_data_source_name"`
+	Type             string `gorm:"column:type;size:32;not null;default:'mysql'"`
+	IP               string `gorm:"column:ip;size:64;not null;default:'127.0.0.1'"`
+	Port             int64  `gorm:"column:port;not null;default:3506"`
+	CreatedUnix      int64  `gorm:"column:created_at;not null"`
+	UpdatedUnix      int64  `gorm:"column:updated_at;not null"`
+	DBName           string `gorm:"column:dbname;size:64;not null;default:'srun4k'"`
+	SchemaName       string `gorm:"column:schema;size:64;not null;default:''"`
+	Username         string `gorm:"column:username;size:255;not null"`
+	Password         string `gorm:"column:password;size:255;not null"`
+	CAPath           string `gorm:"column:ca_path;size:512;not null;default:''"`
+	TruststorePath   string `gorm:"column:truststore_path;size:512;not null;default:''"`
+	MySQLTLSVersion  string `gorm:"column:mysql_tls_version;size:32;not null;default:''"`
+	PostgresSSLMode  string `gorm:"column:postgres_ssl_mode;size:32;not null;default:''"`
+	TLSCertificateID int64  `gorm:"column:tls_certificate_id;not null;default:0"`
 }
 
 func (*cnfDataSource) TableName() string { return "cnf_data_source" }

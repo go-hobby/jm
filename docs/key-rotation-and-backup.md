@@ -16,7 +16,7 @@
 ### 1. 准备
 
 1. 完成并校验一份最新加密数据库备份。
-2. 停止 `srun-jm.service`，避免轮换期间继续写审计补偿文件。
+2. 停止 `srun-proxy.service`，避免轮换期间继续写审计补偿文件。
 3. 备份 `/etc/jm/jm.env` 和审计补偿目录。
 4. 单独保存旧密钥，并生成新的 32 字节随机密钥。
 
@@ -58,7 +58,7 @@ set +a
 
 ### 3. 启用与退役旧密钥
 
-1. 启动 `srun-jm.service`。
+1. 启动 `srun-proxy.service`。
 2. 验证 DataSafe SQL 执行记录可正常打开，字段解密与恢复查询可用。
 3. 保留 `JM_AUDIT_ENCRYPTION_OLD_KEYS` 至少 7 天，覆盖尚未发现的历史副本或故障恢复文件。
 4. 再次执行轮换命令并确认 `sql_rows=0 encryption_rows=0 spool_files=0`。

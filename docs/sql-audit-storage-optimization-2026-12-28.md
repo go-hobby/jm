@@ -70,7 +70,7 @@ CREATE DATABASE IF NOT EXISTS `jm_audit`;
 - 新二进制 SHA-256：`d156b98f4dba8c065f722d59ae090c8291cf53b2c3cefc67fdf8ac0a7e91f778`
 - 旧二进制 SHA-256：`85e8822a8ae7fa391936e7523e9ecea67a1b89e9a380085cdc41fd40da9c2ad0`
 - 备份目录：`/srun3/backup/jm-audit-opt-20261228-1127`
-- 部署后 `srun-jm.service` active，新 PID `3142353`，`NRestarts=0`。
+- 部署后 `srun-proxy.service` active，新 PID `3142353`，`NRestarts=0`。
 - `3307`、`8089`、`9307` 均正常监听，错误日志为空。
 
 ### 8089 查询耗时
@@ -111,7 +111,7 @@ CREATE DATABASE IF NOT EXISTS `jm_audit`;
 要让当前主机实际获得 ClickHouse 的存储和压缩收益，还需：
 
 1. 在运行设置中保存 ClickHouse 配置。
-2. 停止 `srun-jm.service`，阻止 MariaDB 新增审计。
+2. 停止 `srun-proxy.service`，阻止 MariaDB 新增审计。
 3. 执行 MariaDB 到 ClickHouse 的增量回填并核对行数。
 4. 切换运行设置并重启服务。
 
@@ -151,7 +151,7 @@ cnf_proxy_setting.record_technical_sql
 - 默认值为 `0`。
 - 设为 `0` 时，事务控制、预处理、关闭语句、重置、游标抓取、长数据发送、PING、QUIT 等技术记录在写入队列前直接丢弃。
 - 业务 `COM_QUERY` 和 `COM_STMT_EXECUTE` 保持正常记录。
-- 设为 `1` 并重启 `srun-jm.service` 后，恢复完整协议技术记录。
+- 设为 `1` 并重启 `srun-proxy.service` 后，恢复完整协议技术记录。
 - 历史已经写入的技术记录不删除，仍可在页面勾选“显示事务控制/准备记录”查看。
 - 新增指标 `jm_database_audit_suppressed_technical_total`，用于观察被默认策略过滤的记录数。
 

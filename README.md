@@ -1,4 +1,4 @@
-# jm · Go 数据库加密代理
+# srun-proxy · Go 数据库加密代理
 
 按《Go 版加密代理架构设计》首期范围实现的可运行版本。前端兼容 MySQL 文本和二进制预处理协议，后端支持 MySQL、MariaDB 和 PostgreSQL。当前适合隔离联调与回归测试。完整业务验收和上线前检查见[验证记录](docs/validation.md)。
 

@@ -54,6 +54,8 @@ type Source struct {
 	TLS                     bool   `yaml:"-"`
 	SSLMode                 string `yaml:"-"`
 	CAPath                  string `yaml:"caPath"`
+	CertPath                string `yaml:"clientCertPath"`
+	KeyPath                 string `yaml:"clientKeyPath"`
 	TLSVersion              string `yaml:"mysqlTLSVersion"`
 }
 type Database struct {
@@ -320,6 +322,12 @@ func parseDatabase(b []byte) (*Database, error) {
 			}
 			if caPath := strings.TrimSpace(queryValueFold(u.Query(), "sslrootcert")); caPath != "" && strings.TrimSpace(src.CAPath) == "" {
 				src.CAPath = caPath
+			}
+			if certPath := strings.TrimSpace(queryValueFold(u.Query(), "sslcert")); certPath != "" && strings.TrimSpace(src.CertPath) == "" {
+				src.CertPath = certPath
+			}
+			if keyPath := strings.TrimSpace(queryValueFold(u.Query(), "sslkey")); keyPath != "" && strings.TrimSpace(src.KeyPath) == "" {
+				src.KeyPath = keyPath
 			}
 			src.SSLMode = strings.ToLower(strings.TrimSpace(queryValueFold(u.Query(), "sslmode")))
 			if src.SSLMode == "" {

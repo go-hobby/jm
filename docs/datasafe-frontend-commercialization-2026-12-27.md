@@ -60,7 +60,7 @@
 
 ### 运行设置、应用、用户、角色与授权
 
-- 运行设置增加加载和失败重试，区分“当前已加载配置”和“待应用配置”；端口变更明确要求重启 `srun-jm.service`，仅保存版本时提示尚未加载到代理。
+- 运行设置增加加载和失败重试，区分“当前已加载配置”和“待应用配置”；端口变更明确要求重启 `srun-proxy.service`，仅保存版本时提示尚未加载到代理。
 - 运行设置只有存在未保存变更时才允许操作，保存失败不会错误更新内存快照。
 - 应用管理恢复搜索、加载、失败重试和空状态；接入说明统一指向 jm 代理，不再显示 ShardingSphere 旧文案。
 - 用户管理恢复账号搜索，展示账号启用状态；新增用户校验密码与确认密码，编辑用户支持可选重置密码和启用/禁用账号。
@@ -86,7 +86,7 @@
 - 生产二进制 SHA-256：`c464dd474ee39b1294ed6f63d999f7ee61f0beb36297b11bf23035d90e2ae6d9`。
 - 安装包 SHA-256：`9b333c02f6e3659712606a3f8f95a6a46d2657a4192dee3b78c2dfa89d7b58ed`。
 - 回滚目录：`/srun3/backup/jm-deploy-v2.0.0-ui3-20261227-021931/`。
-- `srun-jm.service` 为 `active`，`/readyz=ready`。
+- `srun-proxy.service` 为 `active`，`/readyz=ready`。
 - 生产 HTTPS 返回 `200`，二维码静态文件返回 `200 image/png`，入口资源为 `assets/index.9e4b80ad.js`。
 - 代理监听 `3307`，经代理查询 `srun4k.users` 返回 43,790 行。
 - `jm_errors_total=0`、`jm_reload_errors_total=0`、`jm_database_audit_dropped_total=0`。

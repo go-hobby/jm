@@ -22,6 +22,7 @@ var schemaColumnComments = map[string]map[string]string{
 		"username": "数据库连接账号", "password": "数据库连接密码",
 		"ca_path": "CA证书路径", "truststore_path": "信任库路径（兼容字段）",
 		"mysql_tls_version": "最低TLS版本",
+		"postgres_ssl_mode": "PostgreSQL SSL模式", "tls_certificate_id": "关联TLS证书ID",
 	},
 	"cnf_sharding_sphere": {
 		"id": "主键ID", "username": "代理访问账号", "password": "代理访问密码",

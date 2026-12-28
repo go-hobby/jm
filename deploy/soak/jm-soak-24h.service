@@ -1,6 +1,6 @@
 [Unit]
 Description=jm 24-hour isolated encrypted mixed-load stability test
-After=network-online.target srun-jm.service
+After=network-online.target srun-proxy.service
 
 [Service]
 Type=simple

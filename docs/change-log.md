@@ -55,14 +55,14 @@
   - 密文与 `.sha256` 文件权限均为 `0600`。
 - 新版本通过生产 `.jsonl.jmenc` 执行真实 `-mode verify`，17 秒逐行验证 **43,790** 条，验证结束临时明文文件数为 **0**，原 JSONL 不存在。
 - 备份定时器、代理 `/readyz`、HTTPS 管理端、MariaDB TLS、SQL 审计补偿队列指标均已检查。
-- 最终运行状态：`srun-mariadb.service`、`srun-jm.service`、`srun3d.service`、`srun-mariadb-backup.timer` 均为 `active`；`/readyz=ready`；DataSafe HTTPS 返回 200；MariaDB 客户端连接为 `TLSv1.3`；SQL 审计 94,568 条，明文 SQL 残留 0；审计丢弃和补偿队列均为 0。
+- 最终运行状态：`srun-mariadb.service`、`srun-proxy.service`、`srun3d.service`、`srun-mariadb-backup.timer` 均为 `active`；`/readyz=ready`；DataSafe HTTPS 返回 200；MariaDB 客户端连接为 `TLSv1.3`；SQL 审计 94,568 条，明文 SQL 残留 0；审计丢弃和补偿队列均为 0。
 - 最终进程列表只出现 `jm_audit`、`jm_control`、`jm_backend` 三组 `jm` 连接；没有 `jm` 连接使用遗留 `icc`。最新 `.jmenc` 物理备份大小 69,807,809 字节，权限 `0600`。
-- `srun.conf` 路由修复后 `srun3d.service` 与 `srun-jm.service` 均为 `active`，`3307` 有 7 条已建立连接；MariaDB 进程列表中业务侧只出现 `jm_backend`，`icc` 连接数为 0，确认当前真实业务连接已经经过代理。
+- `srun.conf` 路由修复后 `srun3d.service` 与 `srun-proxy.service` 均为 `active`，`3307` 有 7 条已建立连接；MariaDB 进程列表中业务侧只出现 `jm_backend`，`icc` 连接数为 0，确认当前真实业务连接已经经过代理。
 - Prometheus 规则文件已通过 YAML 解析检查；目标机目前没有确认安装 Prometheus/Alertmanager，因此规则尚未实际触发告警演练。
 
 ### 回滚
 
-- 程序：恢复 `/srun3/backup/jm-deploy-*/jm` 到 `/srun3/bin/jm` 后重启 `srun-jm.service`。
+- 程序：恢复 `/srun3/backup/jm-deploy-*/jm` 到 `/srun3/bin/jm` 后重启 `srun-proxy.service`。
 - 控制库账号：恢复对应 `/etc/jm/backups/account-split-*/encrypt.conf` 和 `jm.env`，重启代理。`icc` 原账号仍在，数据未删除。
 - 备份：旧 `.enc` 文件和旧脚本可通过 `openssl enc -d` 恢复；新 `.jmenc` 必须使用新二进制 `-mode backup-decrypt`。
 - 账号回滚只应作为紧急处置；正式方向是确认引用后退役 `icc`，不能恢复高权限账号作为长期方案。
@@ -286,7 +286,7 @@
 - 权限审计发现 `/srun3/etc/srun.conf` 包含应用、数据库和 Redis 凭据，但权限为 `0644 nginx:docker`。
 - 运行进程确认原生服务为 root、PHP-FPM 为 nginx，均具备新权限读取能力。
 - 已收紧为 `0640 nginx:docker`，回滚副本位于 `/srun3/backup/srun-conf-permissions-20261227-001619/srun.conf`，权限 `0600`。
-- 管理端、系统端和两个自助端均继续返回 200，`srun3d.service` 与 `srun-jm.service` 保持 active。
+- 管理端、系统端和两个自助端均继续返回 200，`srun3d.service` 与 `srun-proxy.service` 保持 active。
 
 ### 生产验收证据矩阵
 
@@ -331,7 +331,7 @@
 - `make package-linux-amd64` 生成 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `ff0194e8810c624d32de3b7aceccfa35f77b2ea13ea40dacfb6c17055d32e233`。
 - 目标机新二进制 SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`，`/srun3/bin/jm -version` 返回 `jm v2.0.0`。
 - 升级前二进制 SHA-256 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`，完整回滚副本位于 `/srun3/backup/jm-deploy-v2.0.0-20261227-004704/jm`。
-- `srun-jm.service` 重启后为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行，错误、配置重载错误和审计丢弃计数均为 0。
+- `srun-proxy.service` 重启后为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行，错误、配置重载错误和审计丢弃计数均为 0。
 - 单机自动验收脚本在 2026-12-27 00:47:42 CST 返回 `pass=26 fail=0`，24 小时隔离任务保持 `active`。
 
 ### SQL 类型执行效率测试
@@ -388,9 +388,9 @@
 ### 代理启动端口配置与授权二维码修复
 
 - `cnf_proxy_setting` 新增 `proxy_port`，迁移版本 `202612270016_add_proxy_listen_port`，默认 `3307`，已有记录自动回填。
-- 运行设置页面增加代理启动端口输入，范围 `1` 至 `65535`，并显示当前监听端口。修改端口后按钮变为“保存端口配置”，提示重启 `srun-jm.service` 后生效。
+- 运行设置页面增加代理启动端口输入，范围 `1` 至 `65535`，并显示当前监听端口。修改端口后按钮变为“保存端口配置”，提示重启 `srun-proxy.service` 后生效。
 - `jm` 新增 `-listen-host`。未指定 `-listen` 时读取配置中的 `proxy-port`，显式 `-listen host:port` 仍可覆盖，兼容现有隔离测试和临时启动方式。
-- `deploy/srun-jm.service` 改为 `-listen-host 0.0.0.0`，由控制库决定监听端口，当前配置仍为 `3307`。
+- `deploy/srun-proxy.service` 改为 `-listen-host 0.0.0.0`，由控制库决定监听端口，当前配置仍为 `3307`。
 - 修复授权二维码在 HTTPS 页面不显示：接口不再返回硬编码 `http://host/...`，改为同源 `/static/srun-security_qrcode.png?v=时间戳`，避免混合内容拦截和浏览器缓存旧二维码。
 - 二维码生成增加目录创建、写入失败处理和单元测试，移除会终止进程的 `log.Fatalf`。
 - 代理启动端口和页面商用化修改继续保留在前端本地工作区，未提交、未推送远端。
@@ -412,7 +412,7 @@
 - 浏览器在 1440×900 和 375×812 下巡检 12 个主导航页，控制台无错误和警告；实际验证未登录跳转、用户搜索、数据源空状态、运行设置变更、TLS 连接测试和页面内只读 SQL 执行。
 - 前端源码仅保存在本地工作区，未提交、未推送远端；编译产物已嵌入 `jm/modules/datasafe/web/dist/`。
 - 生产二进制 SHA-256 `c464dd474ee39b1294ed6f63d999f7ee61f0beb36297b11bf23035d90e2ae6d9`，安装包 SHA-256 `9b333c02f6e3659712606a3f8f95a6a46d2657a4192dee3b78c2dfa89d7b58ed`，回滚目录 `/srun3/backup/jm-deploy-v2.0.0-ui3-20261227-021931/`。
-- 目标机部署后 `srun-jm.service` 为 `active`，`/readyz=ready`，生产页面入口为 `assets/index.9e4b80ad.js`，代理查询 `users=43,790`，错误、重载错误和审计丢弃计数均为 0；单机验收 `pass=26 fail=0`。
+- 目标机部署后 `srun-proxy.service` 为 `active`，`/readyz=ready`，生产页面入口为 `assets/index.9e4b80ad.js`，代理查询 `users=43,790`，错误、重载错误和审计丢弃计数均为 0；单机验收 `pass=26 fail=0`。
 - 详细记录见 [datasafe-frontend-commercialization-2026-12-27.md](datasafe-frontend-commercialization-2026-12-27.md)。
 
 ### jm 与 MySQL 代理授权校验
@@ -458,7 +458,7 @@
 - 在隔离目录挂载 8 MiB tmpfs，预留 7 MiB，只保留约 1 MiB 空间，再断开隔离审计库。
 - 2 个 worker 运行约 12 秒，共完成 23,772 次业务操作，0 失败，吞吐 1,981.3 QPS，P99 3,568 µs。
 - 生成 22 个补偿文件，空文件 0 个，非法文件头 0 个，成功补偿 1,010 条，磁盘写满丢弃 76,267 条。
-- 演练期间隔离代理保持 ready，结束后 tmpfs 自动卸载，生产 `srun-jm.service` 保持 active。
+- 演练期间隔离代理保持 ready，结束后 tmpfs 自动卸载，生产 `srun-proxy.service` 保持 active。
 - 生产化任务 T8 的“真实文件系统写满演练”已勾选。
 - 详细记录见 [enospc-real-filesystem-drill-2026-12-27.md](enospc-real-filesystem-drill-2026-12-27.md)。
 
@@ -611,7 +611,7 @@
 - 重新生成 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `696ff786724a7c6a17276bd23f95c80f4fdc89b5065ef36e6b25782f63fb6b1f`；包内二进制 SHA-256 `55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`，已同步至目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
 - 部署前备份位于 `/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`，包含旧二进制 `67fc3bc5...`、`jm.env`、systemd 单元、两张审计表结构与旧索引清单，以及恢复旧索引的 `rollback-indexes.sql`。
 - `install-jm.sh` 自动备份目录为 `/srun3/backup/jm-install-20261227-061325/`，用于回滚旧二进制和 systemd 单元。
-- 新进程启动后 `srun-jm.service`、`jm-soak-24h.service`、`srun-mariadb.service`、`srun3d.service`、`clickhouse-server.service` 均为 `active`；`/readyz=ready`，DataSafe HTTPS 返回 200，`/debug/pprof/` 返回 404，`jm_license_valid=1`。
+- 新进程启动后 `srun-proxy.service`、`jm-soak-24h.service`、`srun-mariadb.service`、`srun3d.service`、`clickhouse-server.service` 均为 `active`；`/readyz=ready`，DataSafe HTTPS 返回 200，`/debug/pprof/` 返回 404，`jm_license_valid=1`。
 - 生产 `ss_config.jm_sql_audit` 索引已精简为 `PRIMARY`、`idx_jm_sql_audit_time`、`idx_jm_sql_audit_transaction`、`idx_jm_sql_audit_technical_operation_status`、`idx_jm_sql_audit_technical_status_operation`；`jm_encrypt_audit` 仅保留 `PRIMARY`、`uniq_jm_encrypt_audit_value`、`idx_jm_encrypt_audit_time`。
 - 生产审计持续写入：重启后 `jm_queries_total` 继续增长，`jm_errors_total=0`、`jm_database_audit_dropped_total=0`、`jm_database_audit_spooled_total=0`、队列深度均为 0；SQL 审计明文残留为 0。
 - `/usr/local/sbin/jm-single-node-acceptance` 复核结果为 `summary pass=31 fail=0`。
@@ -656,7 +656,7 @@
 - 首次关闭后 `jm` 因审计 DSN 仍带 `tls=true` 启动失败，移除该参数后恢复；`mysqld_exporter` 的 `tls=false` 仍被识别为请求 TLS，最终删除 `tls` 项并保留空 `[client]` 节后恢复 `mysql_up 1`。
 - 更新 `deploy/backup-mariadb-encrypted.sh`，根据 `encrypt.conf` 是否配置 CA 自动选择 `mariabackup` 的 TLS 或明文参数；临时加密备份实测成功并通过 SHA-256 校验。
 - 更新 `deploy/single-node-acceptance.sh`，根据 `encrypt.conf` 自动验证 TLS 或 `DISABLED:0` 明文状态。
-- 最终检查：`@@have_ssl=DISABLED`、`@@require_secure_transport=0`、`Ssl_version` 为空、五个账号 `ssl_type` 为空；`srun-mariadb`、`srun-jm`、`srun3d`、`jm-mysqld-exporter` 均 `active`，`mysql_up 1`，`jm_errors_total=0`，单机验收 `summary pass=31 fail=0`。
+- 最终检查：`@@have_ssl=DISABLED`、`@@require_secure_transport=0`、`Ssl_version` 为空、五个账号 `ssl_type` 为空；`srun-mariadb`、`srun-proxy`、`srun3d`、`jm-mysqld-exporter` 均 `active`，`mysql_up 1`，`jm_errors_total=0`，单机验收 `summary pass=31 fail=0`。
 - `3506` 关闭 TLS 的回滚材料位于 `/srun3/backup/jm-mariadb-tls-off-20261227-121434/`，详细步骤见 [mariadb-3506-close-tls-2026-12-27.md](mariadb-3506-close-tls-2026-12-27.md)。
 
 ### 3307 TLS 页面独占、icc 解锁、任务页与字段备注
@@ -806,3 +806,26 @@
 - 使用 `mysql-connector-j-8.0.33` 验证 JDBC 初始化、服务端预处理、事务、字段读写和 `DatabaseMetaData.getColumns()`；代理对 Connector/J 的 MySQL 专有 `INFORMATION_SCHEMA.COLUMNS` 元数据查询做了系统目录直出兼容，并隐藏物理密文列名。
 - 在 `192.168.0.68` 通过 Docker 部署测试实例 `jm-postgres-test`（PostgreSQL `16.16`、持久化卷 `jm-postgres-test-data`、端口 `55432`、随机密码保存在 `/root/jm-postgres-test.env`）；跨主机竞态集成测试及 Connector/J 验证通过。该测试实例未启用 TLS，仅用于内网验证。
 - 当前边界：前端仍为 MySQL 协议；PostgreSQL 路径不支持 XA、服务端游标、PostgreSQL `COPY`、复杂存储过程多结果和 MySQL 专有 DDL；批量迁移 CLI/DataSafe 任务执行器仍为 MySQL 方言，SPA 数据源类型下拉需在前端独立分支补充。
+
+### srun-proxy 命名与 192.168.0.68 部署
+
+- 统一部署名改为 `srun-proxy`，systemd 单元由 `srun-jm.service` 更名为 `srun-proxy.service`，README、Makefile、安装脚本、验收脚本和运维文档同步更新。
+- 修复 `deploy/install-jm.sh` 替换二进制后未设置 SELinux `bin_t` 标签的问题，避免 systemd `203/EXEC`。
+- 新 PostgreSQL 版本部署到 `192.168.0.68`：二进制 SHA-256 `a9cebfbce434ade64af0017da70e79dc2636a17e5fde328f7212ad042a104b8e`，`srun-proxy.service` active/enabled，PID `4104930`。
+- 首次替换因 SELinux 标签被自动回滚，备份在 `/srun3/backup/jm-pgsql-support-20261228-150029`；修正后部署备份在 `/srun3/backup/srun-proxy-rollout-20261228-150325`。
+- DataSafe 页面配置链路实测创建 PostgreSQL 数据源 `postgres_demo`、演示应用 `pg_demo` 和 3 条策略，字段扩容 DDL、配置热加载、加密写入、透明解密、LIKE、脱敏、SQL 审计全部通过。
+- 经 `3307` 使用 Connector/J 验证 `pg_demo_users`，输出 `phone=13800138000 name=张三 email=*****@example.com`；PostgreSQL 后端保存密文字段。
+- 原 `srun4k` 业务在重启后继续写入审计并正常查询，未修改业务库。
+- 详细记录见 [deploy-srun-proxy-pgsql-20261228.md](deploy-srun-proxy-pgsql-20261228.md)。
+
+### PostgreSQL 证书与数据备份支持
+
+- 数据源前端新增 PostgreSQL 类型选择、默认 5432 端口、Schema、PostgreSQL SSL 模式和证书选择；独立前端分支 `feature/pgsql-support-ui` 已构建但未提交、未推送，SPA 构建产物嵌入 `jm`。
+- 证书页新增 CA-only 上传与 PostgreSQL CA 标识；3307 服务端证书、PostgreSQL CA、PostgreSQL 客户端 mTLS 证书按用途校验，CA-only 证书不可用于 3307。
+- `cnf_data_source` 新增 `postgres_ssl_mode`、`tls_certificate_id` 及中文备注，迁移版本 `202612280028_add_postgresql_tls_data_source`。
+- PostgreSQL 数据源连接支持 `verify-full/verify-ca/require/prefer/allow`、CA、客户端证书与私钥；被数据源引用的证书禁止删除。
+- 加密字段备份/恢复支持 PostgreSQL，主键元数据、双引号标识符、`$1` 位置参数和 TLS 数据源连接均已适配；MySQL/MariaDB 备份格式不变。
+- `192.168.0.68` 已部署最终二进制 SHA-256 `0ab07c2c65a674d41a44a4322df6e43c5b27b8f307f661afd0fba29ba275c8a6`，`srun-proxy.service` active，PID `4110372`。
+- 实测 PostgreSQL 后端 TLS 1.3、CA-only 证书引用、删除引用保护、3307 前端 TLS 1.3、Connector/J SSL 连接以及 PostgreSQL 备份成功和按主键恢复成功。
+- 3307 生成并启用 `srun-proxy-frontend-20261228`，同时允许明文，修复 Navicat SSL 协商失败。
+- 详细记录见 [postgresql-tls-backup-20261228.md](postgresql-tls-backup-20261228.md)。

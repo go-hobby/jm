@@ -20,7 +20,7 @@ package-linux-amd64:
 	chmod 0755 dist/jm-v$(VERSION)-linux-amd64/installer.sh
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/README.md
 	cp docs/INSTALL-AND-OPERATIONS.md dist/jm-v$(VERSION)-linux-amd64/docs/
-	cp deploy/install-jm.sh deploy/srun-jm.service deploy/single-node-acceptance.sh \
+	cp deploy/install-jm.sh deploy/srun-proxy.service deploy/single-node-acceptance.sh \
 		deploy/backup-mariadb-encrypted.sh deploy/backup-clickhouse-encrypted.sh \
 		deploy/jm-offsite-export.sh deploy/pull-latest-backup.sh \
 		deploy/srun-mariadb-backup.service deploy/srun-mariadb-backup.timer \

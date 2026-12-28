@@ -54,7 +54,7 @@ ss_license                  4/4
 ss_user                     8/8
 ```
 
-- `srun-jm.service` 启动后 `/readyz=ready`，任务与审计写入正常。
+- `srun-proxy.service` 启动后 `/readyz=ready`，任务与审计写入正常。
 
 ## 四、回滚
 

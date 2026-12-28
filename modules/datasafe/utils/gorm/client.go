@@ -75,6 +75,13 @@ func BuildMysqlDSN(username, password, host string, port any, dbname, timeout, c
 // data source. search_path pins unqualified business SQL to the configured
 // schema while metadata queries use that schema explicitly.
 func BuildPostgresDSN(username, password, host string, port any, dbname, schema, timeout, caPath string) string {
+	return BuildPostgresDSNWithOptions(username, password, host, port, dbname, schema, timeout, "", caPath, "", "")
+}
+
+// BuildPostgresDSNWithOptions creates a pgx DSN with explicit PostgreSQL TLS
+// material. sslMode empty infers verify-full for CA/client certificates and
+// disable otherwise.
+func BuildPostgresDSNWithOptions(username, password, host string, port any, dbname, schema, timeout, sslMode, caPath, certPath, keyPath string) string {
 	dsn := &url.URL{
 		Scheme: "postgres",
 		User:   url.UserPassword(username, password),
@@ -86,11 +93,23 @@ func BuildPostgresDSN(username, password, host string, port any, dbname, schema,
 		schema = "public"
 	}
 	query.Set("search_path", strings.TrimSpace(schema))
+	sslMode = strings.ToLower(strings.TrimSpace(sslMode))
+	if sslMode == "" {
+		if strings.TrimSpace(caPath) != "" || strings.TrimSpace(certPath) != "" {
+			sslMode = "verify-full"
+		} else {
+			sslMode = "disable"
+		}
+	}
+	query.Set("sslmode", sslMode)
 	if strings.TrimSpace(caPath) != "" {
-		query.Set("sslmode", "verify-full")
 		query.Set("sslrootcert", strings.TrimSpace(caPath))
-	} else {
-		query.Set("sslmode", "disable")
+	}
+	if strings.TrimSpace(certPath) != "" {
+		query.Set("sslcert", strings.TrimSpace(certPath))
+	}
+	if strings.TrimSpace(keyPath) != "" {
+		query.Set("sslkey", strings.TrimSpace(keyPath))
 	}
 	if parsed, err := time.ParseDuration(timeout); err == nil && parsed > 0 {
 		query.Set("connect_timeout", strconv.Itoa(int(parsed.Seconds())))
@@ -205,6 +224,9 @@ func AlterColumnSync(ctx context.Context, db *gorm.DB, sqlText string) error {
 
 // 获取数据库驱动, 可以通过options 动态参数连接任意多个数据库
 func GetSqlDriver(dsn string) (*gorm.DB, error) {
+	if isPostgresDSN(dsn) {
+		return openSqlDriver(dsn)
+	}
 	dsn, err := ensureMysqlTLS(dsn)
 	if err != nil {
 		return nil, err

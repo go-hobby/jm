@@ -176,7 +176,15 @@ func sourceTLSConfigPostgres(source config.Source) (*tls.Config, error) {
 			mode = "disable"
 		}
 	}
+	certPath := strings.TrimSpace(source.CertPath)
+	keyPath := strings.TrimSpace(source.KeyPath)
+	if (certPath == "") != (keyPath == "") {
+		return nil, errors.New("PostgreSQL client certificate and key must be configured together")
+	}
 	if mode == "disable" || mode == "allow" {
+		if certPath != "" {
+			return nil, errors.New("PostgreSQL client certificate requires TLS")
+		}
 		return nil, nil
 	}
 	host, _, err := net.SplitHostPort(source.Address)
@@ -184,6 +192,13 @@ func sourceTLSConfigPostgres(source config.Source) (*tls.Config, error) {
 		return nil, err
 	}
 	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	if certPath != "" {
+		certificate, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("load PostgreSQL client certificate: %w", err)
+		}
+		cfg.Certificates = []tls.Certificate{certificate}
+	}
 	if strings.TrimSpace(source.CAPath) == "" {
 		if mode == "require" || mode == "prefer" {
 			cfg.InsecureSkipVerify = true // sslmode=require encrypts without hostname verification.

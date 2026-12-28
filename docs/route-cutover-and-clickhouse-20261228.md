@@ -44,7 +44,7 @@ log_port="3307"
 ### 回填
 
 - 备份：`/srun3/backup/jm-ch-cutover-20261228-134900`
-- 停止 `srun-jm.service` 冻结审计写入。
+- 停止 `srun-proxy.service` 冻结审计写入。
 - 执行：
 
 ```text
@@ -62,7 +62,7 @@ log_port="3307"
 - ClickHouse 地址 `http://127.0.0.1:8123`。
 - 数据库 `jm_audit`，账号 `jm_audit`。
 - `record_technical_sql=0`。
-- 启动 `srun-jm.service` 后 `/readyz=ready`，8089 返回 200。
+- 启动 `srun-proxy.service` 后 `/readyz=ready`，8089 返回 200。
 
 ### 验证
 

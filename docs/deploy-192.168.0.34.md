@@ -63,7 +63,7 @@
 - 当前部署程序升级为 `jm v2.0.0`，SHA-256 `29ca8760a2dad7afe99c0dfb3667980566cc814dfc96e2bd3e10c1021c683b76`。
 - 最终安装包为 `dist/jm-v2.0.0-linux-amd64.tar.gz`，SHA-256 `ff0194e8810c624d32de3b7aceccfa35f77b2ea13ea40dacfb6c17055d32e233`。
 - 回滚副本为 `/srun3/backup/jm-deploy-v2.0.0-20261227-004704/jm`，对应 SHA-256 `13bf071b176a43ad402794d0372a17e700f1dc02ce9fec5e8b18dbb44984de84`。
-- 升级后 `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行。
+- 升级后 `srun-proxy.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行。
 - 2026-12-27 00:47:42 CST 执行 `/usr/local/sbin/jm-single-node-acceptance`，结果为 26 项通过、0 项失败。
 - 对比 `pack-v1.4.3` Java 代理的性能结果见 [benchmark-v2.0.0-vs-pack-v1.4.3.md](benchmark-v2.0.0-vs-pack-v1.4.3.md)。
 
@@ -73,7 +73,7 @@
 - 最终安装包 SHA-256 `70c6bc2a73500840d1f1836359deba46890c2117f47ef8bb6529da6c0053c52f`。
 - 回滚副本 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/jm`，SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
 - 管理端 `/debug/pprof/` 返回 404，默认不再暴露调试端点。
-- `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行，单机验收 26 项通过、0 失败。
+- `srun-proxy.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，3307 查询 `users` 返回 43,790 行，单机验收 26 项通过、0 失败。
 
 ### 2026-12-27 DataSafe 运行设置清理
 
@@ -87,7 +87,7 @@
 ### 2026-12-27 代理端口配置与二维码修复
 
 - 控制库新增 `proxy_port`，生产配置为 `3307`。systemd 服务改为 `-listen-host 0.0.0.0`，启动时读取控制库端口。
-- 运行设置页面可配置 `1–65535` 的代理启动端口，修改后明确提示重启 `srun-jm.service` 生效。
+- 运行设置页面可配置 `1–65535` 的代理启动端口，修改后明确提示重启 `srun-proxy.service` 生效。
 - 授权二维码接口改为同源相对地址，解决 HTTPS 页面中浏览器阻止 `http://` 图片的问题。
 - 新生产二进制 SHA-256 `7fbb7fd77694054b9ac8489645d90b73646e82fbfe22e4584a4ee247dab78759`，安装包 SHA-256 `52d9718b3c4aa3f4699660285d314c20fe0f0c417f612dbeff52f85bcf50fd7d`。
 - 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-port-20261227-015705/`，包含旧二进制、旧 systemd unit 和变更前 `cnf_proxy_setting`。
@@ -98,7 +98,7 @@
 - 目标系统：openEuler 24.03 LTS-SP1，Linux x86_64。
 - 部署程序：`/srun3/bin/jm`，静态 Linux amd64 二进制。
 - 当前版本 SHA-256：`97534c71a67235befd60e8a3a4ebf36a5d2013dacc61f0ba149c988cfb17ecf5`。相对上一版新增前端可选 TLS 灰度、独立前端证书、审计密钥实际轮换、自动异地备份，以及 MariaDB/Redis 独立 systemd 托管修复。
-- systemd 服务：`srun-jm.service`，已设为开机启动。
+- systemd 服务：`srun-proxy.service`，已设为开机启动。
 - 监听：MySQL 代理 `0.0.0.0:3307`，DataSafe `0.0.0.0:8089`，健康与指标 `127.0.0.1:9307`。
 - 原 DataSafe 配置库：`127.0.0.1:3506/ss_config`，由 `/srun3/etc/srun4k-encryption/encrypt.conf` 读取，文件权限 `0600`，不生成 YAML 运行配置。
 - 审计：`/etc/jm/jm.env` 权限 `0600`，保存独立持久化的 32 字节 AES-GCM 审计密钥；补偿目录为 `/srun3/log/jm/audit-spool`，SQL 与字段审计保留期 7 天。运行时审计使用 `jm_audit`，DataSafe 控制库使用 `jm_control`，物理备份使用 `jm_backup`。
@@ -112,7 +112,7 @@
 
 ## 验证结果
 
-- `srun-jm.service` 与 `srun3d.service` 均为 `active`，3307、8089、9307 监听正常，`/readyz=ready`，DataSafe 首页返回 200。
+- `srun-proxy.service` 与 `srun3d.service` 均为 `active`，3307、8089、9307 监听正常，`/readyz=ready`，DataSafe 首页返回 200。
 - `srun4-mgr`、`srun4-api`、`srun4-selfservice`、`srun4-system-php` 四个项目使用各自真实配置连接 3307，PDO 查询均返回 `users=33758`；`srun4-mgr` 返回的邮箱为脱敏值。
 - `srun4-mgr` 通过真实项目配置执行合成数据 INSERT、明文查询、UPDATE 和 DELETE，代理返回明文并正确加解密；验证后合成行及对应测试审计记录已删除，自增计数恢复。
 - Web 入口：门户 `portal.srun.com`、管理端 8080、系统端 8081、自助服务 8800/8980 均返回 200。真实外部客户端访问管理端产生的登录校验、首页统计、用户列表、策略查询等 API 请求全部返回 200。
@@ -139,7 +139,7 @@
 - `srun3d` 的 SysV 脚本已移除 `server_db start/stop` 调用，避免再次抢占 MariaDB。当前 MariaDB 主进程属于 `srun-mariadb.service`，Redis 16382 主进程属于 `srun-redis-16382.service`。
 - 审计密钥已完成真实轮换，SQL 审计处理 112,895 行、字段审计处理 4 行。旧密钥保留在 Keychain 和目标机只读密钥环中等待 7 天观察。
 - 前端已配置 `/etc/jm/tls/frontend.crt`，灰度开关 `JM_FRONTEND_TLS_ALLOW_PLAINTEXT=1`。实测明文和 TLS 均可连接，尚未强制 TLS。
-- 升级后 `srun-jm.service`、`srun3d.service` 为 `active`，`/readyz=ready`，业务 Docker 服务均为 `healthy`，`jm_audit_dropped_total=0`、`jm_database_audit_dropped_total=0`、`jm_reload_errors_total=0`。
+- 升级后 `srun-proxy.service`、`srun3d.service` 为 `active`，`/readyz=ready`，业务 Docker 服务均为 `healthy`，`jm_audit_dropped_total=0`、`jm_database_audit_dropped_total=0`、`jm_reload_errors_total=0`。
 
 ## 本次部署修复
 
@@ -149,9 +149,9 @@
 ## 运维命令
 
 ```sh
-systemctl status srun-jm.service
-systemctl restart srun-jm.service
-journalctl -u srun-jm.service -f
+systemctl status srun-proxy.service
+systemctl restart srun-proxy.service
+journalctl -u srun-proxy.service -f
 curl http://127.0.0.1:9307/readyz
 curl http://127.0.0.1:9307/metrics
 ```

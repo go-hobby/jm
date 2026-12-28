@@ -248,6 +248,18 @@ var registeredMigrations = []migration{
 		description: "grant the TLS certificate download endpoint to administrator roles",
 		up:          seedTLSCertificateDetailPermission,
 	},
+	{
+		version:     "202612280028_add_postgresql_tls_data_source",
+		description: "add PostgreSQL TLS mode and certificate reference to data sources",
+		up: func(db *gorm.DB) error {
+			for _, field := range []string{"PostgresSSLMode", "TLSCertificateID"} {
+				if err := addColumnIfMissing(db, &cnfDataSource{}, field); err != nil {
+					return err
+				}
+			}
+			return applyModelColumnComments(db, &cnfDataSource{})
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

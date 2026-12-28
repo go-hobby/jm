@@ -63,9 +63,8 @@ func TestSourceTLSConfigUsesCertificateAuthority(t *testing.T) {
 
 func TestPostgresTLSConfigModes(t *testing.T) {
 	caCert, caKey, caPEM := testCertificateAuthority(t)
-	_ = caCert
-	_ = caKey
-	caFile := filepath.Join(t.TempDir(), "pg-ca.pem")
+	dir := t.TempDir()
+	caFile := filepath.Join(dir, "pg-ca.pem")
 	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +88,39 @@ func TestPostgresTLSConfigModes(t *testing.T) {
 	})
 	if err != nil || disabled != nil {
 		t.Fatalf("disabled TLS config = %+v, %v", disabled, err)
+	}
+	clientKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	clientDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "jm_backend"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, caCert, &clientKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientCertFile := filepath.Join(dir, "client.crt")
+	clientKeyFile := filepath.Join(dir, "client.key")
+	if err := os.WriteFile(clientCertFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clientKeyFile, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(clientKey)}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mtls, err := sourceTLSConfigPostgres(config.Source{
+		Address: "db.example:5432", SSLMode: "verify-full", CAPath: caFile,
+		CertPath: clientCertFile, KeyPath: clientKeyFile,
+	})
+	if err != nil || mtls == nil || len(mtls.Certificates) != 1 {
+		t.Fatalf("PostgreSQL mTLS config = %+v, %v", mtls, err)
+	}
+	if _, err := sourceTLSConfigPostgres(config.Source{
+		Address: "db.example:5432", SSLMode: "verify-full", CAPath: caFile, CertPath: clientCertFile,
+	}); err == nil {
+		t.Fatal("client certificate without private key was accepted")
 	}
 }
 

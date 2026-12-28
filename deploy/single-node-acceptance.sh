@@ -34,7 +34,7 @@ check_equal() {
 
 printf 'jm single-node acceptance %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$temporary"
 
-for unit in srun-mariadb.service srun-jm.service srun3d.service srun-redis-16382.service \
+for unit in srun-mariadb.service srun-proxy.service srun3d.service srun-redis-16382.service \
   srun-mariadb-backup.timer srun-clickhouse-backup.timer clickhouse-server.service \
   prometheus alertmanager node_exporter blackbox_exporter \
   jm-mysqld-exporter jm-redis-exporter; do

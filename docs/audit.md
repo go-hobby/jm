@@ -99,7 +99,7 @@ JM_AUDIT_SQL_ENCRYPTION=1
 - `jm -mode decrypt-audit-value` 从标准输入读取单条 `enc:v1:` 字段密文并使用当前及历史密钥解密，避免把敏感密文暴露在进程命令行中。
 - 完整步骤、旧密钥退役时间和备份主密钥轮换见 [key-rotation-and-backup.md](key-rotation-and-backup.md)。
 
-补偿文件仍由当前密钥整文件加密。轮换命令必须在 `srun-jm.service` 停止时执行，防止扫描期间继续追加 `.spool` 文件。
+补偿文件仍由当前密钥整文件加密。轮换命令必须在 `srun-proxy.service` 停止时执行，防止扫描期间继续追加 `.spool` 文件。
 
 ## 字段加密审计与恢复
 

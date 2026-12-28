@@ -138,12 +138,12 @@ CREATE TABLE jm_sql_audit_content (
 - 回滚限制：旧二进制只兼容旧表结构。如需回滚，需停止服务，恢复旧二进制，并先恢复旧审计表结构：
 
 ```sh
-systemctl stop srun-jm.service
+systemctl stop srun-proxy.service
 DROP TABLE IF EXISTS ss_config.jm_sql_audit_content;
 -- 导入 /srun3/backup/jm-deploy-audit-split-20261227-151413/
 -- jm_sql_audit-before-split.sql.zst 到 ss_config
 cp -a /srun3/backup/jm-deploy-audit-split-20261227-151413/jm /srun3/bin/jm
-systemctl start srun-jm.service
+systemctl start srun-proxy.service
 ```
 
 注意：回滚到旧表备份会丢失迁移后新产生的 SQL 审计记录；生产回滚前应先导出当前两张审计表。

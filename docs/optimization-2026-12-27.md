@@ -120,6 +120,6 @@ CPU 时间主要消耗在网络读写、系统调用和连接等待。Go 代理�
 - 生产二进制 SHA-256 `a846b8ea44322beecc55296dbc7f4a74d8ba8d2d4df09d7e3eefa976908df55d`。
 - 最终安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256 `70c6bc2a73500840d1f1836359deba46890c2117f47ef8bb6529da6c0053c52f`。
 - 回滚目录 `/srun3/backup/jm-deploy-v2.0.0-opt2-20261227-013536/jm`，回滚二进制 SHA-256 `69e597a36687d3ff4c33aab0b131eb6bd861243e533a4be5284fdb1554ceccb6`。
-- 升级后 `srun-jm.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行。
+- 升级后 `srun-proxy.service` 为 `active`，`/readyz=ready`，DataSafe HTTPS 返回 200，经 3307 查询 `users` 返回 43,790 行。
 - 管理端访问 `/debug/pprof/` 返回 404，确认生产默认关闭调试路由。
 - 单机自动验收返回 `pass=26 fail=0`，错误和审计丢弃计数为 0，24 小时隔离任务保持 `active`。

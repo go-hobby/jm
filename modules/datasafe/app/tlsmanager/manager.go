@@ -308,6 +308,57 @@ func SavePEM(name string, certData, keyData, caData []byte) (Generated, error) {
 	return writeManaged(name, certData, keyData, caData)
 }
 
+// ValidateCAFile validates a CA-only PEM file used to verify PostgreSQL
+// servers or as the root for PostgreSQL client certificates.
+func ValidateCAFile(caPath string) (Info, error) {
+	if strings.TrimSpace(caPath) == "" {
+		return Info{}, errors.New("CA certificate path is required")
+	}
+	caPEM, err := os.ReadFile(caPath)
+	if err != nil {
+		return Info{}, fmt.Errorf("read CA certificate: %w", err)
+	}
+	cert, err := ParseCertificatePEM(caPEM)
+	if err != nil {
+		return Info{}, fmt.Errorf("invalid CA certificate: %w", err)
+	}
+	if !cert.IsCA {
+		return Info{}, errors.New("certificate is not a CA certificate")
+	}
+	return certificateInfo(cert), nil
+}
+
+// SaveCA stores a CA-only certificate for PostgreSQL server verification.
+// The returned CertPath and CAPath point to the same protected PEM file and
+// KeyPath is intentionally empty.
+func SaveCA(name string, caData []byte) (Generated, error) {
+	if strings.TrimSpace(name) == "" {
+		return Generated{}, errors.New("certificate name is required")
+	}
+	cert, err := ParseCertificatePEM(caData)
+	if err != nil {
+		return Generated{}, fmt.Errorf("invalid CA certificate: %w", err)
+	}
+	if !cert.IsCA {
+		return Generated{}, errors.New("certificate is not a CA certificate")
+	}
+	dir := ManagedDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Generated{}, fmt.Errorf("create managed TLS directory: %w", err)
+	}
+	safe := strings.Trim(managedNamePattern.ReplaceAllString(name, "-"), "-")
+	if safe == "" {
+		safe = "ca"
+	}
+	caPath := filepath.Join(dir, fmt.Sprintf("%s-%d-ca.crt", safe, time.Now().UnixNano()))
+	if err := writeAtomic(caPath, caData, 0o644); err != nil {
+		return Generated{}, err
+	}
+	return Generated{
+		CertPath: caPath, CAPath: caPath, Info: certificateInfo(cert),
+	}, nil
+}
+
 func writeManaged(name string, certData, keyData, caData []byte) (Generated, error) {
 	dir := ManagedDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {

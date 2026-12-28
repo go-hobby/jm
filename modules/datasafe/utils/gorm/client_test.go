@@ -45,6 +45,19 @@ func TestBuildPostgresDSN(t *testing.T) {
 	if err != nil || plainURL.Query().Get("sslmode") != "disable" || plainURL.Query().Get("search_path") != "public" {
 		t.Fatalf("PostgreSQL default DSN = %q, %v", plain, err)
 	}
+	mtls := BuildPostgresDSNWithOptions(
+		"user", "password", "127.0.0.1", 5432, "orders", "public", "10s",
+		"verify-ca", "/ca.crt", "/client.crt", "/client.key",
+	)
+	mtlsURL, err := url.Parse(mtls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query = mtlsURL.Query()
+	if query.Get("sslmode") != "verify-ca" || query.Get("sslrootcert") != "/ca.crt" ||
+		query.Get("sslcert") != "/client.crt" || query.Get("sslkey") != "/client.key" {
+		t.Fatalf("PostgreSQL mTLS DSN = %v", query)
+	}
 }
 
 func TestDriverName(t *testing.T) {

@@ -62,5 +62,5 @@ bin/jm -mode restore -backup /srun3/data/jm-migrations/task-<task_id>.jsonl.jmen
 - 目标表必须有主键，否则任务直接失败，避免无法唯一回滚。
 - 先在小规模克隆库验证策略、应用兼容性和备份恢复，再对生产库执行。
 - 解密并停用策略前，确认所有应用已切换到兼容明文读取的版本；热加载完成后新连接不再对该字段加解密。
-- 长任务期间 `srun-jm.service` 重启会把进行中的任务标记为“执行有错误”，可通过重新执行继续。
+- 长任务期间 `srun-proxy.service` 重启会把进行中的任务标记为“执行有错误”，可通过重新执行继续。
 - 目标机已设置 `JM_SEAL_MIGRATION_BACKUPS=1`，并在 2026-12-26 把现有生产迁移 JSONL 转换为 `.jsonl.jmenc`；旧明文文件已覆盖清除并删除。

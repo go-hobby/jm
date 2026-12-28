@@ -36,9 +36,9 @@
 
 - 在用户明确要求停止安装前，曾触发过一次旧包升级尝试。
 - 随后按用户要求清空失败安装记录，恢复原 `pack-v1.4.3` 状态。
-- 已移除 `/etc/jm`、`/srun3/bin/jm`、`srun-jm.service`、备份 timers 和 `/usr/local/sbin/jm-*`。
+- 已移除 `/etc/jm`、`/srun3/bin/jm`、`srun-proxy.service`、备份 timers 和 `/usr/local/sbin/jm-*`。
 - 已删除失败安装遗留且无权限的 `jm_control` 数据库账号。
 - 清理前状态已备份到 `/root/backup-cleared-jm-20261228-141126`。
 - 当前 `srun-shardingsphere.service` 和 `srun-datasafe.service` 为 active/enabled。
-- 当前 `srun-jm.service` inactive，3307 和 8089 已恢复由原 pack 监听。
+- 当前 `srun-proxy.service` inactive，3307 和 8089 已恢复由原 pack 监听。
 - 最终安装包保留在 `/root/pack-v2.0.0.tgz`，远端 SHA-256 校验为 `OK`，等待用户自行安装。

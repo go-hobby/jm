@@ -29,7 +29,7 @@
 ### 服务
 
 - `srun-mariadb.service`
-- `srun-jm.service`
+- `srun-proxy.service`
 - `srun3d.service`
 - `srun-redis-16382.service`
 - `srun-mariadb-backup.timer`

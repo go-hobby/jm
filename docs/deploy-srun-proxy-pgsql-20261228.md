@@ -1,0 +1,91 @@
+# srun-proxy PostgreSQL 版本部署与页面配置验证
+
+## 部署结果
+
+- 目标主机：`192.168.0.68`
+- 新 systemd 服务：`srun-proxy.service`
+- 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
+- 服务状态：`active`、`enabled`
+- 主进程 PID：`4110372`
+- 可执行文件：`/srun3/bin/jm`
+- 新二进制 SHA-256：`0ab07c2c65a674d41a44a4322df6e43c5b27b8f307f661afd0fba29ba275c8a6`
+- 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
+- 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
+- 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
+- 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
+
+## 服务与项目名称
+
+- systemd 单元由 `srun-jm.service` 更名为 `srun-proxy.service`。
+- 仓库中的 `deploy/srun-jm.service` 更名为 `deploy/srun-proxy.service`。
+- `Makefile`、`install.sh`、`deploy/install-jm.sh`、单机验收脚本、soak 依赖和运维文档统一引用 `srun-proxy.service`。
+- `README.md` 项目标题改为 `srun-proxy · Go 数据库加密代理`。
+- 嵌入 `jm` 的 DataSafe SPA 运行设置提示同步改为 `srun-proxy.service`，独立前端源码仓库未修改、未推送。
+- 安装/升级脚本在替换二进制后显式执行 SELinux `chcon -t bin_t`，避免 systemd 以 `203/EXEC` 启动失败。
+
+## 回滚材料
+
+- 第一次替换使用了错误 SELinux 标签，服务启动报 `203/EXEC`，脚本已自动回滚到旧二进制和旧 `srun-jm.service`。
+  - 备份目录：`/srun3/backup/jm-pgsql-support-20261228-150029`
+- 修正 SELinux 标签并改用 `srun-proxy.service` 后启动成功。
+  - 成功部署备份：`/srun3/backup/srun-proxy-rollout-20261228-150325`
+- 证书与备份版本部署备份：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`
+  - 包含旧 `jm`、旧 systemd 单元、`/etc/jm/jm.env` 和替换前校验值
+
+## PostgreSQL 页面配置
+
+通过 DataSafe 管理端 API 验证了完整配置链路：
+
+1. `GET /admin/dataSource` 原有唯一 MySQL 数据源 `srun4k`。
+2. `POST /admin/dataSource` 成功创建 PostgreSQL 数据源：
+   - ID `2`
+   - 名称 `postgres_demo`
+   - 类型 `postgresql`
+   - 地址 `192.168.0.68:55432`
+   - 数据库 `jm_test`
+   - schema `public`
+3. `GET /admin/tables?id=2` 返回 `jm_departments`、`jm_people`、`jm_types`、`pg_demo_users`。
+4. `GET /admin/tableStructure?id=2&table=pg_demo_users` 返回 PostgreSQL 字段和长度。
+5. `POST /admin/sphere` 创建演示应用账号 `pg_demo`，只授权访问 `postgres_demo` 数据源。
+6. `POST /admin/strategy` 先执行 `dry_run`，确认扩容计划后正式保存三条策略：
+
+| 表 | 字段 | 算法 | 扩容 |
+| --- | --- | --- | --- |
+| `pg_demo_users` | `phone` | `AES_LIKE` | `32 → 320` |
+| `pg_demo_users` | `user_real_name` | `SM4` | `64 → 255` |
+| `pg_demo_users` | `email` | `MASK_BEFORE_SPECIAL_CHARS` | 不扩容 |
+
+7. PostgreSQL 实际字段长度已更新为 `phone=320`、`user_real_name=255`、`email=128`。
+8. 代理热加载配置成功，`jm_reload_errors_total 0`。
+
+## 代理效果验证
+
+演示账号：
+
+- 地址：`192.168.0.68:3307`
+- 数据库：`postgres_demo`
+- 用户名：`pg_demo`
+- 密码：`PgDemo2026!`
+
+使用 Connector/J 8.0.33 经代理写入并查询 `pg_demo_users`：
+
+```text
+phone=13800138000 name=张三 email=*****@example.com
+SRUN-PROXY POSTGRES DEMO OK
+```
+
+验证结果：
+
+- 插入时 `phone` 和 `user_real_name` 自动加密，查询后透明解密。
+- `phone LIKE '138%'` 通过代理命中记录。
+- `email` 在 PostgreSQL 中保持明文 `alice@example.com`，代理查询结果脱敏为 `*****@example.com`。
+- 直接查询 PostgreSQL 后端：`phone` 长度 63 且不等于明文，`user_real_name` 不等于明文。
+- SQL 审计页数据源为 `postgres_demo`，可看到实际在 PostgreSQL 执行的带双引号 SQL、加密后的 `INSERT`、`DELETE` 和 `SELECT`。
+- 现有 `srun4k` MySQL/MariaDB 业务继续运行，重启后最新 SQL 审计持续增长到 4,604 条，证明升级未中断原业务流量。
+
+## 当前状态
+
+- `srun-proxy.service` 当前运行新 PostgreSQL 支持版本。
+- 旧 `srun-jm.service` 已停用并移除。
+- `192.168.0.68:55432` 的 `jm-postgres-test` 与页面数据源 `postgres_demo` 已连通。
+- 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。

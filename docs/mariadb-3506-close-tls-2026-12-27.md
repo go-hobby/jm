@@ -27,7 +27,7 @@
 initialize SQL audit writer: TLS requested but server does not support TLS
 ```
 
-原因是 `/etc/jm/jm.env` 的 `JM_SQL_AUDIT_DSN` 仍包含 `tls=true`。备份 `jm.env` 后移除该参数，`srun-jm.service` 立即恢复就绪。
+原因是 `/etc/jm/jm.env` 的 `JM_SQL_AUDIT_DSN` 仍包含 `tls=true`。备份 `jm.env` 后移除该参数，`srun-proxy.service` 立即恢复就绪。
 
 `mysqld_exporter` 的 `my.cnf` 中将 `tls=true` 改为 `tls=false` 时仍被驱动视为启用 TLS。删除该配置项并保留空 `[client]` 节后，`mysql_up` 恢复为 `1`。
 
@@ -37,7 +37,7 @@ initialize SQL audit writer: TLS requested but server does not support TLS
 - 通过 TCP 明文连接查询 `Ssl_version` 返回空值。
 - 五个运行账号的 `ssl_type` 均为空。
 - `ss_config.cnf_data_source` 的 `srun4k` 记录 `ca_path`、`mysql_tls_version` 为空。
-- `srun-mariadb.service`、`srun-jm.service`、`srun3d.service`、`jm-mysqld-exporter.service` 均为 `active`。
+- `srun-mariadb.service`、`srun-proxy.service`、`srun3d.service`、`jm-mysqld-exporter.service` 均为 `active`。
 - `/readyz=ready`，`jm_license_valid=1`、`jm_queries_total=2103`、`jm_errors_total=0`、`jm_reload_errors_total=0`、`jm_database_audit_dropped_total=0`。
 - 物理连接池当前使用 `jm_backend`、`jm_control`、`jm_audit`，均为明文连接。
 - `jm-mysqld-exporter` 返回 `mysql_up 1`。
@@ -57,8 +57,8 @@ initialize SQL audit writer: TLS requested but server does not support TLS
 
 回滚时：
 
-1. 停止 `srun-jm.service`。
+1. 停止 `srun-proxy.service`。
 2. 恢复 `my.cnf`、`encrypt.conf`、`jm.env`、`mysqld-exporter.cnf` 和两个 `/usr/local/sbin` 脚本。
 3. 启动 MariaDB，执行五个账号 `ALTER USER ... REQUIRE SSL`。
 4. 将 `ss_config.cnf_data_source` 的 `ca_path` 恢复为 `/etc/jm/tls/ca.crt`，`mysql_tls_version` 恢复为 `TLSv1.2`。
-5. 重启 `jm-mysqld-exporter.service` 和 `srun-jm.service`。
+5. 重启 `jm-mysqld-exporter.service` 和 `srun-proxy.service`。

@@ -5,6 +5,7 @@ import (
 	"data-safe/app/model"
 	"data-safe/utils/gorm"
 	"data-safe/utils/response"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -24,7 +25,8 @@ func isValidDataSourceName(name string) bool {
 func dataSourceDSN(source *model.CnfDataSourceModel) string {
 	switch strings.ToLower(strings.TrimSpace(source.Type)) {
 	case "postgres", "postgresql", "pg", "pgx":
-		return gorm.BuildPostgresDSN(
+		caPath, certPath, keyPath := dataSourceTLSPaths(source)
+		return gorm.BuildPostgresDSNWithOptions(
 			source.Username,
 			source.Password,
 			source.Ip,
@@ -32,7 +34,10 @@ func dataSourceDSN(source *model.CnfDataSourceModel) string {
 			source.Dbname,
 			source.Schema,
 			"10s",
-			source.CaPath,
+			source.PostgresSSLMode,
+			caPath,
+			certPath,
+			keyPath,
 		)
 	}
 	return gorm.BuildMysqlDSN(
@@ -45,6 +50,66 @@ func dataSourceDSN(source *model.CnfDataSourceModel) string {
 		source.CaPath,
 		source.MysqlTLSVersion,
 	)
+}
+
+func dataSourceTLSPaths(source *model.CnfDataSourceModel) (string, string, string) {
+	caPath := strings.TrimSpace(source.CaPath)
+	certPath := ""
+	keyPath := ""
+	if source.TLSCertificateID > 0 {
+		if certificate, err := model.FindTLSCertificate(source.TLSCertificateID); err == nil {
+			if strings.TrimSpace(certificate.KeyPath) != "" {
+				certPath = certificate.CertPath
+				keyPath = certificate.KeyPath
+			}
+			if caPath == "" {
+				switch {
+				case strings.TrimSpace(certificate.CAPath) != "":
+					caPath = certificate.CAPath
+				case strings.TrimSpace(certificate.KeyPath) == "":
+					caPath = certificate.CertPath
+				}
+			}
+		}
+	}
+	return caPath, certPath, keyPath
+}
+
+func validatePostgresDataSourceTLS(source *model.CnfDataSourceModel) error {
+	if !isPostgresDataSource(source.Type) {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(source.PostgresSSLMode))
+	switch mode {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return fmt.Errorf("不支持的 PostgreSQL SSL 模式 %q", source.PostgresSSLMode)
+	}
+	caPath, certPath, keyPath := dataSourceTLSPaths(source)
+	if source.TLSCertificateID > 0 {
+		certificate, err := model.FindTLSCertificate(source.TLSCertificateID)
+		if err != nil {
+			return fmt.Errorf("关联的 TLS 证书不存在")
+		}
+		if certificate.NotAfter > 0 && certificate.NotAfter < time.Now().Unix() {
+			return fmt.Errorf("关联的 TLS 证书已过期")
+		}
+	}
+	if (certPath == "") != (keyPath == "") {
+		return fmt.Errorf("PostgreSQL 客户端证书和私钥必须同时配置")
+	}
+	if mode == "" {
+		if caPath != "" || certPath != "" {
+			mode = "verify-full"
+		} else {
+			mode = "disable"
+		}
+	}
+	if (mode == "disable" || mode == "allow") && (caPath != "" || certPath != "") {
+		return fmt.Errorf("PostgreSQL %s 模式不能同时配置证书", mode)
+	}
+	source.PostgresSSLMode = mode
+	return nil
 }
 
 func (*DataSource) List(c *gin.Context) {
@@ -106,6 +171,10 @@ func (*DataSource) Add(c *gin.Context) {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "数据库不能为空", "")
 		return
 	}
+	if err := validatePostgresDataSourceTLS(&cnfDataSource); err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+		return
+	}
 	if cnfDataSource.FindOne(map[string]any{"name": cnfDataSource.Name}) == nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源名已存在", "")
 		return
@@ -137,20 +206,22 @@ func (*DataSource) Test(c *gin.Context) {
 	cnfDataSource := model.CnfDataSourceModel{}
 
 	type JSONData struct {
-		Id              int64   `json:"id"`
-		Name            string  `json:"name" gorm:"name"`                           // 数据源名称
-		Type            string  `json:"type" gorm:"type"`                           // 类型
-		Ip              string  `json:"ip" gorm:"ip"`                               // 数据源IP
-		Port            int64   `json:"port" gorm:"port"`                           // 数据源端口
-		CreatedAt       int64   `json:"created_at" gorm:"created_at"`               // 创建时间
-		UpdatedAt       int64   `json:"updated_at" gorm:"updated_at"`               // 更新时间
-		Dbname          string  `json:"dbname" gorm:"dbname"`                       // 数据库名称
-		Schema          string  `json:"schema" gorm:"schema"`                       // Schema
-		CaPath          string  `json:"ca_path" gorm:"ca_path"`                     // CA 证书路径
-		TruststorePath  string  `json:"truststore_path" gorm:"truststore_path"`     // ShardingSphere truststore路径
-		MysqlTLSVersion string  `json:"mysql_tls_version" gorm:"mysql_tls_version"` // MySQL TLS版本
-		Username        string  `json:"username" gorm:"username"`
-		Password        *string `json:"password,omitempty" gorm:"password"`
+		Id               int64   `json:"id"`
+		Name             string  `json:"name" gorm:"name"`                             // 数据源名称
+		Type             string  `json:"type" gorm:"type"`                             // 类型
+		Ip               string  `json:"ip" gorm:"ip"`                                 // 数据源IP
+		Port             int64   `json:"port" gorm:"port"`                             // 数据源端口
+		CreatedAt        int64   `json:"created_at" gorm:"created_at"`                 // 创建时间
+		UpdatedAt        int64   `json:"updated_at" gorm:"updated_at"`                 // 更新时间
+		Dbname           string  `json:"dbname" gorm:"dbname"`                         // 数据库名称
+		Schema           string  `json:"schema" gorm:"schema"`                         // Schema
+		CaPath           string  `json:"ca_path" gorm:"ca_path"`                       // CA 证书路径
+		TruststorePath   string  `json:"truststore_path" gorm:"truststore_path"`       // ShardingSphere truststore路径
+		MysqlTLSVersion  string  `json:"mysql_tls_version" gorm:"mysql_tls_version"`   // MySQL TLS版本
+		PostgresSSLMode  string  `json:"postgres_ssl_mode" gorm:"postgres_ssl_mode"`   // PostgreSQL SSL模式
+		TLSCertificateID int64   `json:"tls_certificate_id" gorm:"tls_certificate_id"` // 关联TLS证书ID
+		Username         string  `json:"username" gorm:"username"`
+		Password         *string `json:"password,omitempty" gorm:"password"`
 	}
 	var jsonData JSONData
 	if c.ShouldBindJSON(&jsonData) != nil {
@@ -195,15 +266,21 @@ func (*DataSource) Test(c *gin.Context) {
 		return
 	}
 	testSource := model.CnfDataSourceModel{
-		Type:            jsonData.Type,
-		Username:        username,
-		Password:        password,
-		Ip:              host,
-		Port:            port,
-		Dbname:          Dnname,
-		Schema:          jsonData.Schema,
-		CaPath:          jsonData.CaPath,
-		MysqlTLSVersion: jsonData.MysqlTLSVersion,
+		Type:             jsonData.Type,
+		Username:         username,
+		Password:         password,
+		Ip:               host,
+		Port:             port,
+		Dbname:           Dnname,
+		Schema:           jsonData.Schema,
+		CaPath:           jsonData.CaPath,
+		MysqlTLSVersion:  jsonData.MysqlTLSVersion,
+		PostgresSSLMode:  jsonData.PostgresSSLMode,
+		TLSCertificateID: jsonData.TLSCertificateID,
+	}
+	if err := validatePostgresDataSourceTLS(&testSource); err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+		return
 	}
 	if err := gorm.TestSqlDriver(testSource.Type, dataSourceDSN(&testSource)); err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源错误", "")
@@ -237,20 +314,22 @@ func (*DataSource) Del(c *gin.Context) {
 
 func (*DataSource) Edit(c *gin.Context) {
 	type JSONData struct {
-		Id              int64   `json:"id"`
-		Name            string  `json:"name" gorm:"name"`                           // 数据源名称
-		Type            string  `json:"type" gorm:"type"`                           // 类型
-		Ip              string  `json:"ip" gorm:"ip"`                               // 数据源IP
-		Port            int64   `json:"port" gorm:"port"`                           // 数据源端口
-		CreatedAt       int64   `json:"created_at" gorm:"created_at"`               // 创建时间
-		UpdatedAt       int64   `json:"updated_at" gorm:"updated_at"`               // 更新时间
-		Dbname          string  `json:"dbname" gorm:"dbname"`                       // 数据库名称
-		Schema          string  `json:"schema" gorm:"schema"`                       // Schema
-		CaPath          string  `json:"ca_path" gorm:"ca_path"`                     // CA 证书路径
-		TruststorePath  string  `json:"truststore_path" gorm:"truststore_path"`     // ShardingSphere truststore路径
-		MysqlTLSVersion string  `json:"mysql_tls_version" gorm:"mysql_tls_version"` // MySQL TLS版本
-		Username        string  `json:"username" gorm:"username"`
-		Password        *string `json:"password,omitempty" gorm:"password"`
+		Id               int64   `json:"id"`
+		Name             string  `json:"name" gorm:"name"`                             // 数据源名称
+		Type             string  `json:"type" gorm:"type"`                             // 类型
+		Ip               string  `json:"ip" gorm:"ip"`                                 // 数据源IP
+		Port             int64   `json:"port" gorm:"port"`                             // 数据源端口
+		CreatedAt        int64   `json:"created_at" gorm:"created_at"`                 // 创建时间
+		UpdatedAt        int64   `json:"updated_at" gorm:"updated_at"`                 // 更新时间
+		Dbname           string  `json:"dbname" gorm:"dbname"`                         // 数据库名称
+		Schema           string  `json:"schema" gorm:"schema"`                         // Schema
+		CaPath           string  `json:"ca_path" gorm:"ca_path"`                       // CA 证书路径
+		TruststorePath   string  `json:"truststore_path" gorm:"truststore_path"`       // ShardingSphere truststore路径
+		MysqlTLSVersion  string  `json:"mysql_tls_version" gorm:"mysql_tls_version"`   // MySQL TLS版本
+		PostgresSSLMode  string  `json:"postgres_ssl_mode" gorm:"postgres_ssl_mode"`   // PostgreSQL SSL模式
+		TLSCertificateID int64   `json:"tls_certificate_id" gorm:"tls_certificate_id"` // 关联TLS证书ID
+		Username         string  `json:"username" gorm:"username"`
+		Password         *string `json:"password,omitempty" gorm:"password"`
 	}
 	var jsonData JSONData
 	if c.ShouldBindJSON(&jsonData) != nil {
@@ -303,15 +382,21 @@ func (*DataSource) Edit(c *gin.Context) {
 		return
 	}
 	testSource := model.CnfDataSourceModel{
-		Type:            jsonData.Type,
-		Username:        username,
-		Password:        password,
-		Ip:              host,
-		Port:            port,
-		Dbname:          Dnname,
-		Schema:          jsonData.Schema,
-		CaPath:          jsonData.CaPath,
-		MysqlTLSVersion: jsonData.MysqlTLSVersion,
+		Type:             jsonData.Type,
+		Username:         username,
+		Password:         password,
+		Ip:               host,
+		Port:             port,
+		Dbname:           Dnname,
+		Schema:           jsonData.Schema,
+		CaPath:           jsonData.CaPath,
+		MysqlTLSVersion:  jsonData.MysqlTLSVersion,
+		PostgresSSLMode:  jsonData.PostgresSSLMode,
+		TLSCertificateID: jsonData.TLSCertificateID,
+	}
+	if err := validatePostgresDataSourceTLS(&testSource); err != nil {
+		response.Fail(c, consts.ValidatorParamsCheckFailCode, err.Error(), "")
+		return
 	}
 	if err := gorm.TestSqlDriver(testSource.Type, dataSourceDSN(&testSource)); err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "数据源错误", "")

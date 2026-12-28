@@ -21,7 +21,7 @@
   - 不授予全局 SUPER、FILE、PROCESS、GRANT 或 DROP；
   - 账号当前为 `REQUIRE NONE`，恢复 TLS 时需按回滚步骤重新启用 `REQUIRE SSL`。
 - `icc` 继续保留给 DataSafe 控制库迁移和运维备份使用，密码只保存在受保护配置文件和控制库中。
-- `srun-mariadb.service` 与 `srun-jm.service` 均由 systemd 托管并开机启动，分别配置失败自动重启。
+- `srun-mariadb.service` 与 `srun-proxy.service` 均由 systemd 托管并开机启动，分别配置失败自动重启。
 
 ## SQL 审计内容保护
 
@@ -57,7 +57,7 @@
 
 ### 生产执行
 
-- 维护窗口内停止 `srun-jm.service` 以冻结业务写入。
+- 维护窗口内停止 `srun-proxy.service` 以冻结业务写入。
 - 策略 6 `users.user_real_name`（SM4）和策略 7 `users.phone`（SM4_LIKE）完成全量迁移。
 - 迁移命令耗时 22 秒，处理 43,790 行。
 - 首次校验耗时 168 秒；迁移器改为每库复用连接后再次全量校验耗时 16 秒，逐行验证 43,790 行密文与解密一致性，零错误。

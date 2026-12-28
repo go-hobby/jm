@@ -43,7 +43,7 @@ func (*TLS) Overview(c *gin.Context) {
 			"subject": cert.Subject, "issuer": cert.Issuer, "sans": cert.SANs,
 			"fingerprint": cert.Fingerprint, "not_before": cert.NotBefore, "not_after": cert.NotAfter,
 			"created_at": cert.CreatedAt, "expired": cert.NotAfter > 0 && cert.NotAfter < now,
-			"active_frontend": setting.FrontendCertificateID == cert.ID,
+			"active_frontend": setting.FrontendCertificateID == cert.ID, "ca_only": cert.KeyPath == "",
 		})
 	}
 	response.Success(c, consts.CurdStatusOkMsg, gin.H{
@@ -117,6 +117,25 @@ func (*TLS) CreateCertificate(c *gin.Context) {
 			return
 		}
 		generated = tlsmanager.Generated{CertPath: certPath, KeyPath: keyPath, CAPath: caPath, Info: info}
+	case "ca":
+		caPEM := strings.TrimSpace(req.CAPEM)
+		caPath := strings.TrimSpace(req.CAPath)
+		if caPEM != "" {
+			source = model.TLSCertificateSourceUploaded
+			generated, err = tlsmanager.SaveCA(req.Name, []byte(caPEM))
+		} else {
+			source = model.TLSCertificateSourcePath
+			if caPath == "" || !filepath.IsAbs(caPath) {
+				response.Fail(c, consts.ValidatorParamsCheckFailCode, "CA 证书路径必须使用绝对路径", "")
+				return
+			}
+			info, validateErr := tlsmanager.ValidateCAFile(caPath)
+			if validateErr != nil {
+				response.Fail(c, consts.ServerOccurredErrorCode, "CA 证书校验失败："+validateErr.Error(), "")
+				return
+			}
+			generated = tlsmanager.Generated{CertPath: caPath, CAPath: caPath, Info: info}
+		}
 	default:
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, "不支持的证书操作", "")
 		return
@@ -149,6 +168,17 @@ func (*TLS) SaveSettings(c *gin.Context) {
 	if c.ShouldBindJSON(&req) != nil {
 		response.Fail(c, consts.ValidatorParamsCheckFailCode, consts.ValidatorParamsCheckFailMsg, "")
 		return
+	}
+	if req.FrontendCertificateID > 0 {
+		cert, err := model.FindTLSCertificate(req.FrontendCertificateID)
+		if err != nil {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, "前端 TLS 证书不存在", "")
+			return
+		}
+		if strings.TrimSpace(cert.KeyPath) == "" {
+			response.Fail(c, consts.ValidatorParamsCheckFailCode, "CA 证书没有私钥，不能用于 MySQL 代理 TLS", "")
+			return
+		}
 	}
 	setting := model.CnfTLSSettingModel{
 		FrontendConfigured:     1,
@@ -185,6 +215,13 @@ func (*TLS) DeleteCertificate(c *gin.Context) {
 	}
 	if setting.FrontendCertificateID == cert.ID {
 		response.Fail(c, consts.ServerOccurredErrorCode, "该证书正在用于 MySQL 代理 TLS，请先切换证书", "")
+		return
+	}
+	if inUse, err := model.TLSCertificateInUse(cert.ID); err != nil {
+		response.Fail(c, consts.ServerOccurredErrorCode, "读取数据源证书引用失败："+err.Error(), "")
+		return
+	} else if inUse {
+		response.Fail(c, consts.ServerOccurredErrorCode, "该证书正在用于数据库 TLS，请先切换数据源证书", "")
 		return
 	}
 	if err := model.DeleteTLSCertificate(cert.ID); err != nil {

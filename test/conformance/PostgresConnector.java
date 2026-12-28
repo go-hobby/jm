@@ -6,9 +6,12 @@ import java.sql.ResultSet;
 
 class PostgresConnector {
     public static void main(String[] args) throws Exception {
+        String user = args.length > 1 ? args[1] : "demo";
+        String password = args.length > 2 ? args[2] : "demo_local_only";
+        String database = args.length > 3 ? args[3] : "demo";
         String url = "jdbc:mysql://" + args[0]
-                + "/demo?useSSL=false&useServerPrepStmts=true&emulateUnsupportedPstmts=false&socketTimeout=8000";
-        try (Connection connection = DriverManager.getConnection(url, "demo", "demo_local_only")) {
+                + "/" + database + "?useSSL=false&useServerPrepStmts=true&emulateUnsupportedPstmts=false&socketTimeout=8000";
+        try (Connection connection = DriverManager.getConnection(url, user, password)) {
             connection.setAutoCommit(false);
             try (PreparedStatement read = connection.prepareStatement(
                     "SELECT phone,note,email,active FROM jm_people WHERE id=?");
@@ -46,7 +49,7 @@ class PostgresConnector {
             }
 
             DatabaseMetaData metadata = connection.getMetaData();
-            try (ResultSet columns = metadata.getColumns(null, "demo", "jm_people", "phone")) {
+            try (ResultSet columns = metadata.getColumns(null, database, "jm_people", "phone")) {
                 boolean found = false;
                 while (columns.next()) {
                     if ("phone".equals(columns.getString("COLUMN_NAME"))) {

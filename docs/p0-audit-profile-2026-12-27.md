@@ -192,7 +192,7 @@ reads=4066526 inserts=478700 updates=143861 deletes=95595
 - 最终二进制 SHA-256：`55287f7b978830b46847e0f5a94aca23b69569bca29ee076a3590fa95a4ae344`（`jm v2.0.0`）。
 - 安装包 `dist/jm-v2.0.0-linux-amd64.tar.gz` SHA-256：`696ff786724a7c6a17276bd23f95c80f4fdc89b5065ef36e6b25782f63fb6b1f`，已同步到目标机 `/srun3/backup/` 并校验通过。
 - 部署前备份：`/srun3/backup/jm-deploy-p0-audit-profile-20261227-061323/`；安装脚本自动备份：`/srun3/backup/jm-install-20261227-061325/`。
-- 生产启动后 `srun-jm.service`、`jm-soak-24h.service`、`srun-mariadb.service`、`srun3d.service`、`clickhouse-server.service` 全部 `active`。
+- 生产启动后 `srun-proxy.service`、`jm-soak-24h.service`、`srun-mariadb.service`、`srun3d.service`、`clickhouse-server.service` 全部 `active`。
 - `/readyz=ready`，DataSafe HTTPS 200，`/debug/pprof/` 404，`jm_license_valid=1`，`jm_errors_total=0`，`jm_database_audit_dropped_total=0`，`jm_database_audit_spooled_total=0`，队列和补偿深度均为 0。
 - 生产 `jm_sql_audit` 索引已缩减为 4 个二级索引（时间、事务、两个技术/操作/状态覆盖索引）；`jm_encrypt_audit` 仅保留唯一去重索引和时间索引；明文 SQL 残留 0。
 - 单机验收脚本复核：`summary pass=31 fail=0`。

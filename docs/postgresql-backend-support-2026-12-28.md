@@ -184,6 +184,7 @@ jdbc:postgresql://192.168.0.68:55432/jm_test?currentSchema=public&sslmode=disabl
 - 现有批量加密/解密 CLI（`-mode migrate/decrypt/verify/restore`）和 DataSafe 任务执行器的底层 SQL 仍按 MySQL 方言编写；本次完成的是代理运行时与 DataSafe PostgreSQL 数据源/策略配置支持，批量迁移 PostgreSQL 数据应在后续任务中单独验证。
 - PostgreSQL `sslmode=allow/prefer` 已接受为配置值，但不实现 libpq 的明文回退协商；生产环境应使用 `require`、`verify-ca` 或 `verify-full`。
 - 当前 SPA 编译产物中的数据源类型下拉框不在本次 `jm` 分支前端修改范围内；后端 API 和 DataSafe 控制面已接受 PostgreSQL 类型，前端下拉项应在独立前端分支发布。
+- 后续已在独立前端分支 `feature/pgsql-support-ui` 完成 PostgreSQL 下拉、Schema、SSL 模式、证书选择与 CA 上传，并将构建产物嵌入 `jm`，见 [postgresql-tls-backup-20261228.md](postgresql-tls-backup-20261228.md)。
 - `192.168.0.68:55432` 的 `jm-postgres-test` 未启用 TLS，仅用于内网功能验证，不能作为正式数据库交付。
 
 ## 启动与排查
