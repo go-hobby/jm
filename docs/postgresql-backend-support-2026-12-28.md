@@ -176,7 +176,7 @@ jdbc:postgresql://192.168.0.68:55432/jm_test?currentSchema=public&sslmode=disabl
 
 ## 当前边界
 
-- 前端仍只支持 MySQL 协议；不是 PostgreSQL wire protocol 服务端，不能直接接收 psql/libpq 客户端。
+- 初始版本前端仅支持 MySQL 协议；后续已在 3307 增加原生 PostgreSQL wire 协议复用入口，可直接接收 psql/libpq/Navicat PostgreSQL 客户端，见 [postgresql-wire-frontend-20261228.md](postgresql-wire-frontend-20261228.md)。
 - 单逻辑库、单个 PostgreSQL 后端；跨库/多后端路由尚未实现。
 - PostgreSQL 后端暂不支持 XA、服务端游标（`COM_STMT_FETCH`）、PostgreSQL 专有 `COPY`、`LISTEN/NOTIFY`、存储过程多结果和 MySQL 专有 DDL。
 - 复杂 MySQL SQL 仍受 TiDB MySQL parser 的限制；PostgreSQL-only 语法（如 `::type`、`RETURNING`、自定义操作符）不会自动变成 MySQL 客户端语法。

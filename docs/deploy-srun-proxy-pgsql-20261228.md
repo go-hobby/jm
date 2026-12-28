@@ -6,9 +6,9 @@
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4110372`
+- 主进程 PID：`4113893`
 - 可执行文件：`/srun3/bin/jm`
-- 新二进制 SHA-256：`0ab07c2c65a674d41a44a4322df6e43c5b27b8f307f661afd0fba29ba275c8a6`
+- 新二进制 SHA-256：`a832cc19b2172b3cae73bd722b197ec44597c3040b4e8576f989ff1be495fca8`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
@@ -30,6 +30,7 @@
 - 修正 SELinux 标签并改用 `srun-proxy.service` 后启动成功。
   - 成功部署备份：`/srun3/backup/srun-proxy-rollout-20261228-150325`
 - 证书与备份版本部署备份：`/srun3/backup/srun-proxy-cert-backup-20261228-151320`
+- 原生 PostgreSQL 双协议版本部署备份：`/srun3/backup/srun-proxy-native-pg-mux-20261228-152647`
   - 包含旧 `jm`、旧 systemd 单元、`/etc/jm/jm.env` 和替换前校验值
 
 ## PostgreSQL 页面配置

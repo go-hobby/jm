@@ -829,3 +829,13 @@
 - 实测 PostgreSQL 后端 TLS 1.3、CA-only 证书引用、删除引用保护、3307 前端 TLS 1.3、Connector/J SSL 连接以及 PostgreSQL 备份成功和按主键恢复成功。
 - 3307 生成并启用 `srun-proxy-frontend-20261228`，同时允许明文，修复 Navicat SSL 协商失败。
 - 详细记录见 [postgresql-tls-backup-20261228.md](postgresql-tls-backup-20261228.md)。
+
+### 3307 原生 PostgreSQL Wire 协议支持
+
+- 3307 切换为 MySQL/PostgreSQL 双协议复用入口，通过 40 ms 首包探测区分客户端，探测字节通过 `MultiReader` 完整回放。
+- 新增原生 PostgreSQL wire 前端，支持 SSLRequest、SCRAM-SHA-256、Startup、Simple Query、扩展 Parse/Bind/Describe/Execute、事务和 ReadyForQuery 状态。
+- 未命中保护表的 PostgreSQL SQL 原生透传，命中配置表的 SQL 复用加密、LIKE、脱敏和字段审计链路。
+- 新增 pgx 原生协议集成测试并加入 `test/postgres-integration.sh`，验证 SCRAM、扩展协议、`$1` 参数加密、透明解密、LIKE、原生 introspection 和事务回滚。
+- `192.168.0.68` 部署 SHA-256 `a832cc19b2172b3cae73bd722b197ec44597c3040b4e8576f989ff1be495fca8`，PID `4113893`。
+- 远端使用 `psql` 通过 PostgreSQL 协议连接 `192.168.0.68:3307/postgres_demo` 查询加密表成功，同时 Connector/J MySQL 协议访问同一端口成功。
+- 详细记录见 [postgresql-wire-frontend-20261228.md](postgresql-wire-frontend-20261228.md)。

@@ -19,6 +19,7 @@ import (
 	"github.com/go-hobby/jm/internal/audit"
 	"github.com/go-hobby/jm/internal/cluster"
 	"github.com/go-hobby/jm/internal/frontend/mysql"
+	postgresfrontend "github.com/go-hobby/jm/internal/frontend/postgres"
 
 	dscommon "data-safe/app/common"
 	"data-safe/app/tlsmanager"
@@ -266,11 +267,16 @@ func runUnified(opts options) error {
 	if opts.dataSafeCert != "" && opts.dataSafeKey != "" {
 		managementScheme = "https"
 	}
-	log.Printf("DataSafe %s://%s, MySQL %s, health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
-	err = (mysql.Frontend{
+	log.Printf("DataSafe %s://%s, proxy %s (MySQL/PostgreSQL), health %s", managementScheme, opts.dataSafeListen, ln.Addr(), healthListener.Addr())
+	mysqlHandler := mysql.Frontend{
 		Runtime: runner, Drain: opts.drain, TLS: security,
 		AllowPlaintext: opts.tlsAllowPlain, LicenseCheck: licenseGuard.Check,
-	}).Serve(ctx, ln)
+	}
+	postgresHandler := postgresfrontend.Frontend{
+		Runtime: runner, Drain: opts.drain, TLS: security,
+		AllowPlaintext: opts.tlsAllowPlain, LicenseCheck: licenseGuard.Check,
+	}
+	err = serveProxyProtocols(ctx, ln, mysqlHandler, postgresHandler)
 	stop()
 	<-pollDone
 	return err

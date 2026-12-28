@@ -43,7 +43,8 @@ export JM_TEST_POSTGRES_DATABASE="jm_test"
     ./internal/config \
     ./internal/dialect \
     ./internal/engine \
-    ./internal/frontend/mysql
+    ./internal/frontend/mysql \
+    ./internal/frontend/postgres
 
 (
     cd modules/datasafe
