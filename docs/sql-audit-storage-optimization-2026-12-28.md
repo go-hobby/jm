@@ -116,3 +116,24 @@ CREATE DATABASE IF NOT EXISTS `jm_audit`;
 4. 切换运行设置并重启服务。
 
 本次仅部署能力，没有自动切换当前存储，避免改变既有 SQL 审计查询来源。
+
+## 六、安装默认导入 ClickHouse 账号
+
+安装迁移 `202612280025_import_srun_statistics_credentials` 会读取 `/srun3/etc/srun.conf`：
+
+- `statistics_username` 写入 `cnf_proxy_setting.clickhouse_username`。
+- `statistics_password` 写入 `cnf_proxy_setting.clickhouse_password`。
+- 仅当两个 ClickHouse 字段都为空时写入。
+- 页面或升级前已经配置过任一字段时不覆盖。
+- 不改动 `sql_audit_storage`，全新安装仍默认使用 MySQL。
+- `/srun3/etc/srun.conf` 不存在或缺少这两个字段时安全跳过。
+- 支持带引号、包含 `=` 或空格的口令。
+
+相关测试覆盖首次导入、保留已有配置和配置文件缺失三种场景。
+
+2026-12-28 已在 `192.168.0.34` 升级验证：
+
+- 新二进制 SHA-256：`1b1fb3690b82c9a007d3fe0d3aa97e10a8d2efea9b6f325b5a63a5e8bcab00fc`
+- 回滚目录：`/srun3/backup/jm-srun-ck-cred-20261228-1140`
+- 迁移记录已写入 `schema_migrations`。
+- 目标机原先已有页面配置 `jm_audit`，升级后账号、密码长度、URL、数据库和 MySQL 存储类型均保持不变。

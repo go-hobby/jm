@@ -228,6 +228,11 @@ var registeredMigrations = []migration{
 		description: "add Chinese remarks to every column in DataSafe-created tables",
 		up:          applyAllSchemaColumnComments,
 	},
+	{
+		version:     "202612280025_import_srun_statistics_credentials",
+		description: "seed ClickHouse credentials from the Srun statistics configuration",
+		up:          seedClickHouseCredentialsFromSrunConf,
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

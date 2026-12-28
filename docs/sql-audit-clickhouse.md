@@ -29,6 +29,8 @@ ClickHouse 只承载 SQL 执行记录，不改变字段加密、脱敏、批量�
 - 配置写入 `ss_config.cnf_proxy_setting`，需要重启统一服务后切换读写路径。
 - 页面同时显示“当前 SQL 审计存储”，用于区分已保存配置和当前进程实际生效配置。
 
+全新安装时，如果 `cnf_proxy_setting` 中的 ClickHouse 账号和密码都为空，迁移会读取 `/srun3/etc/srun.conf` 的 `statistics_username` 与 `statistics_password`，写入 `clickhouse_username` 和 `clickhouse_password`。已有页面配置不会被覆盖，审计存储类型仍默认保持 `mysql`。
+
 ## ClickHouse 表结构
 
 首次以 ClickHouse 模式启动时，程序先检查配置的审计库。库不存在时会执行 `CREATE DATABASE IF NOT EXISTS`，随后创建审计表：
