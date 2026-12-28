@@ -22,9 +22,14 @@ const (
 	DefaultDataSourceMaxPoolSize      = 64
 	MaxDataSourcePoolSize             = 4096
 
-	SQLAuditStorageMySQL      = "mysql"
-	SQLAuditStorageClickHouse = "clickhouse"
-	DefaultClickHouseDatabase = "jm_audit"
+	SQLAuditStorageMySQL        = "mysql"
+	SQLAuditStoragePostgres     = "postgresql"
+	SQLAuditStorageClickHouse   = "clickhouse"
+	DefaultClickHouseDatabase   = "jm_audit"
+	DefaultPostgresAuditPort    = 5432
+	DefaultPostgresAuditDB      = "ss_config"
+	DefaultPostgresAuditSchema  = "public"
+	DefaultPostgresAuditSSLMode = "prefer"
 )
 
 // CnfProxySettingModel stores runtime settings generated into global.yaml.
@@ -41,6 +46,14 @@ type CnfProxySettingModel struct {
 	ClickHouseDatabase       string `json:"clickhouse_database" gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
 	ClickHouseUsername       string `json:"clickhouse_username" gorm:"column:clickhouse_username;size:128;not null;default:''"`
 	ClickHousePassword       string `json:"-" gorm:"column:clickhouse_password;size:255;not null;default:''"`
+	PostgreSQLAuditHost      string `json:"postgres_audit_host" gorm:"column:postgres_audit_host;size:255;not null;default:''"`
+	PostgreSQLAuditPort      int    `json:"postgres_audit_port" gorm:"column:postgres_audit_port;not null;default:5432"`
+	PostgreSQLAuditDatabase  string `json:"postgres_audit_database" gorm:"column:postgres_audit_database;size:64;not null;default:'ss_config'"`
+	PostgreSQLAuditSchema    string `json:"postgres_audit_schema" gorm:"column:postgres_audit_schema;size:64;not null;default:'public'"`
+	PostgreSQLAuditUsername  string `json:"postgres_audit_username" gorm:"column:postgres_audit_username;size:128;not null;default:''"`
+	PostgreSQLAuditPassword  string `json:"-" gorm:"column:postgres_audit_password;size:255;not null;default:''"`
+	PostgreSQLAuditSSLMode   string `json:"postgres_audit_ssl_mode" gorm:"column:postgres_audit_ssl_mode;size:32;not null;default:'prefer'"`
+	PostgreSQLAuditCAPath    string `json:"postgres_audit_ca_path" gorm:"column:postgres_audit_ca_path;size:512;not null;default:''"`
 	RecordTechnicalSQL       bool   `json:"record_technical_sql" gorm:"column:record_technical_sql;not null;default:false"`
 	DataSourceMaxPoolSize    int    `json:"datasource_max_pool_size" gorm:"column:datasource_max_pool_size;not null;default:64"`
 	CreatedAt                int64  `json:"created_at" gorm:"column:created_at;not null"`
@@ -55,15 +68,19 @@ func (*CnfProxySettingModel) TableName() string {
 // proxy consumes the listen port and version display fields.
 func DefaultProxySetting() CnfProxySettingModel {
 	return CnfProxySettingModel{
-		ID:                    1,
-		ProxyPort:             DefaultProxyPort,
-		SQLShow:               0,
-		SystemLogLevel:        ProxyLogLevelError,
-		CommandExecutorSize:   0,
-		SQLAuditStorage:       SQLAuditStorageMySQL,
-		ClickHouseDatabase:    DefaultClickHouseDatabase,
-		RecordTechnicalSQL:    false,
-		DataSourceMaxPoolSize: DefaultDataSourceMaxPoolSize,
+		ID:                      1,
+		ProxyPort:               DefaultProxyPort,
+		SQLShow:                 0,
+		SystemLogLevel:          ProxyLogLevelError,
+		CommandExecutorSize:     0,
+		SQLAuditStorage:         SQLAuditStorageMySQL,
+		ClickHouseDatabase:      DefaultClickHouseDatabase,
+		PostgreSQLAuditPort:     DefaultPostgresAuditPort,
+		PostgreSQLAuditDatabase: DefaultPostgresAuditDB,
+		PostgreSQLAuditSchema:   DefaultPostgresAuditSchema,
+		PostgreSQLAuditSSLMode:  DefaultPostgresAuditSSLMode,
+		RecordTechnicalSQL:      false,
+		DataSourceMaxPoolSize:   DefaultDataSourceMaxPoolSize,
 	}
 }
 
@@ -94,6 +111,13 @@ func LoadProxySetting() (CnfProxySettingModel, error) {
 	stored.ClickHouseURL = strings.TrimSpace(stored.ClickHouseURL)
 	stored.ClickHouseDatabase = NormalizeClickHouseDatabase(stored.ClickHouseDatabase)
 	stored.ClickHouseUsername = strings.TrimSpace(stored.ClickHouseUsername)
+	stored.PostgreSQLAuditHost = strings.TrimSpace(stored.PostgreSQLAuditHost)
+	stored.PostgreSQLAuditPort = NormalizePostgresAuditPort(stored.PostgreSQLAuditPort)
+	stored.PostgreSQLAuditDatabase = NormalizePostgresAuditIdentifier(stored.PostgreSQLAuditDatabase, DefaultPostgresAuditDB)
+	stored.PostgreSQLAuditSchema = NormalizePostgresAuditIdentifier(stored.PostgreSQLAuditSchema, DefaultPostgresAuditSchema)
+	stored.PostgreSQLAuditUsername = strings.TrimSpace(stored.PostgreSQLAuditUsername)
+	stored.PostgreSQLAuditSSLMode = NormalizePostgresAuditSSLMode(stored.PostgreSQLAuditSSLMode)
+	stored.PostgreSQLAuditCAPath = strings.TrimSpace(stored.PostgreSQLAuditCAPath)
 	stored.DataSourceMaxPoolSize = NormalizeDataSourceMaxPoolSize(stored.DataSourceMaxPoolSize)
 	return stored, nil
 }
@@ -108,6 +132,13 @@ func SaveProxySetting(setting CnfProxySettingModel) error {
 	setting.ClickHouseURL = strings.TrimSpace(setting.ClickHouseURL)
 	setting.ClickHouseDatabase = NormalizeClickHouseDatabase(setting.ClickHouseDatabase)
 	setting.ClickHouseUsername = strings.TrimSpace(setting.ClickHouseUsername)
+	setting.PostgreSQLAuditHost = strings.TrimSpace(setting.PostgreSQLAuditHost)
+	setting.PostgreSQLAuditPort = NormalizePostgresAuditPort(setting.PostgreSQLAuditPort)
+	setting.PostgreSQLAuditDatabase = NormalizePostgresAuditIdentifier(setting.PostgreSQLAuditDatabase, DefaultPostgresAuditDB)
+	setting.PostgreSQLAuditSchema = NormalizePostgresAuditIdentifier(setting.PostgreSQLAuditSchema, DefaultPostgresAuditSchema)
+	setting.PostgreSQLAuditUsername = strings.TrimSpace(setting.PostgreSQLAuditUsername)
+	setting.PostgreSQLAuditSSLMode = NormalizePostgresAuditSSLMode(setting.PostgreSQLAuditSSLMode)
+	setting.PostgreSQLAuditCAPath = strings.TrimSpace(setting.PostgreSQLAuditCAPath)
 	setting.DataSourceMaxPoolSize = NormalizeDataSourceMaxPoolSize(setting.DataSourceMaxPoolSize)
 	now := time.Now().Unix()
 	var stored CnfProxySettingModel
@@ -162,10 +193,42 @@ func NormalizeProxyLogLevel(value string) string {
 }
 
 func NormalizeSQLAuditStorage(value string) string {
-	if strings.EqualFold(strings.TrimSpace(value), SQLAuditStorageClickHouse) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case SQLAuditStorageClickHouse:
 		return SQLAuditStorageClickHouse
+	case "postgres", "postgresql", "pgsql", "pg":
+		return SQLAuditStoragePostgres
+	default:
+		return SQLAuditStorageMySQL
 	}
-	return SQLAuditStorageMySQL
+}
+
+func NormalizePostgresAuditPort(value int) int {
+	if value < 1 || value > 65535 {
+		return DefaultPostgresAuditPort
+	}
+	return value
+}
+
+func NormalizePostgresAuditIdentifier(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	runes := []rune(value)
+	if len(runes) > 64 {
+		return string(runes[:64])
+	}
+	return value
+}
+
+func NormalizePostgresAuditSSLMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return DefaultPostgresAuditSSLMode
+	}
 }
 
 func NormalizeClickHouseDatabase(value string) string {

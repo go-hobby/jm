@@ -260,6 +260,22 @@ var registeredMigrations = []migration{
 			return applyModelColumnComments(db, &cnfDataSource{})
 		},
 	},
+	{
+		version:     "202612280029_add_postgresql_sql_audit_storage",
+		description: "add PostgreSQL SQL audit storage connection settings",
+		up: func(db *gorm.DB) error {
+			for _, field := range []string{
+				"PostgreSQLAuditHost", "PostgreSQLAuditPort", "PostgreSQLAuditDatabase",
+				"PostgreSQLAuditSchema", "PostgreSQLAuditUsername", "PostgreSQLAuditPassword",
+				"PostgreSQLAuditSSLMode", "PostgreSQLAuditCAPath",
+			} {
+				if err := addColumnIfMissing(db, &cnfProxySetting{}, field); err != nil {
+					return err
+				}
+			}
+			return applyModelColumnComments(db, &cnfProxySetting{})
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {

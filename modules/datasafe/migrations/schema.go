@@ -180,6 +180,14 @@ type cnfProxySetting struct {
 	ClickHouseDatabase       string `gorm:"column:clickhouse_database;size:64;not null;default:'jm_audit'"`
 	ClickHouseUsername       string `gorm:"column:clickhouse_username;size:128;not null;default:''"`
 	ClickHousePassword       string `gorm:"column:clickhouse_password;size:255;not null;default:''"`
+	PostgreSQLAuditHost      string `gorm:"column:postgres_audit_host;size:255;not null;default:''"`
+	PostgreSQLAuditPort      int    `gorm:"column:postgres_audit_port;not null;default:5432"`
+	PostgreSQLAuditDatabase  string `gorm:"column:postgres_audit_database;size:64;not null;default:'ss_config'"`
+	PostgreSQLAuditSchema    string `gorm:"column:postgres_audit_schema;size:64;not null;default:'public'"`
+	PostgreSQLAuditUsername  string `gorm:"column:postgres_audit_username;size:128;not null;default:''"`
+	PostgreSQLAuditPassword  string `gorm:"column:postgres_audit_password;size:255;not null;default:''"`
+	PostgreSQLAuditSSLMode   string `gorm:"column:postgres_audit_ssl_mode;size:32;not null;default:'prefer'"`
+	PostgreSQLAuditCAPath    string `gorm:"column:postgres_audit_ca_path;size:512;not null;default:''"`
 	RecordTechnicalSQL       bool   `gorm:"column:record_technical_sql;not null;default:false"`
 	DataSourceMaxPoolSize    int    `gorm:"column:datasource_max_pool_size;not null;default:64"`
 	CreatedUnix              int64  `gorm:"column:created_at;not null"`

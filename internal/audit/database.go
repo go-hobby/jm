@@ -90,6 +90,8 @@ type auditBatch struct {
 // counted as dropped and the proxy continues serving queries.
 type DatabaseWriter struct {
 	db                  *sql.DB
+	sqlDB               *sql.DB
+	sqlDBOwned          bool
 	queue               chan databaseEnvelope
 	spoolQueue          chan databaseEnvelope
 	done                chan struct{}
@@ -104,6 +106,7 @@ type DatabaseWriter struct {
 	spoolDir            string
 	retention           time.Duration
 	postgres            bool
+	sqlPostgres         bool
 	spoolSequence       atomic.Uint64
 	spoolMu             sync.Mutex
 	clickHouse          *clickhouse.Client
@@ -129,6 +132,17 @@ func (w *DatabaseWriter) QueueDepth() int {
 }
 
 func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error) {
+	return newDatabaseWriter(ctx, dsn, "")
+}
+
+// NewDatabaseWriterWithPostgreSQLAudit stores SQL execution records in a
+// separate PostgreSQL audit database while field-encryption audit records
+// stay in the control database.
+func NewDatabaseWriterWithPostgreSQLAudit(ctx context.Context, dsn, sqlAuditDSN string) (*DatabaseWriter, error) {
+	return newDatabaseWriter(ctx, dsn, sqlAuditDSN)
+}
+
+func newDatabaseWriter(ctx context.Context, dsn, sqlAuditDSN string) (*DatabaseWriter, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("empty audit database DSN")
 	}
@@ -138,18 +152,46 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 	if err != nil {
 		return nil, err
 	}
+	sqlDB := db
+	sqlPostgres := postgres
+	sqlDBOwned := false
+	if strings.TrimSpace(sqlAuditDSN) != "" {
+		sqlDB, sqlPostgres, err = openAuditDB(sqlAuditDSN)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		sqlDBOwned = true
+	}
 	clickHouseConfig := clickhouse.ActiveConfig()
 	writers := auditWriterCountFromEnv(clickHouseConfig.Enabled())
 	db.SetMaxOpenConns(writers + 1)
 	db.SetMaxIdleConns(min(writers+1, 4))
 	db.SetConnMaxLifetime(30 * time.Minute)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, err
+	}
+	if sqlDBOwned {
+		sqlDB.SetMaxOpenConns(writers + 1)
+		sqlDB.SetMaxIdleConns(min(writers+1, 4))
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
+		if err := sqlDB.PingContext(ctx); err != nil {
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
+			return nil, err
+		}
+		if err := ensureAuditTables(ctx, sqlDB, sqlPostgres); err != nil {
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
+			return nil, err
+		}
+		if err := ensureAuditColumns(ctx, sqlDB, sqlPostgres); err != nil {
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
+			return nil, err
+		}
 	}
 	valueCrypts, err := auditValueCiphersFromEnv()
 	if err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, err
 	}
 	var valueCrypt *valueCipher
@@ -157,20 +199,20 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		valueCrypt = valueCrypts[0]
 	}
 	if valueCrypt == nil && os.Getenv("JM_AUDIT_REQUIRE_ENCRYPTION") == "1" {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_REQUIRE_ENCRYPTION=1")
 	}
 	if err := ensureAuditTables(ctx, db, postgres); err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, err
 	}
 	if err := ensureAuditColumns(ctx, db, postgres); err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, err
 	}
 	encryptSQL := sqlAuditEncryptionEnabled()
 	if encryptSQL && valueCrypt == nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, fmt.Errorf("JM_AUDIT_ENCRYPTION_KEY is required when JM_AUDIT_SQL_ENCRYPTION=1")
 	}
 	spoolDir := strings.TrimSpace(os.Getenv("JM_AUDIT_SPOOL_DIR"))
@@ -178,35 +220,35 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 		spoolDir = "/tmp/jm-audit-spool"
 	}
 	if err := os.MkdirAll(spoolDir, 0o700); err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, fmt.Errorf("create audit spool: %w", err)
 	}
 	retention := auditRetentionFromEnv()
 	queuePolicy := strings.ToLower(strings.TrimSpace(os.Getenv("JM_AUDIT_QUEUE_POLICY")))
 	clickHouseClient, err := clickhouse.New(clickHouseConfig)
 	if err != nil {
-		db.Close()
+		closeAuditDBs(db, sqlDB, sqlDBOwned)
 		return nil, err
 	}
 	if clickHouseClient != nil {
 		if err := clickHouseClient.Ping(ctx); err != nil {
-			db.Close()
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
 			return nil, fmt.Errorf("connect ClickHouse SQL audit database: %w", err)
 		}
 	}
 	writer := &DatabaseWriter{
-		db: db, queue: make(chan databaseEnvelope, 8192),
+		db: db, sqlDB: sqlDB, sqlDBOwned: sqlDBOwned, queue: make(chan databaseEnvelope, 8192),
 		spoolQueue: make(chan databaseEnvelope, 131072),
 		done:       make(chan struct{}), spoolDone: make(chan struct{}),
 		cipher: valueCrypt, decryptCiphers: valueCrypts,
 		encryptSQL: encryptSQL, backpressure: queuePolicy != "drop",
 		spoolDir: spoolDir, retention: retention, writers: writers, writeTimeout: writeTimeout,
-		recordTechnical: auditRecordTechnicalSQLFromEnv(), postgres: postgres,
+		recordTechnical: auditRecordTechnicalSQLFromEnv(), postgres: postgres, sqlPostgres: sqlPostgres,
 	}
 	if clickHouseClient == nil {
 		var maxID int64
-		if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM jm_sql_audit").Scan(&maxID); err != nil {
-			db.Close()
+		if err := sqlDB.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM jm_sql_audit").Scan(&maxID); err != nil {
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
 			return nil, fmt.Errorf("read current SQL audit id: %w", err)
 		}
 		writer.sqlAuditLastID.Store(maxID)
@@ -214,13 +256,22 @@ func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error)
 	if clickHouseClient != nil {
 		writer.clickHouse = clickHouseClient
 		if err := ensureClickHouseSQLAuditTable(ctx, clickHouseClient, auditRetentionDaysFromEnv()); err != nil {
-			db.Close()
+			closeAuditDBs(db, sqlDB, sqlDBOwned)
 			return nil, err
 		}
 	}
 	go writer.run()
 	go writer.runSpool()
 	return writer, nil
+}
+
+func closeAuditDBs(base, sqlDB *sql.DB, sqlDBOwned bool) {
+	if sqlDBOwned && sqlDB != nil && sqlDB != base {
+		_ = sqlDB.Close()
+	}
+	if base != nil {
+		_ = base.Close()
+	}
 }
 
 func sqlAuditEncryptionEnabled() bool {
@@ -353,6 +404,9 @@ func (w *DatabaseWriter) Close() {
 		<-w.spoolDone
 	}
 	<-w.done
+	if w.sqlDBOwned && w.sqlDB != nil && w.sqlDB != w.db {
+		_ = w.sqlDB.Close()
+	}
 	w.db.Close()
 }
 
@@ -524,10 +578,11 @@ func (w *DatabaseWriter) cleanupExpired() {
 func (w *DatabaseWriter) cleanupExpiredSQLAudit(cutoff time.Time) {
 	for batch := 0; batch < auditCleanupMaxBatches; batch++ {
 		query := "SELECT id FROM jm_sql_audit FORCE INDEX (idx_jm_sql_audit_time) WHERE created_at < ? LIMIT ?"
-		if w.postgres {
+		if w.sqlAuditPostgres() {
 			query = "SELECT id FROM jm_sql_audit WHERE created_at < $1 ORDER BY id LIMIT $2"
 		}
-		rows, err := w.db.QueryContext(context.Background(), w.bindSQL(query), cutoff, auditCleanupBatchSize)
+		sqlDB := w.sqlAuditDatabase()
+		rows, err := sqlDB.QueryContext(context.Background(), w.bindSQLAudit(query), cutoff, auditCleanupBatchSize)
 		if err != nil {
 			return
 		}
@@ -549,17 +604,17 @@ func (w *DatabaseWriter) cleanupExpiredSQLAudit(cutoff time.Time) {
 		for index, id := range ids {
 			args[index] = id
 		}
-		tx, err := w.db.BeginTx(context.Background(), nil)
+		tx, err := sqlDB.BeginTx(context.Background(), nil)
 		if err != nil {
 			return
 		}
 		if _, err := tx.ExecContext(context.Background(),
-			w.bindSQL("DELETE FROM jm_sql_audit_content WHERE audit_id IN ("+placeholders+")"), args...); err != nil {
+			w.bindSQLAudit("DELETE FROM jm_sql_audit_content WHERE audit_id IN ("+placeholders+")"), args...); err != nil {
 			_ = tx.Rollback()
 			return
 		}
 		if _, err := tx.ExecContext(context.Background(),
-			w.bindSQL("DELETE FROM jm_sql_audit WHERE id IN ("+placeholders+")"), args...); err != nil {
+			w.bindSQLAudit("DELETE FROM jm_sql_audit WHERE id IN ("+placeholders+")"), args...); err != nil {
 			_ = tx.Rollback()
 			return
 		}
@@ -789,6 +844,30 @@ func (w *DatabaseWriter) bindSQL(query string) string {
 	return bindAuditSQL(query, w.postgres)
 }
 
+func (w *DatabaseWriter) bindSQLAudit(query string) string {
+	if w == nil {
+		return query
+	}
+	return bindAuditSQL(query, w.sqlAuditPostgres())
+}
+
+func (w *DatabaseWriter) sqlAuditDatabase() *sql.DB {
+	if w != nil && w.sqlDB != nil {
+		return w.sqlDB
+	}
+	if w != nil {
+		return w.db
+	}
+	return nil
+}
+
+func (w *DatabaseWriter) sqlAuditPostgres() bool {
+	if w != nil && w.sqlDB != nil {
+		return w.sqlPostgres
+	}
+	return w != nil && w.postgres
+}
+
 func bindAuditSQL(query string, postgres bool) string {
 	if !postgres || !strings.Contains(query, "?") {
 		return query
@@ -939,15 +1018,15 @@ func (w *DatabaseWriter) insertSQL(records []SQLRecord) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.auditInsertTimeout())
 	defer cancel()
-	tx, err := w.db.BeginTx(ctx, nil)
+	tx, err := w.sqlAuditDatabase().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, w.bindSQL(metadataQuery.String()), metadataArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, w.bindSQLAudit(metadataQuery.String()), metadataArgs...); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, w.bindSQL(contentQuery.String()), contentArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, w.bindSQLAudit(contentQuery.String()), contentArgs...); err != nil {
 		return err
 	}
 	return tx.Commit()

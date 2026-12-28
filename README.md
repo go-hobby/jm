@@ -73,6 +73,7 @@ bin/jm -mode restore -backup backup.jsonl
 - 每个 `database-encrypt-*.yaml` 对应一个逻辑库、一个 JDBC 数据源；`jdbc:mysql://`、`jdbc:mariadb://` 和 `jdbc:postgresql://` 均可使用。PostgreSQL 的 `currentSchema` 或 `schema` 指定物理 schema，`sslmode`、`sslrootcert`/`caPath` 控制后端 TLS；默认端口 `5432`。DataSafe 生成的连接池大小按单节点使用，不再除以节点数。Java 线程池、联邦查询及缓存参数不生效。代理不记录 SQL 原文。
 - 默认只监听本机。配置 `-tls-cert server.crt -tls-key server.key` 后要求前端 TLS。后端 `useSSL=true` 或 `requireSSL=true` 使用系统信任链和主机名校验。Java PKCS12 信任库不能直接使用。给每个后端账号设置最小库级权限，特别是允许访问 information_schema 时。
 - SQL 和字段审计写入 `ss_config`，控制库为 PostgreSQL 时审计表、批量写入、保留期清理和密钥轮换也使用 PostgreSQL 方言。设置 `JM_AUDIT_ENCRYPTION_KEY` 后明文、密文使用 AES-GCM 加密落库；默认只保留最近 7 天，可用 `JM_AUDIT_RETENTION_DAYS` 覆盖，设为 `0` 可关闭清理。数据库或队列异常时写 `JM_AUDIT_SPOOL_DIR` 持久化补偿文件，数据库恢复后自动重放。详细说明见 [PostgreSQL 控制库](docs/postgresql-control-database-20261228.md)。
+- 运行设置中的“SQL 执行记录存储”支持 MySQL、PostgreSQL 和 ClickHouse。选择 PostgreSQL 时可单独配置 PostgreSQL 审计库，SQL 执行记录写入该库，配置和字段加密审计仍保留原控制库。详细说明见 [PostgreSQL SQL 审计存储](docs/postgresql-sql-audit-storage-20261228.md)。
 - `/livez` 返回存活状态，`/readyz` 用于摘流，`/metrics` 提供请求、错误、连接、池占用、预处理命中、延迟直方图和重载指标。查询速率可用 `rate(jm_queries_total[1m])`。健康端口没有鉴权，仅开放到管理网。
 - 启动、管理接口、代理认证和会话命令均校验授权码的机器绑定、签名与有效期。授权无效时管理端仍可用于更新授权码，代理拒绝连接，`/readyz` 返回 503，`/metrics` 暴露 `jm_license_valid` 和 `jm_license_rejections_total`。远程在线授权已关闭，不访问外部授权服务，命令热路径读取 5 秒本地校验缓存。
 - 管理端默认不注册 `pprof` 调试路由。仅在隔离排障环境显式设置 `JM_ENABLE_PPROF=1` 时才启用。

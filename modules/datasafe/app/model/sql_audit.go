@@ -1,7 +1,7 @@
 package model
 
 import (
-	"data-safe/app/global/variable"
+	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -47,8 +47,8 @@ func (*SQLAuditRecord) TableName() string {
 
 const sqlAuditMetadataColumns = "a.id,a.created_at,a.username,a.client_ip,a.transaction_id,a.transaction_seq,a.database_name,a.command,a.operation,a.technical,a.success,a.error_message,a.duration_us,a.affected_rows,a.result_rows,a.process_pid,a.process_name,a.process_exe,a.process_command"
 
-func sqlAuditIndexHint(encrypted bool, status, search, operation string, count bool) string {
-	if variable.GormDb == nil || variable.GormDb.Dialector.Name() != "mysql" {
+func sqlAuditIndexHint(db *gorm.DB, encrypted bool, status, search, operation string, count bool) string {
+	if db == nil || db.Dialector.Name() != "mysql" {
 		return ""
 	}
 	if search != "" {
@@ -72,8 +72,8 @@ func sqlAuditIndexHint(encrypted bool, status, search, operation string, count b
 	return " FORCE INDEX (idx_jm_sql_audit_technical_operation_status)"
 }
 
-func filteredSQLAuditQuery(status, operation, search string, encrypted, joinContent bool, indexHint string) *gorm.DB {
-	query := variable.GormDb.Table("jm_sql_audit AS a" + indexHint)
+func filteredSQLAuditQuery(db *gorm.DB, status, operation, search string, encrypted, joinContent bool, indexHint string) *gorm.DB {
+	query := db.Table("jm_sql_audit AS a" + indexHint)
 	if joinContent {
 		query = query.Joins("JOIN jm_sql_audit_content AS c ON c.audit_id = a.id")
 	}
@@ -100,7 +100,7 @@ func filteredSQLAuditQuery(status, operation, search string, encrypted, joinCont
 	return query
 }
 
-func hydrateSQLAuditContent(rows []SQLAuditRecord) error {
+func hydrateSQLAuditContent(db *gorm.DB, rows []SQLAuditRecord) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -109,7 +109,7 @@ func hydrateSQLAuditContent(rows []SQLAuditRecord) error {
 		ids = append(ids, row.ID)
 	}
 	var contents []SQLAuditContentRecord
-	if err := variable.GormDb.Table("jm_sql_audit_content").
+	if err := db.Table("jm_sql_audit_content").
 		Where("audit_id IN ?", ids).Find(&contents).Error; err != nil {
 		return err
 	}
@@ -145,9 +145,13 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 	joinContent := search != "" && !encrypted
 	var total int64
 	include := len(includeTechnical) > 0 && includeTechnical[0]
-	countHint := sqlAuditIndexHint(encrypted, status, search, operation, true)
+	readDB := sqlAuditReadDB()
+	if readDB == nil {
+		return nil, 0, fmt.Errorf("SQL audit database is unavailable")
+	}
+	countHint := sqlAuditIndexHint(readDB, encrypted, status, search, operation, true)
 	countQuery := func(technical *bool) *gorm.DB {
-		query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, countHint)
+		query := filteredSQLAuditQuery(readDB, status, operation, search, encrypted, joinContent, countHint)
 		if technical != nil {
 			query = query.Where("a.technical = ?", *technical)
 		}
@@ -166,15 +170,15 @@ func (SQLAuditRecord) List(page, size int, status, search, operation string, inc
 		}
 	}
 	rows := make([]SQLAuditRecord, 0)
-	listHint := sqlAuditIndexHint(encrypted, status, search, operation, false)
-	query := filteredSQLAuditQuery(status, operation, search, encrypted, joinContent, listHint)
+	listHint := sqlAuditIndexHint(readDB, encrypted, status, search, operation, false)
+	query := filteredSQLAuditQuery(readDB, status, operation, search, encrypted, joinContent, listHint)
 	if !include {
 		query = query.Where("a.technical = ?", false)
 	}
 	if err := query.Select(sqlAuditMetadataColumns).Order("a.id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := hydrateSQLAuditContent(rows); err != nil {
+	if err := hydrateSQLAuditContent(readDB, rows); err != nil {
 		return nil, 0, err
 	}
 	if err := decryptSQLAuditRows(rows); err != nil {
@@ -195,14 +199,18 @@ func (SQLAuditRecord) ListTransaction(transactionID string, limit int) ([]SQLAud
 		return SQLAuditRecord{}.listTransactionClickHouse(client, transactionID, limit)
 	}
 	rows := make([]SQLAuditRecord, 0)
-	err := variable.GormDb.Table("jm_sql_audit AS a").
+	readDB := sqlAuditReadDB()
+	if readDB == nil {
+		return nil, fmt.Errorf("SQL audit database is unavailable")
+	}
+	err := readDB.Table("jm_sql_audit AS a").
 		Select(sqlAuditMetadataColumns).
 		Where("a.transaction_id = ?", transactionID).
 		Order("a.transaction_seq ASC, a.id ASC").
 		Limit(limit).
 		Scan(&rows).Error
 	if err == nil {
-		err = hydrateSQLAuditContent(rows)
+		err = hydrateSQLAuditContent(readDB, rows)
 	}
 	if err == nil {
 		err = decryptSQLAuditRows(rows)

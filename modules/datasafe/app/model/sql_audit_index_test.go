@@ -77,7 +77,7 @@ func TestSQLAuditIndexHintSelection(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := sqlAuditIndexHint(test.encrypted, test.status, test.search, test.operation, test.count)
+			got := sqlAuditIndexHint(variable.GormDb, test.encrypted, test.status, test.search, test.operation, test.count)
 			if strings.TrimSpace(got) != test.wantContain {
 				t.Fatalf("sqlAuditIndexHint() = %q, want %q", got, test.wantContain)
 			}

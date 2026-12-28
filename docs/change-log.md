@@ -920,3 +920,18 @@
 - 根模块全量、竞态、`go vet` 与 DataSafe 相关模块测试全部通过。
 - 最新部署二进制 SHA-256 `567b6f8359e88c0a236c92218274f6d8d0d39875540b4b4018b17b3547830285`，PID `4149766`，回滚目录 `/srun3/backup/srun-proxy-pg-control-length-20261228-163843`。
 - 详细说明见 [PostgreSQL 控制库](postgresql-control-database-20261228.md)。
+
+### PostgreSQL SQL 执行记录存储选项
+
+- 运行设置“SQL 执行记录存储”新增 PostgreSQL 选项，页面支持配置地址、端口、数据库、Schema、用户名、密码、SSL 模式和 CA 路径。
+- 新增迁移 `202612280029_add_postgresql_sql_audit_storage`，为 `cnf_proxy_setting` 添加 PostgreSQL 审计连接字段和中文备注。
+- 保存 PostgreSQL 审计配置时使用 `pgx` 实际测试连通性，密码不回显且留空保持原值。
+- `DatabaseWriter` 支持独立 PostgreSQL SQL 审计连接：SQL 执行记录写入 PostgreSQL 审计库，字段加密审计继续写入控制库。
+- SQL 审计页面读取自动切换到生效的 PostgreSQL 审计库，保留分页、搜索、操作类型和状态筛选。
+- 新增 PostgreSQL 审计存储规范化、DSN 和独立存储拆分集成测试。
+- `192.168.0.68` 临时实例实测：`effective_sql_audit_storage=postgresql`，执行 `SELECT 424242` 后，独立 `jm_audit_test` 中有 1 条记录，控制库 `ss_config_test` 中为 0 条，页面搜索返回该记录。
+- 前端独立源码已更新并重新构建，只提交嵌入到 `jm` 的构建产物。
+- 根模块、DataSafe 相关模块、竞态测试、`go vet` 和 PostgreSQL 集成测试全部通过。
+- 最终部署 SHA-256 `ff1cb42a856e21381ed8ee07d8b80229aaae34ae22f6bcc511feae02a420045e`，PID `4157110`，回滚目录 `/srun3/backup/srun-proxy-pg-audit-storage-20261228-165121`。
+- 正式实例当前仍使用 MySQL 审计存储，页面已可选择 PostgreSQL。
+- 详细说明见 [PostgreSQL SQL 执行记录存储](postgresql-sql-audit-storage-20261228.md)。

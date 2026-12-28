@@ -85,9 +85,9 @@ JM_TEST_POSTGRES_CONTROL_DSN='postgres://...' go test -run TestPostgresMigration
 ## 最终部署
 
 - 服务：`srun-proxy.service`，`active`、`ready`
-- PID：`4149766`
-- SHA-256：`567b6f8359e88c0a236c92218274f6d8d0d39875540b4b4018b17b3547830285`
-- 回滚目录：`/srun3/backup/srun-proxy-pg-control-length-20261228-163843`
+- PID：`4157110`
+- SHA-256：`ff1cb42a856e21381ed8ee07d8b80229aaae34ae22f6bcc511feae02a420045e`
+- 回滚目录：`/srun3/backup/srun-proxy-pg-audit-storage-20261228-165121`
 
 ## 自动化验证
 

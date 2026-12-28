@@ -71,9 +71,6 @@ func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
 	if dsn == "" && strings.EqualFold(runner.LocalConfigSource(), "datasafe-db") {
 		dsn = strings.TrimSpace(os.Getenv("JM_DATASAFE_DSN"))
 	}
-	if dsn == "" {
-		return nil
-	}
 	storage, err := dshost.LoadSQLAuditStorageSettings()
 	if err != nil {
 		return errors.New("load SQL audit storage settings: " + err.Error())
@@ -87,7 +84,25 @@ func initializeAudit(ctx context.Context, runner *cluster.Runtime) error {
 	}
 	clickhouse.SetRuntimeConfig(clickHouseConfig)
 	_ = os.Setenv("JM_AUDIT_RECORD_TECHNICAL_SQL", strconv.FormatBool(storage.RecordTechnicalSQL))
-	writer, err := audit.NewDatabaseWriter(ctx, dsn)
+	sqlAuditDSN := ""
+	if storage.Backend == "postgresql" {
+		sqlAuditDSN = storage.PostgreSQLDSN
+		if sqlAuditDSN == "" {
+			return errors.New("PostgreSQL SQL audit DSN is empty")
+		}
+		if dsn == "" {
+			dsn = sqlAuditDSN
+		}
+	}
+	if dsn == "" {
+		return nil
+	}
+	var writer *audit.DatabaseWriter
+	if sqlAuditDSN != "" {
+		writer, err = audit.NewDatabaseWriterWithPostgreSQLAudit(ctx, dsn, sqlAuditDSN)
+	} else {
+		writer, err = audit.NewDatabaseWriter(ctx, dsn)
+	}
 	if err != nil {
 		return errors.New("initialize SQL audit writer: " + err.Error())
 	}
