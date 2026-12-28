@@ -2,8 +2,39 @@ package api
 
 import (
 	"data-safe/app/model"
+	"strings"
 	"testing"
 )
+
+func TestPostgresStrategyColumnDDL(t *testing.T) {
+	source := &model.CnfDataSourceModel{Type: "postgresql", Schema: "tenant a"}
+	ddl, err := strategyColumnDDL(strategyColumnInfo{
+		TableName: "users", ColumnName: "phone",
+	}, source, false, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ddl != `ALTER TABLE "users" ALTER COLUMN "phone" TYPE VARCHAR(512)` {
+		t.Fatalf("PostgreSQL strategy DDL = %q", ddl)
+	}
+	if !isPostgresDataSource(source.Type) || isPostgresDataSource("mysql") {
+		t.Fatal("PostgreSQL data source detection failed")
+	}
+}
+
+func TestPostgresDSNUsesSchemaAndTLS(t *testing.T) {
+	source := &model.CnfDataSourceModel{
+		Type: "postgres", Username: "jm_backend", Password: "p@ss",
+		Ip: "pg.internal", Port: 5432, Dbname: "orders", Schema: "tenant_a",
+		CaPath: "/etc/ssl/pg-ca.pem",
+	}
+	dsn := dataSourceDSN(source)
+	for _, fragment := range []string{"postgres://", "pg.internal:5432/orders", "search_path=tenant_a", "sslmode=verify-full", "sslrootcert=%2Fetc%2Fssl%2Fpg-ca.pem"} {
+		if !strings.Contains(dsn, fragment) {
+			t.Fatalf("PostgreSQL DSN %q missing %q", dsn, fragment)
+		}
+	}
+}
 
 func TestBuildColumnDefaultClause(t *testing.T) {
 	defaultValue := func(value string) *string {

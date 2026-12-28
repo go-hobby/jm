@@ -91,3 +91,30 @@ func TestBuildDataSafeSnapshotAllowsEmptySourceForFirstRun(t *testing.T) {
 		t.Fatalf("bootstrap root account is missing: password=%q grants=%v", password, grants)
 	}
 }
+
+func TestBuildDataSafeSnapshotSupportsPostgres(t *testing.T) {
+	rows := dataSafeRows{
+		Sources: []dataSafeSource{{
+			ID: 7, Name: "orders", Type: "postgresql", IP: "pg.internal", Port: 5432,
+			DBName: "orders_db", Schema: "tenant_a", Username: "jm_backend", Password: "secret",
+			CAPath: "/etc/ssl/pg-ca.pem",
+		}},
+		Algorithms: []dataSafeAlgorithm{{ID: 3, Name: "AES", Value: "AES", Keys: "0123456789abcdef", Type: 1, Achieve: 1}},
+		Strategies: []dataSafeStrategy{{ID: 12, DataSourceID: 7, Table: "customers", Columns: "phone", AlgoID: 3, Status: 1, AlgoType: 1}},
+		Settings:   dataSafeSettings{Port: 3307},
+	}
+	snapshot, err := buildDataSafeSnapshot(rows, &Cluster{ConfigSource: "datasafe-db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := snapshot.DB["orders"].Source
+	if source.Type != "postgres" || source.Database != "orders_db" || source.Schema != "tenant_a" ||
+		source.Address != "pg.internal:5432" || source.SSLMode != "verify-full" ||
+		source.CAPath != "/etc/ssl/pg-ca.pem" || !source.TLS {
+		t.Fatalf("PostgreSQL snapshot source = %+v", source)
+	}
+	column := snapshot.DB["orders"].Tables["customers"].Columns["phone"]
+	if column == nil || column.Codec == nil {
+		t.Fatalf("PostgreSQL encrypted column = %+v", column)
+	}
+}

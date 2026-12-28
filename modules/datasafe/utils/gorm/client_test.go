@@ -3,6 +3,7 @@ package gorm
 import (
 	goMysql "github.com/go-sql-driver/mysql"
 	gormLog "gorm.io/gorm/logger"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -19,6 +20,30 @@ func TestDataSafeGormLogLevel(t *testing.T) {
 	t.Setenv("JM_DATASAFE_GORM_LOG_LEVEL", "silent")
 	if level := dataSafeGormLogLevel(); level != gormLog.Silent {
 		t.Fatalf("silent log level = %v, want Silent", level)
+	}
+}
+
+func TestBuildPostgresDSN(t *testing.T) {
+	dsn := BuildPostgresDSN("jm_backend", "p@ss/word", "pg.internal", 5432, "orders", "tenant_a", "10s", "/etc/ssl/pg-ca.pem")
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Scheme != "postgres" || parsed.Host != "pg.internal:5432" || parsed.Path != "/orders" {
+		t.Fatalf("PostgreSQL DSN = %q", dsn)
+	}
+	if password, _ := parsed.User.Password(); parsed.User.Username() != "jm_backend" || password != "p@ss/word" {
+		t.Fatalf("PostgreSQL credentials were not escaped: %q", dsn)
+	}
+	query := parsed.Query()
+	if query.Get("search_path") != "tenant_a" || query.Get("sslmode") != "verify-full" ||
+		query.Get("sslrootcert") != "/etc/ssl/pg-ca.pem" || query.Get("connect_timeout") != "10" {
+		t.Fatalf("PostgreSQL DSN parameters = %v", query)
+	}
+	plain := BuildPostgresDSN("user", "password", "127.0.0.1", 5432, "orders", "", "10s", "")
+	plainURL, err := url.Parse(plain)
+	if err != nil || plainURL.Query().Get("sslmode") != "disable" || plainURL.Query().Get("search_path") != "public" {
+		t.Fatalf("PostgreSQL default DSN = %q, %v", plain, err)
 	}
 }
 

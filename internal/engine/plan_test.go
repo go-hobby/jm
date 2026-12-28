@@ -92,6 +92,60 @@ func TestXAPassThroughStatements(t *testing.T) {
 	}
 }
 
+func TestPostgresPlanning(t *testing.T) {
+	snapshot, err := config.Load("../../example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := snapshot.DB["demo"]
+	db.Source.Type = "postgres"
+	db.Source.Schema = "public"
+
+	plan, err := Build(db, "INSERT INTO jm_people(id,phone,note) VALUES(1,'13800138000','秘密')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.SQL, `"phone_cipher"`) ||
+		!strings.Contains(plan.SQL, `"jm_people"`) ||
+		strings.Contains(plan.SQL, "13800138000") || strings.Contains(plan.SQL, "秘密") {
+		t.Fatalf("PostgreSQL encrypted INSERT = %s", plan.SQL)
+	}
+
+	plan, err = Build(db, "SELECT phone FROM jm_people WHERE id=? AND phone=? LIMIT ?,?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Params != 4 || len(plan.Bindings) != 1 ||
+		!strings.Contains(plan.SQL, `"phone_cipher"=$2`) ||
+		!strings.Contains(plan.SQL, "LIMIT $4 OFFSET $3") {
+		t.Fatalf("PostgreSQL parameter plan = %+v", plan)
+	}
+	if _, ok := plan.Bindings[1]; !ok {
+		t.Fatalf("phone parameter was not bound: %+v", plan.Bindings)
+	}
+	join, err := Build(db, "SELECT p.phone,d.name FROM jm_people p JOIN jm_departments d ON d.id=p.id WHERE p.phone='13800138000'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(join.SQL, `"p"."phone_cipher"`) || strings.Contains(join.SQL, "13800138000") {
+		t.Fatalf("PostgreSQL join plan = %s", join.SQL)
+	}
+
+	show, err := Build(db, "SHOW FULL TABLES LIKE 'jm_%'")
+	if err != nil || !show.ShowTables || !show.ShowFull || show.ShowPattern != "jm_%" {
+		t.Fatalf("PostgreSQL SHOW TABLES plan = %+v, %v", show, err)
+	}
+	for _, query := range []string{
+		"XA START 'xid'",
+		"REPLACE INTO jm_people(id,phone) VALUES(1,'138')",
+		"INSERT INTO jm_people(id,phone) VALUES(1,'138') ON DUPLICATE KEY UPDATE phone='139'",
+	} {
+		if _, err := Build(db, query); err == nil {
+			t.Fatalf("unsupported PostgreSQL statement accepted: %s", query)
+		}
+	}
+}
+
 func TestUserVariableSetPassesThrough(t *testing.T) {
 	snapshot, err := config.Load("../../example")
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	gormdb "gorm.io/gorm"
 )
 
 type Strategy struct {
@@ -99,6 +100,78 @@ func buildColumnDefaultClause(info strategyColumnInfo, mariaDB bool) string {
 		return " DEFAULT (" + expression + ")"
 	}
 	return " DEFAULT " + gorm.QuoteMySQLString(defaultValue)
+}
+
+func loadStrategyColumnInfo(db *gormdb.DB, source *model.CnfDataSourceModel, table, column string) (strategyColumnInfo, error) {
+	var info strategyColumnInfo
+	if isPostgresDataSource(source.Type) {
+		schema := strings.TrimSpace(source.Schema)
+		if schema == "" {
+			schema = "public"
+		}
+		err := db.Raw(`
+			SELECT c.relname AS "TABLE_NAME",
+			       a.attname AS "COLUMN_NAME",
+			       pg_catalog.format_type(a.atttypid, a.atttypmod) AS "COLUMN_TYPE",
+			       CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS "IS_NULLABLE",
+			       pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS "COLUMN_DEFAULT",
+			       COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS "COLUMN_COMMENT",
+			       '' AS "EXTRA"
+			FROM pg_catalog.pg_attribute a
+			JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+			WHERE n.nspname = ? AND c.relname = ? AND a.attname = ?
+			  AND a.attnum > 0 AND NOT a.attisdropped`, schema, table, column).Scan(&info).Error
+		return info, err
+	}
+	err := db.Raw(`
+		SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
+		FROM INFORMATION_SCHEMA.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE()
+		  AND TABLE_NAME = ?
+		  AND COLUMN_NAME = ?`, table, column).Scan(&info).Error
+	return info, err
+}
+
+func strategyColumnDDL(info strategyColumnInfo, source *model.CnfDataSourceModel, mariaDB bool, length int) (string, error) {
+	tableName, err := gorm.QuoteIdentifier(info.TableName)
+	if err != nil {
+		return "", err
+	}
+	columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+	if err != nil {
+		return "", err
+	}
+	if isPostgresDataSource(source.Type) {
+		tableName = postgresCloneIdentifier(tableName)
+		columnName = postgresCloneIdentifier(columnName)
+		return fmt.Sprintf(
+			"ALTER TABLE %s ALTER COLUMN %s TYPE VARCHAR(%d)",
+			tableName, columnName, length,
+		), nil
+	}
+	nullable := "NOT NULL"
+	if info.IsNullable == "YES" {
+		nullable = "NULL"
+	}
+	defaultClause := buildColumnDefaultClause(info, mariaDB)
+	commentClause := ""
+	if info.ColumnComment != "" {
+		commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
+	}
+	return fmt.Sprintf(
+		"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
+		tableName, columnName, length, nullable, defaultClause, commentClause,
+	), nil
+}
+
+func postgresCloneIdentifier(quoted string) string {
+	if len(quoted) >= 2 && quoted[0] == '`' && quoted[len(quoted)-1] == '`' {
+		value := strings.ReplaceAll(quoted[1:len(quoted)-1], "``", "`")
+		return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+	}
+	return quoted
 }
 
 func (*Strategy) Add(c *gin.Context) {
@@ -254,14 +327,7 @@ func (*Strategy) Add(c *gin.Context) {
 			return
 		}
 		if flag == true && typ == 1 {
-			var info strategyColumnInfo
-
-			err = db.Raw(`
-					SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
-					FROM INFORMATION_SCHEMA.COLUMNS
-					WHERE TABLE_SCHEMA = DATABASE()
-					  AND TABLE_NAME = ?
-					  AND COLUMN_NAME = ?`, datum.Table, datum.Columns).Scan(&info).Error
+			info, err := loadStrategyColumnInfo(db, &cnfDataSource, datum.Table, datum.Columns)
 			if err != nil {
 				response.Fail(c, consts.ServerOccurredErrorCode, "查询字段结构失败", "")
 				return
@@ -297,29 +363,12 @@ func (*Strategy) Add(c *gin.Context) {
 				})
 				if number != old {
 					add[k].Type = fmt.Sprintf(" %s(%v)", t, number)
-					nullable := "NOT NULL"
-					if info.IsNullable == "YES" {
-						nullable = "NULL"
-					}
-					defaultClause := buildColumnDefaultClause(info, mariaDB)
-					commentClause := ""
-					if info.ColumnComment != "" {
-						commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
-					}
-					tableName, err := gorm.QuoteIdentifier(info.TableName)
-					if err != nil {
-						response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
-						return
-					}
-					columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+					ddl, err := strategyColumnDDL(info, &cnfDataSource, mariaDB, number)
 					if err != nil {
 						response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
 						return
 					}
-					ddlStatements = append(ddlStatements, fmt.Sprintf(
-						"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
-						tableName, columnName, number, nullable, defaultClause, commentClause,
-					))
+					ddlStatements = append(ddlStatements, ddl)
 				}
 			}
 		}
@@ -415,15 +464,7 @@ func (*Strategy) Del(c *gin.Context) {
 		return
 	}
 	mariaDB := strings.Contains(strings.ToLower(databaseVersion), "mariadb")
-	var info strategyColumnInfo
-
-	err = db.Raw(`
-		SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT, EXTRA
-	FROM INFORMATION_SCHEMA.COLUMNS
-	WHERE TABLE_SCHEMA = DATABASE()
-	  AND TABLE_NAME = ?
-	  AND COLUMN_NAME = ?
-`, cnfStrategy.Table, cnfStrategy.Columns).Scan(&info).Error
+	info, err := loadStrategyColumnInfo(db, &cnfDataSource, cnfStrategy.Table, cnfStrategy.Columns)
 	if err != nil {
 		response.Fail(c, consts.ServerOccurredErrorCode, "查询字段结构失败", "")
 		return
@@ -441,29 +482,11 @@ func (*Strategy) Del(c *gin.Context) {
 		if cnfStrategy.Number <= 0 {
 			cnfStrategy.Number = 64
 		}
-		nullable := "NOT NULL"
-		if info.IsNullable == "YES" {
-			nullable = "NULL"
-		}
-		defaultClause := buildColumnDefaultClause(info, mariaDB)
-		commentClause := ""
-		if info.ColumnComment != "" {
-			commentClause = " COMMENT " + gorm.QuoteMySQLString(info.ColumnComment)
-		}
-		tableName, err := gorm.QuoteIdentifier(info.TableName)
-		if err != nil {
-			response.Fail(c, consts.ServerOccurredErrorCode, "表名称不合法", "")
-			return
-		}
-		columnName, err := gorm.QuoteIdentifier(info.ColumnName)
+		shrinkSQL, err = strategyColumnDDL(info, &cnfDataSource, mariaDB, int(cnfStrategy.Number))
 		if err != nil {
 			response.Fail(c, consts.ServerOccurredErrorCode, "字段名称不合法", "")
 			return
 		}
-		shrinkSQL = fmt.Sprintf(
-			"ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s%s%s",
-			tableName, columnName, cnfStrategy.Number, nullable, defaultClause, commentClause,
-		)
 	}
 	auditDDL := make([]string, 0, 1)
 	if shrinkSQL != "" {

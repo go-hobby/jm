@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -21,6 +22,7 @@ type dataSafeSource struct {
 	Name, Type         string
 	IP, Username       string
 	Password, DBName   string
+	Schema             string
 	Port               int64
 	CAPath, TLSVersion string
 }
@@ -92,9 +94,9 @@ func queryDataSafeRows(ctx context.Context, db *sql.DB) (dataSafeRows, error) {
 		}
 		return rows.Err()
 	}
-	if err := query("SELECT id,name,type,ip,port,dbname,username,password,ca_path,mysql_tls_version FROM cnf_data_source ORDER BY id", func(rows *sql.Rows) error {
+	if err := query("SELECT id,name,type,ip,port,dbname,schema,username,password,ca_path,mysql_tls_version FROM cnf_data_source ORDER BY id", func(rows *sql.Rows) error {
 		var row dataSafeSource
-		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.IP, &row.Port, &row.DBName, &row.Username, &row.Password, &row.CAPath, &row.TLSVersion); err != nil {
+		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.IP, &row.Port, &row.DBName, &row.Schema, &row.Username, &row.Password, &row.CAPath, &row.TLSVersion); err != nil {
 			return err
 		}
 		result.Sources = append(result.Sources, row)
@@ -157,24 +159,45 @@ func buildDataSafeSnapshot(input dataSafeRows, localCluster *Cluster) (*Snapshot
 	databases := make(map[string]*Database, len(input.Sources))
 	sourceNames := make(map[int64]string, len(input.Sources))
 	for _, source := range input.Sources {
-		if source.Type != "mysql" && source.Type != "mariadb" {
+		databaseType, err := normalizeDatabaseType(source.Type)
+		if err != nil {
 			return nil, fmt.Errorf("unsupported DataSafe source type %q", source.Type)
 		}
 		sourceNames[source.ID] = source.Name
-		useSSL := "false"
-		if strings.TrimSpace(source.CAPath) != "" {
-			useSSL = "true"
+		sourceValue := Source{
+			Username: source.Username, Password: source.Password, Type: databaseType,
+			Max: poolSize, Timeout: 5000,
+			Address: fmt.Sprintf("%s:%d", source.IP, source.Port),
+			TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
+			TLSVersion: strings.TrimSpace(source.TLSVersion),
+		}
+		if databaseType == "postgres" {
+			schema := strings.TrimSpace(source.Schema)
+			if schema == "" {
+				schema = "public"
+			}
+			sslMode := "disable"
+			if sourceValue.CAPath != "" {
+				sslMode = "verify-full"
+				sourceValue.TLS = true
+			}
+			sourceValue.Database = source.DBName
+			sourceValue.Schema = schema
+			sourceValue.SSLMode = sslMode
+			sourceValue.URL = fmt.Sprintf("jdbc:postgresql://%s:%d/%s?currentSchema=%s&sslmode=%s",
+				source.IP, source.Port, source.DBName, url.QueryEscape(schema), sslMode)
+		} else {
+			useSSL := "false"
+			if strings.TrimSpace(source.CAPath) != "" {
+				useSSL = "true"
+			}
+			sourceValue.Database = source.DBName
+			sourceValue.Schema = source.DBName
+			sourceValue.URL = fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL)
 		}
 		databases[source.Name] = &Database{
 			Name: source.Name,
-			Source: Source{
-				URL:      fmt.Sprintf("jdbc:mysql://%s:%d/%s?useSSL=%s", source.IP, source.Port, source.DBName, useSSL),
-				Username: source.Username, Password: source.Password, Type: "mysql",
-				Max: poolSize, Timeout: 5000,
-				Address: fmt.Sprintf("%s:%d", source.IP, source.Port), Schema: source.DBName,
-				TLS: strings.TrimSpace(source.CAPath) != "", CAPath: strings.TrimSpace(source.CAPath),
-				TLSVersion: strings.TrimSpace(source.TLSVersion),
-			},
+			Source: sourceValue,
 			Tables: make(map[string]*Table),
 		}
 	}

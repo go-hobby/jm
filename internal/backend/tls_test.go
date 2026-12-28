@@ -61,6 +61,37 @@ func TestSourceTLSConfigUsesCertificateAuthority(t *testing.T) {
 	}
 }
 
+func TestPostgresTLSConfigModes(t *testing.T) {
+	caCert, caKey, caPEM := testCertificateAuthority(t)
+	_ = caCert
+	_ = caKey
+	caFile := filepath.Join(t.TempDir(), "pg-ca.pem")
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verify, err := sourceTLSConfigPostgres(config.Source{
+		Address: "db.example:5432", SSLMode: "verify-full", CAPath: caFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verify.ServerName != "db.example" || verify.RootCAs == nil || verify.InsecureSkipVerify {
+		t.Fatalf("verify-full TLS config = %+v", verify)
+	}
+	require, err := sourceTLSConfigPostgres(config.Source{
+		Address: "db.example:5432", SSLMode: "require",
+	})
+	if err != nil || require == nil || !require.InsecureSkipVerify {
+		t.Fatalf("require TLS config = %+v, %v", require, err)
+	}
+	disabled, err := sourceTLSConfigPostgres(config.Source{
+		Address: "db.example:5432", SSLMode: "disable",
+	})
+	if err != nil || disabled != nil {
+		t.Fatalf("disabled TLS config = %+v, %v", disabled, err)
+	}
+}
+
 func testCertificateAuthority(t *testing.T) (*x509.Certificate, *rsa.PrivateKey, []byte) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

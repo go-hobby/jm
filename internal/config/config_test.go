@@ -33,6 +33,68 @@ func TestCAPathEnablesTLS(t *testing.T) {
 		t.Fatalf("YAML CA settings were not applied: %+v", db.Source)
 	}
 }
+
+func TestPostgresJDBCConfiguration(t *testing.T) {
+	data, err := os.ReadFile("../../example/database-encrypt-demo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := strings.Replace(
+		string(data),
+		"jdbc:mysql://127.0.0.1:3306/physical?useSSL=false",
+		"jdbc:postgresql://db.example:5433/srun4k?currentSchema=tenant_a&sslmode=verify-full&sslrootcert=/etc/ssl/pg-ca.pem",
+		1,
+	)
+	db, err := parseDatabase([]byte(configured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := db.Source
+	if source.Type != "postgres" || source.Address != "db.example:5433" ||
+		source.Database != "srun4k" || source.Schema != "tenant_a" ||
+		source.SSLMode != "verify-full" || !source.TLS ||
+		source.CAPath != "/etc/ssl/pg-ca.pem" {
+		t.Fatalf("PostgreSQL source = %+v", source)
+	}
+
+	defaults := strings.Replace(
+		string(data),
+		"jdbc:mysql://127.0.0.1:3306/physical?useSSL=false",
+		"jdbc:postgres://pg.internal/srun4k",
+		1,
+	)
+	db, err = parseDatabase([]byte(defaults))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = db.Source
+	if source.Type != "postgres" || source.Address != "pg.internal:5432" ||
+		source.Database != "srun4k" || source.Schema != "public" || source.TLS {
+		t.Fatalf("PostgreSQL defaults = %+v", source)
+	}
+	withSchema := strings.Replace(defaults, "maxPoolSize: 20", "maxPoolSize: 20\n    schema: tenant_b", 1)
+	db, err = parseDatabase([]byte(withSchema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Source.Schema != "tenant_b" {
+		t.Fatalf("YAML PostgreSQL schema = %q", db.Source.Schema)
+	}
+
+	invalid := strings.Replace(string(data), "databaseName: demo", "databaseName: demo\ndatabaseType: oracle", 1)
+	if _, err := parseDatabase([]byte(invalid)); err == nil {
+		t.Fatal("unsupported database type was accepted")
+	}
+	conflicting := strings.Replace(
+		strings.Replace(string(data), "databaseName: demo", "databaseName: demo\ndatabaseType: mysql", 1),
+		"jdbc:mysql://127.0.0.1:3306/physical?useSSL=false",
+		"jdbc:postgresql://db.example/srun4k",
+		1,
+	)
+	if _, err := parseDatabase([]byte(conflicting)); err == nil {
+		t.Fatal("conflicting databaseType and JDBC scheme were accepted")
+	}
+}
 func TestGrants(t *testing.T) {
 	s, e := Load("../../example")
 	if e != nil {

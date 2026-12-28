@@ -46,6 +46,8 @@ type Plan struct {
 	Original, SQL, Operation, Use, Table, PhysicalTable string
 	TableDef                                            *config.Table
 	DDL, Noop, ShowDB, ShowCreate, ShowColumns, Info    bool
+	ShowTables, ShowFull                                bool
+	ShowPattern                                         string
 	Insert                                              bool
 	XA                                                  bool
 	MultiResult                                         bool
@@ -171,6 +173,9 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 		return nil, unsupported
 	}
 	if isXAStatement(cleanSQL) {
+		if db.Source.Type == "postgres" {
+			return nil, errors.New("XA transactions are not supported for PostgreSQL backends")
+		}
 		return &Plan{
 			Original: q, SQL: cleanSQL, Operation: "CONTROL", XA: true,
 			SkipEncrypt: hint.SkipEncrypt, SkipMask: hint.SkipMask,
@@ -339,13 +344,29 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 			p.ShowCreate = true
 		case ast.ShowColumns:
 			p.ShowColumns = true
-		case ast.ShowTables, ast.ShowTableStatus, ast.ShowWarnings, ast.ShowErrors, ast.ShowVariables, ast.ShowStatus, ast.ShowCharset, ast.ShowCollation, ast.ShowEngines, ast.ShowIndex:
+		case ast.ShowTables, ast.ShowTableStatus:
+			if s.Where != nil {
+				return nil, unsupported
+			}
+			p.ShowTables = true
+			p.ShowFull = s.Full || s.Tp == ast.ShowTableStatus
+			if s.Pattern != nil {
+				if value, ok := s.Pattern.Pattern.(ast.ValueExpr); ok {
+					p.ShowPattern, _ = value.GetValue().(string)
+				}
+			}
+		case ast.ShowWarnings, ast.ShowErrors, ast.ShowVariables, ast.ShowStatus, ast.ShowCharset, ast.ShowCollation, ast.ShowEngines, ast.ShowIndex:
 		default:
 			return nil, unsupported
 		}
 	case *ast.CallStmt:
 		p.MultiResult = true
 	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.SelectStmt:
+		if db.Source.Type == "postgres" {
+			if insert, ok := stmt.(*ast.InsertStmt); ok && (insert.IsReplace || insert.IgnoreErr || len(insert.OnDuplicate) != 0) {
+				return nil, errors.New("REPLACE, INSERT IGNORE and ON DUPLICATE KEY are not supported for PostgreSQL backends")
+			}
+		}
 		if _, selectStmt := stmt.(*ast.SelectStmt); selectStmt {
 			p.Operation = "DECRYPT"
 		} else {
@@ -385,8 +406,11 @@ func PlanSQL(db *config.Database, q string, columns func(string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	if p.changed {
+	if p.changed || db.Source.Type == "postgres" {
 		p.SQL, err = d.Restore(stmt)
+	}
+	if err == nil && db.Source.Type == "postgres" {
+		p.SQL, err = dialect.TranslatePostgres(p.SQL)
 	}
 	return p.Plan, err
 }

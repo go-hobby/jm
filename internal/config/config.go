@@ -48,8 +48,11 @@ type Source struct {
 	Type                    string `yaml:"databaseType"`
 	Max                     int    `yaml:"maxPoolSize"`
 	Timeout                 int    `yaml:"connectionTimeoutMilliseconds"`
-	Address, Schema         string `yaml:"-"`
+	Address                 string `yaml:"-"`
+	Database                string `yaml:"-"`
+	Schema                  string `yaml:"schema,omitempty"`
 	TLS                     bool   `yaml:"-"`
+	SSLMode                 string `yaml:"-"`
 	CAPath                  string `yaml:"caPath"`
 	TLSVersion              string `yaml:"mysqlTLSVersion"`
 }
@@ -278,25 +281,65 @@ func parseDatabase(b []byte) (*Database, error) {
 	}
 	db := &Database{Name: d.Name, Tables: map[string]*Table{}}
 	for _, src := range d.Sources {
+		configuredSchema := firstSchema(src.Schema)
 		u, e := url.Parse(strings.TrimPrefix(src.URL, "jdbc:"))
 		if e != nil || u.Hostname() == "" || len(u.Path) < 2 || u.User != nil {
 			return nil, errors.New("invalid JDBC URL")
 		}
-		for _, kind := range []string{d.Type, src.Type, u.Scheme} {
-			if kind != "" && !strings.EqualFold(kind, "mysql") && !strings.EqualFold(kind, "mariadb") {
-				return nil, fmt.Errorf("unsupported dialect %q", kind)
-			}
+		databaseType, err := normalizeDatabaseType(d.Type, src.Type, u.Scheme)
+		if err != nil {
+			return nil, err
 		}
-		src.Type = "mysql"
+		src.Type = databaseType
 		port := u.Port()
-		if port == "" {
+		if port == "" && databaseType == "mysql" {
 			port = "3306"
+		} else if port == "" {
+			port = "5432"
 		}
 		src.Address = net.JoinHostPort(u.Hostname(), port)
-		src.Schema = u.Path[1:]
-		src.TLS = strings.EqualFold(u.Query().Get("useSSL"), "true") || strings.EqualFold(u.Query().Get("requireSSL"), "true")
-		if strings.TrimSpace(src.CAPath) != "" {
-			src.TLS = true
+		databaseName := u.Path[1:]
+		if databaseType == "mysql" {
+			src.Database = databaseName
+			src.Schema = databaseName
+			src.TLS = queryBool(u.Query(), "useSSL") || queryBool(u.Query(), "requireSSL")
+			if strings.TrimSpace(src.CAPath) != "" {
+				src.TLS = true
+			}
+		} else {
+			src.Database = databaseName
+			src.Schema = firstSchema(queryValueFold(u.Query(), "currentSchema"))
+			if src.Schema == "" {
+				src.Schema = firstSchema(queryValueFold(u.Query(), "schema"))
+			}
+			if src.Schema == "" {
+				src.Schema = configuredSchema
+			}
+			if src.Schema == "" {
+				src.Schema = "public"
+			}
+			if caPath := strings.TrimSpace(queryValueFold(u.Query(), "sslrootcert")); caPath != "" && strings.TrimSpace(src.CAPath) == "" {
+				src.CAPath = caPath
+			}
+			src.SSLMode = strings.ToLower(strings.TrimSpace(queryValueFold(u.Query(), "sslmode")))
+			if src.SSLMode == "" {
+				if strings.TrimSpace(src.CAPath) != "" {
+					src.SSLMode = "verify-full"
+				} else if queryBool(u.Query(), "ssl") {
+					src.SSLMode = "require"
+				} else {
+					src.SSLMode = "disable"
+				}
+			}
+			switch src.SSLMode {
+			case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+			default:
+				return nil, fmt.Errorf("unsupported PostgreSQL sslmode %q", src.SSLMode)
+			}
+			src.TLS = src.SSLMode != "disable"
+			if strings.TrimSpace(src.CAPath) != "" && (src.SSLMode == "disable" || src.SSLMode == "allow") {
+				return nil, errors.New("PostgreSQL CA certificate requires TLS")
+			}
 		}
 		if src.Max == 0 {
 			src.Max = 64
@@ -330,6 +373,57 @@ func parseDatabase(b []byte) (*Database, error) {
 		}
 	}
 	return db, nil
+}
+
+func normalizeDatabaseType(values ...string) (string, error) {
+	normalized := ""
+	for _, value := range values {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value == "" {
+			continue
+		}
+		current := ""
+		switch value {
+		case "mysql", "mariadb":
+			current = "mysql"
+		case "postgres", "postgresql", "pg", "pgx":
+			current = "postgres"
+		default:
+			return "", fmt.Errorf("unsupported dialect %q", value)
+		}
+		if normalized != "" && normalized != current {
+			return "", fmt.Errorf("conflicting database types %q and %q", normalized, value)
+		}
+		normalized = current
+	}
+	if normalized == "" {
+		return "", errors.New("database type is required")
+	}
+	return normalized, nil
+}
+
+func queryValueFold(values url.Values, key string) string {
+	for candidate, entries := range values {
+		if !strings.EqualFold(candidate, key) || len(entries) == 0 {
+			continue
+		}
+		return entries[0]
+	}
+	return ""
+}
+
+func queryBool(values url.Values, key string) bool {
+	value := strings.ToLower(strings.TrimSpace(queryValueFold(values, key)))
+	return value == "true" || value == "1" || value == "yes" || value == "required"
+}
+
+func firstSchema(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	value, _, _ = strings.Cut(value, ",")
+	return strings.TrimSpace(value)
 }
 func (db *Database) bind(tag string, r rule) error {
 	for name, t := range r.Tables {

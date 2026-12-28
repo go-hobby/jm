@@ -89,6 +89,19 @@ func (s *session) release(reuse bool) {
 		s.state.Pools[s.db.Name].Release(s.back, reuse && !s.broken && s.ctx.Err() == nil)
 		s.back = nil
 	}
+	if s.pg != nil {
+		if s.xaActive {
+			reuse = false
+			s.xaActive = false
+		}
+		if s.stopBack != nil {
+			s.stopBack()
+			s.stopBack = nil
+		}
+		s.state.Pools[s.db.Name].ReleasePostgres(s.pg, reuse && !s.broken && s.ctx.Err() == nil)
+		s.pg = nil
+	}
+	s.pgOrigins = nil
 	clear(s.stmts)
 	clear(s.columns)
 }
@@ -148,8 +161,11 @@ func (s *session) refresh() error {
 }
 
 func (s *session) connect() error {
-	if s.back != nil {
+	if s.back != nil || s.pg != nil {
 		return nil
+	}
+	if s.db.Source.Type == "postgres" {
+		return s.connectPostgres()
 	}
 	c, err := s.state.Pools[s.db.Name].Acquire(s.ctx)
 	if err != nil {
@@ -169,9 +185,38 @@ func (s *session) connect() error {
 	return nil
 }
 
+func (s *session) connectPostgres() error {
+	c, err := s.state.Pools[s.db.Name].AcquirePostgres(s.ctx)
+	if err != nil {
+		return m.NewError(m.ER_CON_COUNT_ERROR, "backend unavailable")
+	}
+	targetSchema := s.db.Source.Schema
+	if s.infoSchema {
+		targetSchema = "information_schema"
+	}
+	if err := c.UseSchema(s.ctx, targetSchema); err != nil {
+		s.state.Pools[s.db.Name].ReleasePostgres(c, false)
+		return s.backendError(err)
+	}
+	s.pg = c
+	s.pgOrigins = nil
+	if socket := c.PgConn().Conn(); socket != nil {
+		s.stopBack = context.AfterFunc(s.ctx, func() { _ = socket.Close() })
+	}
+	return nil
+}
+
 // configureDDLLockTimeout prevents schema changes from waiting indefinitely
 // behind long-lived application transactions and stalling client reads.
 func (s *session) configureDDLLockTimeout() error {
+	if s.db.Source.Type == "postgres" {
+		_, err := s.pg.Exec(s.ctx, fmt.Sprintf("SET lock_timeout = '%ds'", ddlLockWaitTimeoutSeconds()))
+		if err != nil {
+			s.broken = true
+			return s.backendError(err)
+		}
+		return nil
+	}
 	result, err := s.back.Execute(fmt.Sprintf("SET SESSION lock_wait_timeout = %d", ddlLockWaitTimeoutSeconds()))
 	if err != nil {
 		s.broken = true

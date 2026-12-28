@@ -20,6 +20,16 @@ type Dialect interface {
 }
 type MySQL struct{}
 
+// Postgres uses the MySQL parser to validate and transform statements sent by
+// MySQL-compatible clients. Engine planning rewrites protected columns and
+// values first; TranslatePostgres converts the resulting SQL for the
+// PostgreSQL backend.
+type Postgres struct{}
+
+func (Postgres) Parse(q string) (ast.StmtNode, error) { return (MySQL{}).Parse(q) }
+func (Postgres) Restore(n ast.Node) (string, error)   { return (MySQL{}).Restore(n) }
+func (Postgres) CipherType() *types.FieldType         { return (MySQL{}).CipherType() }
+
 var parsers = sync.Pool{New: func() any { return parser.New() }}
 
 func (MySQL) Parse(q string) (ast.StmtNode, error) {
@@ -38,9 +48,11 @@ func (MySQL) CipherType() *types.FieldType {
 	return t
 }
 func For(name string) (Dialect, error) {
-	switch name {
+	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "mysql", "mariadb":
 		return MySQL{}, nil
+	case "postgres", "postgresql", "pg", "pgx":
+		return Postgres{}, nil
 	}
 	return nil, fmt.Errorf("unsupported dialect %q", name)
 }

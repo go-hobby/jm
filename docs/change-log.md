@@ -792,3 +792,17 @@
 - 最终一键安装包 `dist/pack-v2.0.0.tgz`，SHA-256 `44edebda8a6f00c5a4e1bdc8834cfc7e397eddfe8fe1f192d2f47790de6142ff`；包内二进制 SHA-256 `a69c034a4987f20b693dcfb2033b84030a740ed07b358cb66185c8ec2ddf7b85`，`install.sh` SHA-256 `3a6c833b64361179d537e30f70590e522e2ddcb52cb3e717dc02c971bd5c1ebe`，`installer.sh` SHA-256 `8fa68d7341ecb95812d2eebe6ff20843279334b5fdcba79e03fb0588041343c2`。
 - 安装包已同步到目标机 `/srun3/backup/` 并通过 `sha256sum -c`。
 - 一键安装手册见 [INSTALL-AND-OPERATIONS.md](INSTALL-AND-OPERATIONS.md)。
+
+### PostgreSQL 后端支持（feature/pgsql-support）
+
+- 新增 `postgres`/`postgresql`/`pg`/`pgx` JDBC 配置解析，默认端口 `5432`，支持数据库名、`currentSchema`/`schema` 和 TLS `sslmode`/`sslrootcert`/`caPath`。
+- 保留 MySQL/MariaDB 原始转发路径，新增 `pgx/v5` PostgreSQL 连接池、会话固定连接、事务回滚、prepared statement 释放和 `RESET ALL` 复位。
+- 新增 MySQL→PostgreSQL SQL 翻译：标识符、位置参数、`LIMIT offset,count`、`START TRANSACTION`，并拒绝 XA、`REPLACE`、`INSERT IGNORE`、`ON DUPLICATE KEY UPDATE`。
+- MySQL 协议前端新增 PostgreSQL 结构化结果路径，支持文本/二进制结果集、预处理、长数据、流式行、多语句、常见 OID 和 MySQL 错误码映射。
+- 加密/解密、脱敏、LIKE、SQL HINT、SQL 审计、字段加密审计与主键映射在 PostgreSQL 路径复用；`information_schema`、`SHOW TABLES/COLUMNS/CREATE` 和常见 MySQL 系统变量已适配。
+- DataSafe 数据源测试、表/字段清单、策略字段扩容和运行时内存快照支持 PostgreSQL；GORM 增加 `gorm.io/driver/postgres` 和 `pgx` DSN。
+- 新增真实 PostgreSQL 集成脚本 `test/postgres-integration.sh`；根模块全量、定向竞态、DataSafe 定向测试和 `verify-full` TLS 实测通过。
+- 集成测试覆盖 CRUD、加密/脱敏、LIKE、JOIN/子查询、预处理、事务/autocommit/保存点、DDL、多语句、元数据映射、错误码、字段审计及 32 并发客户端 3,200 次加密点查；单机 Docker 实测约 4,500–5,200 QPS，P99 约 23–29 ms（仅功能/稳定性验证，非生产容量结论）。
+- 使用 `mysql-connector-j-8.0.33` 验证 JDBC 初始化、服务端预处理、事务、字段读写和 `DatabaseMetaData.getColumns()`；代理对 Connector/J 的 MySQL 专有 `INFORMATION_SCHEMA.COLUMNS` 元数据查询做了系统目录直出兼容，并隐藏物理密文列名。
+- 在 `192.168.0.68` 通过 Docker 部署测试实例 `jm-postgres-test`（PostgreSQL `16.16`、持久化卷 `jm-postgres-test-data`、端口 `55432`、随机密码保存在 `/root/jm-postgres-test.env`）；跨主机竞态集成测试及 Connector/J 验证通过。该测试实例未启用 TLS，仅用于内网验证。
+- 当前边界：前端仍为 MySQL 协议；PostgreSQL 路径不支持 XA、服务端游标、PostgreSQL `COPY`、复杂存储过程多结果和 MySQL 专有 DDL；批量迁移 CLI/DataSafe 任务执行器仍为 MySQL 方言，SPA 数据源类型下拉需在前端独立分支补充。

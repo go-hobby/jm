@@ -22,7 +22,8 @@ type Pool struct {
 	src    config.Source
 	slots  chan struct{}
 	mu     sync.Mutex
-	idle   []*client.Conn
+	mysql  []*client.Conn
+	pg     []*PostgresConn
 	closed bool
 }
 
@@ -30,6 +31,9 @@ func New(src config.Source) *Pool { return &Pool{src: src, slots: make(chan stru
 func (p *Pool) Used() int         { return len(p.slots) }
 func (p *Pool) Max() int          { return cap(p.slots) }
 func (p *Pool) Acquire(ctx context.Context) (*client.Conn, error) {
+	if p.src.Type != "mysql" {
+		return nil, errors.New("MySQL connection requested from non-MySQL pool")
+	}
 	s := p.src
 	timeout := time.Duration(s.Timeout) * time.Millisecond
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -46,9 +50,9 @@ func (p *Pool) Acquire(ctx context.Context) (*client.Conn, error) {
 		return nil, errors.New("pool closed")
 	}
 	var c *client.Conn
-	if n := len(p.idle); n > 0 {
-		c = p.idle[n-1]
-		p.idle = p.idle[:n-1]
+	if n := len(p.mysql); n > 0 {
+		c = p.mysql[n-1]
+		p.mysql = p.mysql[:n-1]
 	}
 	p.mu.Unlock()
 	if c != nil {
@@ -118,7 +122,7 @@ func (p *Pool) Release(c *client.Conn, reuse bool) {
 			if _, err := c.ReadOKPacket(); err == nil {
 				p.mu.Lock()
 				if !p.closed {
-					p.idle = append(p.idle, c)
+					p.mysql = append(p.mysql, c)
 					p.mu.Unlock()
 					return
 				}
@@ -132,8 +136,14 @@ func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.closed = true
-	for _, c := range p.idle {
+	for _, c := range p.mysql {
 		c.Close()
 	}
-	p.idle = nil
+	p.mysql = nil
+	for _, c := range p.pg {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = c.Close(ctx)
+		cancel()
+	}
+	p.pg = nil
 }

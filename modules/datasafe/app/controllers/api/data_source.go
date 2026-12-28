@@ -22,6 +22,19 @@ func isValidDataSourceName(name string) bool {
 }
 
 func dataSourceDSN(source *model.CnfDataSourceModel) string {
+	switch strings.ToLower(strings.TrimSpace(source.Type)) {
+	case "postgres", "postgresql", "pg", "pgx":
+		return gorm.BuildPostgresDSN(
+			source.Username,
+			source.Password,
+			source.Ip,
+			source.Port,
+			source.Dbname,
+			source.Schema,
+			"10s",
+			source.CaPath,
+		)
+	}
 	return gorm.BuildMysqlDSN(
 		source.Username,
 		source.Password,
@@ -188,6 +201,7 @@ func (*DataSource) Test(c *gin.Context) {
 		Ip:              host,
 		Port:            port,
 		Dbname:          Dnname,
+		Schema:          jsonData.Schema,
 		CaPath:          jsonData.CaPath,
 		MysqlTLSVersion: jsonData.MysqlTLSVersion,
 	}
@@ -295,6 +309,7 @@ func (*DataSource) Edit(c *gin.Context) {
 		Ip:              host,
 		Port:            port,
 		Dbname:          Dnname,
+		Schema:          jsonData.Schema,
 		CaPath:          jsonData.CaPath,
 		MysqlTLSVersion: jsonData.MysqlTLSVersion,
 	}
@@ -330,9 +345,19 @@ func (*DataSource) Tables(c *gin.Context) {
 		return
 	}
 	data := make([]string, 0)
-	err = GormDb.WithContext(c.Request.Context()).
-		Raw(`SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME`).
-		Scan(&data).Error
+	if isPostgresDataSource(cnfDataSource.Type) {
+		schema := strings.TrimSpace(cnfDataSource.Schema)
+		if schema == "" {
+			schema = "public"
+		}
+		err = GormDb.WithContext(c.Request.Context()).
+			Raw(`SELECT table_name FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name`, schema).
+			Scan(&data).Error
+	} else {
+		err = GormDb.WithContext(c.Request.Context()).
+			Raw(`SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME`).
+			Scan(&data).Error
+	}
 	if err != nil {
 		response.Fail(c, consts.CurdSelectFailCode, consts.CurdSelectFailMsg, "")
 		return
@@ -372,11 +397,28 @@ func (*DataSource) TableStructure(c *gin.Context) {
 		Comment string `gorm:"column:comment"`
 	}
 	var tables = make([]TABLE, 0)
-	err = GormDb.WithContext(c.Request.Context()).Raw(`
-		SELECT COLUMN_NAME AS field, COLUMN_TYPE AS type, IS_NULLABLE AS is_null, COLUMN_COMMENT AS comment
-		FROM INFORMATION_SCHEMA.COLUMNS
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
-		ORDER BY ORDINAL_POSITION`, Params.Table).Scan(&tables).Error
+	if isPostgresDataSource(cnfDataSource.Type) {
+		schema := strings.TrimSpace(cnfDataSource.Schema)
+		if schema == "" {
+			schema = "public"
+		}
+		err = GormDb.WithContext(c.Request.Context()).Raw(`
+			SELECT a.attname AS field,
+			       pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
+			       CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_null,
+			       COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS comment
+			FROM pg_catalog.pg_attribute a
+			JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = ? AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped
+			ORDER BY a.attnum`, schema, Params.Table).Scan(&tables).Error
+	} else {
+		err = GormDb.WithContext(c.Request.Context()).Raw(`
+			SELECT COLUMN_NAME AS field, COLUMN_TYPE AS type, IS_NULLABLE AS is_null, COLUMN_COMMENT AS comment
+			FROM INFORMATION_SCHEMA.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+			ORDER BY ORDINAL_POSITION`, Params.Table).Scan(&tables).Error
+	}
 	if err != nil {
 		response.Fail(c, consts.CurdSelectFailCode, consts.CurdSelectFailMsg, "")
 		return
@@ -410,4 +452,13 @@ func (*DataSource) TableStructure(c *gin.Context) {
 	response.Success(c, consts.CurdStatusOkMsg, table)
 	return
 
+}
+
+func isPostgresDataSource(databaseType string) bool {
+	switch strings.ToLower(strings.TrimSpace(databaseType)) {
+	case "postgres", "postgresql", "pg", "pgx":
+		return true
+	default:
+		return false
+	}
 }

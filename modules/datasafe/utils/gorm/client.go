@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ import (
 	_ "github.com/sijms/go-ora"
 	//"go.uber.org/zap"
 	gormMysql "gorm.io/driver/mysql"
+	gormPostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormLog "gorm.io/gorm/logger"
 )
@@ -66,6 +69,35 @@ func BuildMysqlDSN(username, password, host string, port any, dbname, timeout, c
 		cfg.Params["tls_version"] = tlsVersion
 	}
 	return cfg.FormatDSN()
+}
+
+// BuildPostgresDSN creates a pgx DSN for a configured PostgreSQL business
+// data source. search_path pins unqualified business SQL to the configured
+// schema while metadata queries use that schema explicitly.
+func BuildPostgresDSN(username, password, host string, port any, dbname, schema, timeout, caPath string) string {
+	dsn := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(username, password),
+		Host:   net.JoinHostPort(host, fmt.Sprint(port)),
+		Path:   "/" + dbname,
+	}
+	query := dsn.Query()
+	if strings.TrimSpace(schema) == "" {
+		schema = "public"
+	}
+	query.Set("search_path", strings.TrimSpace(schema))
+	if strings.TrimSpace(caPath) != "" {
+		query.Set("sslmode", "verify-full")
+		query.Set("sslrootcert", strings.TrimSpace(caPath))
+	} else {
+		query.Set("sslmode", "disable")
+	}
+	if parsed, err := time.ParseDuration(timeout); err == nil && parsed > 0 {
+		query.Set("connect_timeout", strconv.Itoa(int(parsed.Seconds())))
+	}
+	query.Set("application_name", "datasafe")
+	dsn.RawQuery = query.Encode()
+	return dsn.String()
 }
 
 // EnsureMysqlDatabase creates databaseName when it does not exist yet.
@@ -185,9 +217,12 @@ func GetDataSourceDB(id int64, dsn string) (*gorm.DB, error) {
 	if id <= 0 {
 		return nil, fmt.Errorf("invalid data source id: %d", id)
 	}
-	dsn, err := ensureMysqlTLS(dsn)
-	if err != nil {
-		return nil, err
+	if !isPostgresDSN(dsn) {
+		var err error
+		dsn, err = ensureMysqlTLS(dsn)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	sharedDriversMu.Lock()
@@ -289,7 +324,13 @@ func openSqlDriver(dsn string) (*gorm.DB, error) {
 			IgnoreRecordNotFoundError: true,
 		},
 	)
-	gormDb, err := gorm.Open(gormMysql.Open(dsn), &gorm.Config{
+	var dialector gorm.Dialector
+	if isPostgresDSN(dsn) {
+		dialector = gormPostgres.Open(dsn)
+	} else {
+		dialector = gormMysql.Open(dsn)
+	}
+	gormDb, err := gorm.Open(dialector, &gorm.Config{
 		SkipDefaultTransaction: true,
 		PrepareStmt:            true,
 		Logger:                 newLogger,
@@ -319,6 +360,11 @@ func openSqlDriver(dsn string) (*gorm.DB, error) {
 		rawDb.SetConnMaxLifetime(5 * time.Minute)
 		return gormDb, nil
 	}
+}
+
+func isPostgresDSN(dsn string) bool {
+	lower := strings.ToLower(strings.TrimSpace(dsn))
+	return strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://")
 }
 
 func dataSafeGormLogLevel() gormLog.LogLevel {

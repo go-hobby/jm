@@ -48,6 +48,20 @@ type Ds struct {
 }
 
 func buildShardingSphereJDBCURL(source *model.CnfDataSourceModel) string {
+	if isPostgresDataSource(source.Type) {
+		schema := strings.TrimSpace(source.Schema)
+		if schema == "" {
+			schema = "public"
+		}
+		sslMode := "disable"
+		if strings.TrimSpace(source.CaPath) != "" {
+			sslMode = "verify-full"
+		}
+		return fmt.Sprintf(
+			"jdbc:postgresql://%s:%d/%s?currentSchema=%s&sslmode=%s",
+			source.Ip, source.Port, source.Dbname, url.QueryEscape(schema), sslMode,
+		)
+	}
 	commonParams := "allowMultiQueries=true&clobberStreamingResults=true&characterEncoding=UTF-8&jdbcCompliantTruncation=false&sessionVariables=sql_mode%3D%27STRICT_TRANS_TABLES%27"
 	truststorePath := shardingSphereTruststorePath(source)
 	if truststorePath == "" {

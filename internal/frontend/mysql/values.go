@@ -101,6 +101,7 @@ func stringValue(raw []byte, t byte, unsigned bool) (string, error) {
 type prepared struct {
 	plan         *engine.Plan
 	stmt         *client.Stmt
+	pgName       string
 	types        []byte
 	long         map[int][]byte
 	size         int
@@ -129,7 +130,7 @@ func (s *prepared) execute(data []byte, needSQLAudit, needPairs bool) ([]byte, s
 		return nil, "", nil, malformed
 	}
 	flags := data[5]
-	if flags != 0 && flags != m.CURSOR_TYPE_READ_ONLY {
+	if flags&^m.PARAMETER_COUNT_AVAILABLE != 0 && flags != m.CURSOR_TYPE_READ_ONLY {
 		return nil, "", nil, malformed
 	}
 	out := append(s.out[:0], data[:10]...)

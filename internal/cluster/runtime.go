@@ -137,6 +137,12 @@ func (r *Runtime) RecordEncryption(username, clientIP string, db *config.Databas
 }
 func (s *State) check(ctx context.Context) error {
 	for name, p := range s.Pools {
+		if s.DB[name].Source.Type == "postgres" {
+			if err := s.checkPostgres(ctx, name, p); err != nil {
+				return err
+			}
+			continue
+		}
 		c, err := p.Acquire(ctx)
 		if err != nil {
 			return fmt.Errorf("backend unavailable for %s", name)
@@ -184,6 +190,62 @@ func (s *State) check(ctx context.Context) error {
 			return fmt.Errorf("metadata unavailable for %s: %w", name, err)
 		}
 	}
+	return nil
+}
+
+func (s *State) checkPostgres(ctx context.Context, name string, p *backend.Pool) error {
+	c, err := p.AcquirePostgres(ctx)
+	if err != nil {
+		return fmt.Errorf("backend unavailable for %s: %w", name, err)
+	}
+	db := s.DB[name]
+	db.MariaDB = false
+	db.AutoIncrement = 1
+	rows, err := c.QueryRows(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = $1", db.Source.Schema)
+	if err != nil {
+		p.ReleasePostgres(c, false)
+		return fmt.Errorf("metadata unavailable for %s: %w", name, err)
+	}
+	for rows.Next() {
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		rows.Close()
+		p.ReleasePostgres(c, false)
+		return fmt.Errorf("metadata unavailable for %s: %w", name, rowsErr)
+	}
+	rows.Close()
+	for tableName, table := range db.Tables {
+		primaryRows, queryErr := c.QueryRows(ctx, `
+			SELECT a.attname
+			FROM pg_catalog.pg_index i
+			JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON TRUE
+			JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+			WHERE i.indisprimary AND n.nspname = $1 AND c.relname = $2
+			ORDER BY k.ord`, db.Source.Schema, tableName)
+		if queryErr != nil {
+			p.ReleasePostgres(c, false)
+			return fmt.Errorf("primary metadata for %s.%s: %w", name, tableName, queryErr)
+		}
+		table.Primary = table.Primary[:0]
+		for primaryRows.Next() {
+			var column string
+			if scanErr := primaryRows.Scan(&column); scanErr != nil {
+				primaryRows.Close()
+				p.ReleasePostgres(c, false)
+				return fmt.Errorf("primary metadata for %s.%s: %w", name, tableName, scanErr)
+			}
+			table.Primary = append(table.Primary, column)
+		}
+		if queryErr = primaryRows.Err(); queryErr != nil {
+			primaryRows.Close()
+			p.ReleasePostgres(c, false)
+			return fmt.Errorf("primary metadata for %s.%s: %w", name, tableName, queryErr)
+		}
+		primaryRows.Close()
+	}
+	p.ReleasePostgres(c, true)
 	return nil
 }
 func (s *State) close() {
@@ -359,6 +421,15 @@ func (r *Runtime) Run(ctx context.Context) {
 		ok := true
 		for name, p := range s.Pools {
 			if p.Used() >= s.DB[name].Source.Max {
+				continue
+			}
+			if s.DB[name].Source.Type == "postgres" {
+				c, err := p.AcquirePostgres(ctx)
+				if err != nil {
+					ok = false
+					break
+				}
+				p.ReleasePostgres(c, true)
 				continue
 			}
 			c, err := p.Acquire(ctx)
