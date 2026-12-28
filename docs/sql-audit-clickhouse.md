@@ -134,6 +134,14 @@ HTTP 客户端使用独立连接池，`MaxIdleConns=64`、`MaxIdleConnsPerHost=3
 - MariaDB `jm_sql_audit` 从 285,067 条继续增长，ClickHouse 中的历史 SQL 审计保留但不再接收新记录。
 - 页面新增“待应用 SQL 审计存储”和“重启服务进程”后，从页面即可完成保存和重启。
 
+## 2026-12-28 再次切换到 ClickHouse
+
+- 回填 MariaDB 增量 `1,241,926` 行，耗时 119 秒。
+- ClickHouse 总量达到 `1,531,872` 行，包含旧回填、旧运行窗口数据和本次增量。
+- 运行设置已切换为 ClickHouse，MariaDB 旧表冻结在 `1,526,993` 行。
+- 实访后 ClickHouse 持续新增，MariaDB 增量为 0，8089 可正常解密分页读取。
+- 完整记录见 [route-cutover-and-clickhouse-20261228.md](route-cutover-and-clickhouse-20261228.md)。
+
 ## 回滚
 
 1. 在运行设置中将“审计存储类型”改回 `MySQL（默认）` 并保存。
