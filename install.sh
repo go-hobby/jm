@@ -46,6 +46,7 @@ GENERATED_ADMIN_PASSWORD=""
 SHOW_ADMIN_PASSWORD=0
 ENCRYPT_CONF_LOADED=0
 PROXY_STATUS="unknown"
+REUSE_EXISTING_DB_ACCOUNT="${JM_REUSE_EXISTING_DB_ACCOUNT:-0}"
 
 log() { printf '[jm-install] %s\n' "$*"; }
 warn() { printf '[jm-install] 警告：%s\n' "$*" >&2; }
@@ -221,6 +222,29 @@ discover_admin_db() {
   return 1
 }
 
+discover_existing_control_db() {
+  local user password host port database
+  [[ -r "$ENCRYPT_CONF" ]] || return 1
+  user="$(conf_value "$ENCRYPT_CONF" username)"
+  password="$(conf_value "$ENCRYPT_CONF" password)"
+  host="$(conf_value "$ENCRYPT_CONF" hostname)"
+  port="$(conf_value "$ENCRYPT_CONF" port)"
+  database="$(conf_value "$ENCRYPT_CONF" dbname)"
+  [[ -n "$user" && -n "$password" && -n "$host" && -n "$port" ]] || return 1
+  local args=(--protocol=tcp --host="$host" --port="$port" -u"$user")
+  if MYSQL_PWD="$password" "$DB_CLIENT" "${args[@]}" -NBe "SELECT 1" >/dev/null 2>&1; then
+    DB_TRANSPORT="tcp"
+    DB_HOST="$host"
+    DB_PORT="$port"
+    DB_NAME="${JM_CONTROL_DATABASE:-$database}"
+    DB_ADMIN_USER="$user"
+    DB_ADMIN_PASSWORD="$password"
+    ADMIN_ARGS=("${args[@]}")
+    return 0
+  fi
+  return 1
+}
+
 conf_value() {
   local file="$1" key="$2"
   sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*\"\\(.*\\)\"[[:space:]]*$/\\1/p" "$file" | tail -1
@@ -252,26 +276,18 @@ if [[ "$MODE" == "upgrade" ]]; then
   fi
 fi
 
-if ! discover_admin_db; then
-  if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -r "$ENCRYPT_CONF" ]]; then
-    fallback_user="$(conf_value "$ENCRYPT_CONF" username)"
-    fallback_password="$(conf_value "$ENCRYPT_CONF" password)"
-    fallback_host="$(conf_value "$ENCRYPT_CONF" hostname)"
-    fallback_port="$(conf_value "$ENCRYPT_CONF" port)"
-    fallback_db="$(conf_value "$ENCRYPT_CONF" dbname)"
-    if [[ -n "$fallback_user" && -n "$fallback_password" && -n "$fallback_host" && -n "$fallback_port" ]]; then
-      fallback_args=(--protocol=tcp --host="$fallback_host" --port="$fallback_port" -u"$fallback_user")
-      if MYSQL_PWD="$fallback_password" "$DB_CLIENT" "${fallback_args[@]}" -NBe "SELECT 1" >/dev/null 2>&1; then
-        DB_TRANSPORT="tcp"
-        DB_HOST="$fallback_host"
-        DB_PORT="$fallback_port"
-        DB_NAME="${JM_CONTROL_DATABASE:-$fallback_db}"
-        DB_ADMIN_USER="$fallback_user"
-        DB_ADMIN_PASSWORD="$fallback_password"
-        ADMIN_ARGS=("${fallback_args[@]}")
-        warn "无法使用 root 维护连接，升级数据库操作改用现有控制账号 $fallback_user"
-      fi
+if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -r "$ENCRYPT_CONF" \
+    && -z "${JM_DB_ADMIN_USER:-}" && -z "${JM_DB_ADMIN_PASSWORD_FILE:-}" ]]; then
+  discover_existing_control_db || die "无法使用现有 encrypt.conf 账号连接控制库"
+  REUSE_EXISTING_DB_ACCOUNT=1
+  log "直接复用现有控制账号 ${DB_ADMIN_USER}，不使用 root 维护账号"
+elif ! discover_admin_db; then
+  if [[ "$MODE" == "upgrade" && -r "$ENCRYPT_CONF" ]]; then
+    discover_existing_control_db || die "无法使用现有 encrypt.conf 账号连接控制库"
+    if [[ "${JM_REUSE_EXISTING_DB_ACCOUNT:-auto}" == "auto" || "${JM_REUSE_EXISTING_DB_ACCOUNT:-0}" == "1" ]]; then
+      REUSE_EXISTING_DB_ACCOUNT=1
     fi
+    warn "无法使用 root 维护连接，升级数据库操作改用现有控制账号 $DB_ADMIN_USER"
   fi
 fi
 
@@ -351,15 +367,27 @@ if [[ "$MODE" == "fresh" || "$MODE" == "legacy-upgrade" ]]; then
     legacy_tls_version="$(conf_value "$ENCRYPT_CONF" mysql_tls_version || true)"
     legacy_serverip="$(conf_value "$ENCRYPT_CONF" serverip || true)"
   fi
-  CONTROL_PASSWORD="$(read_secret "${DB_CRED_DIR}/${CONTROL_USER}.password")"
-  [[ -n "$CONTROL_PASSWORD" ]] || CONTROL_PASSWORD="$(gen_hex 32)"
-  AUDIT_PASSWORD="$(read_secret "${DB_CRED_DIR}/${AUDIT_USER}.password")"
-  [[ -n "$AUDIT_PASSWORD" ]] || AUDIT_PASSWORD="$(gen_hex 32)"
-  BACKUP_PASSWORD="$(read_secret "${DB_CRED_DIR}/${BACKUP_USER}.password")"
-  [[ -n "$BACKUP_PASSWORD" ]] || BACKUP_PASSWORD="$(gen_hex 32)"
-  write_secret "${DB_CRED_DIR}/${CONTROL_USER}.password" "$CONTROL_PASSWORD"
-  write_secret "${DB_CRED_DIR}/${AUDIT_USER}.password" "$AUDIT_PASSWORD"
-  write_secret "${DB_CRED_DIR}/${BACKUP_USER}.password" "$BACKUP_PASSWORD"
+  if [[ "$REUSE_EXISTING_DB_ACCOUNT" == "1" ]]; then
+    CONTROL_USER="$DB_ADMIN_USER"
+    CONTROL_PASSWORD="$DB_ADMIN_PASSWORD"
+    AUDIT_USER="$DB_ADMIN_USER"
+    AUDIT_PASSWORD="$DB_ADMIN_PASSWORD"
+    BACKUP_USER="$DB_ADMIN_USER"
+    BACKUP_PASSWORD="$DB_ADMIN_PASSWORD"
+    write_secret "${DB_CRED_DIR}/jm_control.password" "$DB_ADMIN_PASSWORD"
+    write_secret "${DB_CRED_DIR}/jm_audit.password" "$DB_ADMIN_PASSWORD"
+    write_secret "${DB_CRED_DIR}/jm_backup.password" "$DB_ADMIN_PASSWORD"
+  else
+    CONTROL_PASSWORD="$(read_secret "${DB_CRED_DIR}/${CONTROL_USER}.password")"
+    [[ -n "$CONTROL_PASSWORD" ]] || CONTROL_PASSWORD="$(gen_hex 32)"
+    AUDIT_PASSWORD="$(read_secret "${DB_CRED_DIR}/${AUDIT_USER}.password")"
+    [[ -n "$AUDIT_PASSWORD" ]] || AUDIT_PASSWORD="$(gen_hex 32)"
+    BACKUP_PASSWORD="$(read_secret "${DB_CRED_DIR}/${BACKUP_USER}.password")"
+    [[ -n "$BACKUP_PASSWORD" ]] || BACKUP_PASSWORD="$(gen_hex 32)"
+    write_secret "${DB_CRED_DIR}/${CONTROL_USER}.password" "$CONTROL_PASSWORD"
+    write_secret "${DB_CRED_DIR}/${AUDIT_USER}.password" "$AUDIT_PASSWORD"
+    write_secret "${DB_CRED_DIR}/${BACKUP_USER}.password" "$BACKUP_PASSWORD"
+  fi
 
   if [[ -n "${JM_AUDIT_ENCRYPTION_KEY:-}" ]]; then
     AUDIT_ENCRYPTION_KEY="$JM_AUDIT_ENCRYPTION_KEY"
@@ -442,8 +470,13 @@ if [[ "$MODE" == "fresh" || "$MODE" == "legacy-upgrade" ]]; then
   } > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
 
-  log "创建控制库 ${DB_NAME} 和低权限账号..."
-  admin_sql <<SQL
+  if [[ "$REUSE_EXISTING_DB_ACCOUNT" == "1" ]]; then
+    log "复用现有数据库账号 ${DB_ADMIN_USER}，跳过创建额外数据库账号"
+    FRESH_DATABASE="$(admin_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='ss_user'")"
+    if [[ "${FRESH_DATABASE:-0}" == "0" ]]; then FRESH_DATABASE=1; else FRESH_DATABASE=0; fi
+  else
+    log "创建控制库 ${DB_NAME} 和低权限账号..."
+    admin_sql <<SQL
 CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '${CONTROL_USER}'@'%' IDENTIFIED BY '${CONTROL_PASSWORD}';
 ALTER USER '${CONTROL_USER}'@'%' IDENTIFIED BY '${CONTROL_PASSWORD}';
@@ -455,15 +488,16 @@ CREATE USER IF NOT EXISTS '${BACKUP_USER}'@'%' IDENTIFIED BY '${BACKUP_PASSWORD}
 ALTER USER '${BACKUP_USER}'@'%' IDENTIFIED BY '${BACKUP_PASSWORD}';
 FLUSH PRIVILEGES;
 SQL
-  if ! admin_sql >/dev/null 2>&1 <<SQL
+    if ! admin_sql >/dev/null 2>&1 <<SQL
 GRANT RELOAD, PROCESS, LOCK TABLES, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${BACKUP_USER}'@'%';
 FLUSH PRIVILEGES;
 SQL
-  then
-    warn "未授予 ${BACKUP_USER} 完整备份权限，可在需要时手工配置 MariaDB 物理备份账号"
+    then
+      warn "未授予 ${BACKUP_USER} 完整备份权限，可在需要时手工配置 MariaDB 物理备份账号"
+    fi
+    FRESH_DATABASE="$(admin_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='ss_user'")"
+    if [[ "${FRESH_DATABASE:-0}" == "0" ]]; then FRESH_DATABASE=1; else FRESH_DATABASE=0; fi
   fi
-  FRESH_DATABASE="$(admin_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='ss_user'")"
-  if [[ "${FRESH_DATABASE:-0}" == "0" ]]; then FRESH_DATABASE=1; else FRESH_DATABASE=0; fi
 else
   log "检测到已有安装，保留现有配置、密钥和管理员口令"
 fi
@@ -543,7 +577,7 @@ if [[ ( "$MODE" == "upgrade" || "$MODE" == "legacy-upgrade" ) && -n "$DB_TRANSPO
       fi
       die "SQL 审计表结构迁移失败，已保留原有二进制和备份目录 ${BACKUP_DIR}"
     fi
-    if [[ "$ACCOUNT_PREFIX" == "" ]]; then
+    if [[ "$ACCOUNT_PREFIX" == "" && "$REUSE_EXISTING_DB_ACCOUNT" != "1" ]]; then
       admin_sql >/dev/null 2>&1 <<SQL || warn "请在 MariaDB 中确认 jm_audit 对 jm_sql_audit_content 的权限"
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${DB_NAME}\`.\`jm_sql_audit_content\` TO 'jm_audit'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${DB_NAME}\`.\`jm_sql_audit\` TO 'jm_audit'@'%';
@@ -552,7 +586,7 @@ SQL
     fi
   elif [[ "${legacy_columns:-0}" == "0" ]]; then
     # Existing installations already split by an earlier upgrade.
-    if [[ "$ACCOUNT_PREFIX" == "" && -n "$(admin_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='jm_sql_audit_content'" || true)" ]]; then
+    if [[ "$ACCOUNT_PREFIX" == "" && "$REUSE_EXISTING_DB_ACCOUNT" != "1" && -n "$(admin_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB_NAME}' AND TABLE_NAME='jm_sql_audit_content'" || true)" ]]; then
       admin_sql >/dev/null 2>&1 <<SQL || true
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON \`${DB_NAME}\`.\`jm_sql_audit_content\` TO 'jm_audit'@'%';
 FLUSH PRIVILEGES;
@@ -573,6 +607,10 @@ fi
 
 install -m 0755 "$STAGED_BINARY" "$TARGET_BINARY"
 rm -f "$STAGED_BINARY"
+if command -v chcon >/dev/null 2>&1 && command -v getenforce >/dev/null 2>&1 \
+    && [[ "$(getenforce 2>/dev/null || true)" == "Enforcing" ]]; then
+  chcon -t bin_t "$TARGET_BINARY"
+fi
 
 install_helper_scripts() {
   local pair
