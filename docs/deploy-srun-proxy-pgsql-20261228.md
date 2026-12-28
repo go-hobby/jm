@@ -8,11 +8,11 @@
 - 新 systemd 服务：`srun-proxy.service`
 - 服务显示名：`srun-proxy unified DataSafe and MySQL encryption proxy`
 - 服务状态：`active`、`enabled`
-- 主进程 PID：`4157110`
+- 主进程 PID：`4160827`
 - 可执行文件：`/srun3/bin/jm`
-- 当前二进制 SHA-256：`ff1cb42a856e21381ed8ee07d8b80229aaae34ae22f6bcc511feae02a420045e`
+- 当前二进制 SHA-256：`333adb8d6d7aedbec91fbb4d3799efa0dff96d5d46fb8ec2babc17d74dba77bd`
 - 旧二进制 SHA-256：`b2488b14c85123e09c8c61fd99c9284d0bab68673f5f71518d3eeb9ad013156f`
-- 最新回滚目录：`/srun3/backup/srun-proxy-pg-audit-storage-20261228-165121`
+- 最新回滚目录：`/srun3/backup/srun-proxy-follow-control-storage-20261228-170105`
 - 端口：`3307` 代理、`8089` 管理端、`9307` 健康指标
 - 健康检查：`http://127.0.0.1:9307/readyz` 返回 `ready`
 - 管理端：`https://192.168.0.68:8089/` 返回 HTTP 200
@@ -43,6 +43,7 @@
 - PostgreSQL 批量任务与排空修复部署备份：`/srun3/backup/srun-proxy-pg-batch-final-20261228-161804`
 - PostgreSQL 控制库与字段长度兼容部署备份：`/srun3/backup/srun-proxy-pg-control-length-20261228-163843`
 - PostgreSQL SQL 审计存储部署备份：`/srun3/backup/srun-proxy-pg-audit-storage-20261228-165121`
+- SQL 审计存储跟随控制库部署备份：`/srun3/backup/srun-proxy-follow-control-storage-20261228-170105`
 
 ## PostgreSQL 页面配置
 
@@ -110,5 +111,5 @@ SRUN-PROXY POSTGRES DEMO OK
 - 全量解密任务 `1798445336005574319` 已在 PostgreSQL 数据源上重跑完成，物理表恢复明文并生成校验通过的 `.jmenc` 备份。
 - PostgreSQL 空闲会话现在可在排空超时后主动关闭，最终部署未再触发 systemd 90 秒强杀。
 - DataSafe 控制库 `ss_config`、SQL 审计和 SQL 执行动作已支持 PostgreSQL；正式环境当前仍使用原 MariaDB 控制库。
-- 运行设置页面已新增 PostgreSQL SQL 执行记录存储选项，支持独立 PostgreSQL 审计库。
+- 运行设置的 SQL 执行记录存储自动跟随 8089 控制库类型，MySQL/PostgreSQL 不再需要独立连接配置。
 - 本次只替换统一程序二进制和 systemd 单元，没有修改 `srun4k` 业务库数据。

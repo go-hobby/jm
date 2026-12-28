@@ -353,6 +353,16 @@ func addColumnIfMissing(db *gorm.DB, model any, field string) error {
 	return nil
 }
 
+func dropColumnIfExists(db *gorm.DB, model any, field string) error {
+	if !db.Migrator().HasColumn(model, field) {
+		return nil
+	}
+	if err := db.Migrator().DropColumn(model, field); err != nil {
+		return fmt.Errorf("drop column %T.%s: %w", model, field, err)
+	}
+	return nil
+}
+
 func alignExistingSchema(db *gorm.DB) error {
 	columns := []struct {
 		model any

@@ -935,3 +935,16 @@
 - 最终部署 SHA-256 `ff1cb42a856e21381ed8ee07d8b80229aaae34ae22f6bcc511feae02a420045e`，PID `4157110`，回滚目录 `/srun3/backup/srun-proxy-pg-audit-storage-20261228-165121`。
 - 正式实例当前仍使用 MySQL 审计存储，页面已可选择 PostgreSQL。
 - 详细说明见 [PostgreSQL SQL 执行记录存储](postgresql-sql-audit-storage-20261228.md)。
+
+### SQL 执行记录存储自动跟随 8089 控制库
+
+- 按最终要求取消 MySQL/PostgreSQL 独立审计库连接配置。8089 控制库是 MySQL/MariaDB 时显示 MySQL，是 PostgreSQL 时自动显示 PostgreSQL。
+- MySQL 和 PostgreSQL 审计存储直接复用 8089 控制库的地址、端口、数据库、Schema、账号、密码和 TLS，不再保存 `postgres_audit_*` 配置。
+- `LoadProxySetting`/`SaveProxySetting` 根据 GORM 控制库方言自动规范非 ClickHouse 的存储类型，旧值即使为 `mysql`，在 PostgreSQL 控制库下也自动返回 `postgresql`。
+- 新增迁移 `202612280030_remove_postgresql_sql_audit_connection_settings`，清理之前添加的冗余 PostgreSQL 审计连接字段。SQLite 测试跳过 DROP COLUMN，生产 MySQL/PostgreSQL 执行清理。
+- 页面仅保留当前控制库选项和 ClickHouse 选项；MySQL/PostgreSQL 不再显示任何连接输入框。
+- PostgreSQL 控制库 `ss_config_test` 实测：旧值手动设为 `mysql`，启动后接口自动返回 `control_sql_audit_storage=postgresql`、`sql_audit_storage=postgresql`、`effective_sql_audit_storage=postgresql`。
+- 执行 `SELECT 434343` 后，记录写入 `ss_config_test.jm_sql_audit_content`，独立 `jm_audit_test` 中为 0 条，页面搜索返回 1 条。
+- 详细说明见 [SQL 执行记录存储](postgresql-sql-audit-storage-20261228.md)。
+- 正式实例 `192.168.0.68` 当前控制库为 MariaDB，接口返回 `control_sql_audit_storage=mysql`、`sql_audit_storage=mysql`、`effective_sql_audit_storage=mysql`，响应中不再包含 `postgres_audit_*` 字段。
+- 最终部署 SHA-256 `333adb8d6d7aedbec91fbb4d3799efa0dff96d5d46fb8ec2babc17d74dba77bd`，PID `4160827`，回滚目录 `/srun3/backup/srun-proxy-follow-control-storage-20261228-170105`。

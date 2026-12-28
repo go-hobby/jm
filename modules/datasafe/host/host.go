@@ -131,7 +131,6 @@ type SQLAuditStorageSettings struct {
 	Database           string
 	Username           string
 	Password           string
-	PostgreSQLDSN      string
 	RecordTechnicalSQL bool
 }
 
@@ -149,16 +148,6 @@ func LoadSQLAuditStorageSettings() (SQLAuditStorageSettings, error) {
 		Backend: setting.SQLAuditStorage, URL: setting.ClickHouseURL,
 		Database: setting.ClickHouseDatabase, Username: setting.ClickHouseUsername,
 		Password: setting.ClickHousePassword, RecordTechnicalSQL: setting.RecordTechnicalSQL,
-	}
-	if setting.SQLAuditStorage == dsmodel.SQLAuditStoragePostgres {
-		dsn, err := setting.PostgresAuditDSN()
-		if err != nil {
-			return SQLAuditStorageSettings{}, err
-		}
-		settings.PostgreSQLDSN = dsn
-	}
-	if err := dsmodel.ConfigurePostgreSQLSQLAuditRuntime(settings.PostgreSQLDSN); err != nil {
-		return SQLAuditStorageSettings{}, err
 	}
 	return settings, nil
 }

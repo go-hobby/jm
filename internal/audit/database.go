@@ -132,17 +132,6 @@ func (w *DatabaseWriter) QueueDepth() int {
 }
 
 func NewDatabaseWriter(ctx context.Context, dsn string) (*DatabaseWriter, error) {
-	return newDatabaseWriter(ctx, dsn, "")
-}
-
-// NewDatabaseWriterWithPostgreSQLAudit stores SQL execution records in a
-// separate PostgreSQL audit database while field-encryption audit records
-// stay in the control database.
-func NewDatabaseWriterWithPostgreSQLAudit(ctx context.Context, dsn, sqlAuditDSN string) (*DatabaseWriter, error) {
-	return newDatabaseWriter(ctx, dsn, sqlAuditDSN)
-}
-
-func newDatabaseWriter(ctx context.Context, dsn, sqlAuditDSN string) (*DatabaseWriter, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("empty audit database DSN")
 	}
@@ -155,14 +144,6 @@ func newDatabaseWriter(ctx context.Context, dsn, sqlAuditDSN string) (*DatabaseW
 	sqlDB := db
 	sqlPostgres := postgres
 	sqlDBOwned := false
-	if strings.TrimSpace(sqlAuditDSN) != "" {
-		sqlDB, sqlPostgres, err = openAuditDB(sqlAuditDSN)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		sqlDBOwned = true
-	}
 	clickHouseConfig := clickhouse.ActiveConfig()
 	writers := auditWriterCountFromEnv(clickHouseConfig.Enabled())
 	db.SetMaxOpenConns(writers + 1)

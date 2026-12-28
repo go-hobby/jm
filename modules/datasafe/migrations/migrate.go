@@ -276,6 +276,28 @@ var registeredMigrations = []migration{
 			return applyModelColumnComments(db, &cnfProxySetting{})
 		},
 	},
+	{
+		version:     "202612280030_remove_postgresql_sql_audit_connection_settings",
+		description: "remove redundant PostgreSQL SQL audit connection fields",
+		up: func(db *gorm.DB) error {
+			if strings.EqualFold(db.Dialector.Name(), "sqlite") {
+				// SQLite tests run migrations inside one outer transaction and
+				// cannot execute table-rebuild DROP COLUMN from this helper.
+				// The ORM model no longer exposes or uses these columns.
+				return nil
+			}
+			for _, field := range []string{
+				"PostgreSQLAuditHost", "PostgreSQLAuditPort", "PostgreSQLAuditDatabase",
+				"PostgreSQLAuditSchema", "PostgreSQLAuditUsername", "PostgreSQLAuditPassword",
+				"PostgreSQLAuditSSLMode", "PostgreSQLAuditCAPath",
+			} {
+				if err := dropColumnIfExists(db, &cnfProxySetting{}, field); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
 }
 
 func unifyRolePermissionNavigation(db *gorm.DB) error {
