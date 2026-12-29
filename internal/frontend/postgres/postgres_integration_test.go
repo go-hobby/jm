@@ -181,6 +181,19 @@ func TestNativePostgresFrontendIntegration(t *testing.T) {
 	if err := direct.QueryRow(ctx, "SELECT count(*) FROM jm_native.jm_people").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("native rollback count = %d, %v", count, err)
 	}
+	if _, err := direct.Exec(ctx,
+		"UPDATE jm_native.jm_people SET phone_cipher='broken|^|cipher|^|' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	var invalidPhone string
+	err = client.QueryRow(ctx, "SELECT phone FROM jm_people WHERE id=1").Scan(&invalidPhone)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "invalid stored ciphertext") {
+		t.Fatalf("native invalid ciphertext error = %v, want invalid stored ciphertext", err)
+	}
+	if _, err := direct.Exec(ctx,
+		"UPDATE jm_native.jm_people SET phone_cipher=$1 WHERE id=1", phoneCipher); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func envOr(name, fallback string) string {

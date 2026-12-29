@@ -538,7 +538,12 @@ func (s *session) executePlan(plan *engine.Plan, args []any, formats []int16, de
 			}
 			continue
 		}
-		if _, err := s.writeDataRow(fields, formats, values); err != nil {
+		if code, err := s.writeDataRow(fields, formats, values); err != nil {
+			if code == "" {
+				code = "XX000"
+			}
+			s.recordSQL(plan.Original, plan.SQL, plan.Operation, err, started, 0, rowCount, nil)
+			s.sendError(code, err.Error(), "")
 			return rowCount, rowCount, err
 		}
 		rowCount++

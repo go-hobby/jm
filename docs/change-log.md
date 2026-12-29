@@ -981,3 +981,14 @@
 - 根模块 `go test ./...`、`modules/datasafe/web` 测试和 `go vet ./...` 全部通过。
 - 最终部署二进制 SHA-256 `ca1a934d118d14dcd60532c48695fcbd2dc19fbd14cfa5d4cd1e7100cad85576`，PID `4182979`，回滚目录 `/srun3/backup/srun-proxy-ui-polish-20261228-175730`。
 - 详细记录见 [DataSafe 管理端兼容性与视觉优化](datasafe-ui-compatibility-polish-20261228.md)。
+
+### 3307 PostgreSQL `pg_demo_users` 查询为空修复
+
+- 排查发现物理 PostgreSQL `pg_demo_users` 有 1 行数据，`count(*)`、`SELECT id` 和不涉及加密字段的查询正常，包含 `phone` 或 `user_real_name` 的查询返回空结果。
+- 根因之一是旧测试行的加密格式与当前策略不一致。`phone` 仍是旧算法密文，`user_real_name` 只剩 LIKE 哈希和结尾分隔符，缺少有效密文，当前 `Codec.Decrypt` 返回 `invalid stored ciphertext`。
+- 使用当前策略通过 3307 在事务内重新加密 `id=1` 数据，修复为 `phone=13800138000`、`user_real_name=张三`、`email=alice@example.com`。修复前物理表已备份到 `/srun3/backup/pg-demo-users-before-reencrypt-20261229-145323.sql`。
+- 修复 PostgreSQL 前端错误处理：结果行解密或编码失败时发送 `ErrorResponse` 并记录失败 SQL 审计，不再静默结束查询并伪装成 0 行结果。
+- 新增 PostgreSQL 集成测试，损坏密文查询必须返回 `invalid stored ciphertext`。`go test ./...`、`go vet ./...` 和 `TestNativePostgresFrontendIntegration` 均通过。
+- 修复后通过 3307 验证 `SELECT *`、`SELECT * FROM public.pg_demo_users ORDER BY id LIMIT 10`、手机号等值查询和姓名等值查询均返回正确处理后的数据。
+- 最新部署二进制 SHA-256 `a8621b3c15ee178a560059cbfccdada1a231e7067d8dad8d2dfe99730c3e4b19`，PID `380832`，回滚目录 `/srun3/backup/srun-proxy-pg-error-fix-20261229-145534`。
+- 详细记录见 [3307 PostgreSQL `pg_demo_users` 查询为空修复](pg-demo-users-empty-fix-20261229.md)。
